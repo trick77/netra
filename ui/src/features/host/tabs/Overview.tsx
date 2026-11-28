@@ -649,7 +649,7 @@ export function Overview({
                     detail would run into the next one's name. */}
                 {i > 0 && <span className="mdsep">{" · "}</span>}
                 <Badge severity={s.severity}>
-                  {a.name} {s.label.toLowerCase()}
+                  {a.name} {s.label}
                 </Badge>{" "}
                 {detail}
               </span>

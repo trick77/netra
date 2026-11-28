@@ -50,12 +50,13 @@ export interface ArrayStatus {
 
 // Rebuilding is a warning, not critical: md is already fixing it and nobody
 // has to act. Critical is kept for a degraded array md is NOT fixing.
+// Lowercase, like every other status badge in the app.
 const SYNC_STATUS: Record<string, ArrayStatus> = {
-  check: { label: "Checking", severity: "neutral" },
-  repair: { label: "Repairing", severity: "neutral" },
-  resync: { label: "Resyncing", severity: "warning" },
-  recover: { label: "Rebuilding", severity: "warning" },
-  reshape: { label: "Reshaping", severity: "warning" },
+  check: { label: "checking", severity: "neutral" },
+  repair: { label: "repairing", severity: "neutral" },
+  resync: { label: "resyncing", severity: "warning" },
+  recover: { label: "rebuilding", severity: "warning" },
+  reshape: { label: "reshaping", severity: "warning" },
 };
 
 /** True while md puts a missing disk back. Only "recover" does: a check,
@@ -70,44 +71,20 @@ export function arrayStatus(a: MdArray): ArrayStatus {
   // data loss, and the host may have gone quiet for the same reason.
   if (a.degraded > 0)
     return rebuilding(a) && !a.stale
-      ? { label: "Rebuilding", severity: "warning" }
-      : { label: "Degraded", severity: "critical" };
+      ? { label: "rebuilding", severity: "warning" }
+      : { label: "degraded", severity: "critical" };
   // A host gone quiet says nothing about a healthy array now.
-  if (a.stale) return { label: "No report", severity: "neutral" };
-  const work = syncing(a);
-  if (work)
+  if (a.stale) return { label: "no report", severity: "neutral" };
+  if (syncing(a))
     return (
       SYNC_STATUS[a.sync_action] ?? {
-        label: capitalise(a.sync_action),
+        label: a.sync_action,
         severity: "neutral",
       }
     );
   if (a.sync_action === "frozen")
-    return { label: "Sync paused", severity: "neutral" };
-  return { label: "Healthy", severity: "ok" };
-}
-
-const SYNC_NAME: Record<string, string> = {
-  check: "Consistency check",
-  repair: "Repair",
-  resync: "Resync",
-  recover: "Rebuild",
-  reshape: "Reshape",
-};
-
-/** "Consistency check", "Rebuild onto sde1": what md is doing, in words. */
-export function syncName(a: MdArray): string {
-  const name = SYNC_NAME[a.sync_action] ?? capitalise(a.sync_action);
-  const targets = a.members
-    .filter((m) => memberKind(m, a) === "rebuilding")
-    .map((m) => m.device);
-  return targets.length > 0 ? `${name} onto ${targets.join(", ")}` : name;
-}
-
-/** "RAID 1", "linear". */
-export function levelName(level: string): string {
-  const m = /^raid(\d+)$/.exec(level);
-  return m ? `RAID ${m[1]}` : level;
+    return { label: "sync paused", severity: "neutral" };
+  return { label: "healthy", severity: "ok" };
 }
 
 export type MemberKind = "ok" | "faulty" | "rebuilding" | "spare" | "other";
@@ -163,6 +140,14 @@ function tolerance(a: MdArray): number | null {
 export function noRedundancy(a: MdArray): boolean {
   const t = tolerance(a);
   return a.degraded > 0 && (t === null || a.degraded >= t);
+}
+
+/** True when mismatch_cnt says something about the array as it is: a check
+ * or repair counting now, or the last one's result on an idle array. A
+ * rebuild leaves the old count standing, and a quiet host's is old news. */
+export function mismatchesCurrent(a: MdArray): boolean {
+  if (a.stale) return false;
+  return a.sync_action === "check" || a.sync_action === "repair" || !syncing(a);
 }
 
 /** "1 h 45 min", "12 min", "< 1 min". */
@@ -228,8 +213,4 @@ export function mentionDetail(a: MdArray, now?: Date): string {
     if (a.eta_s !== null) parts.push(`${etaText(a.eta_s)} left`);
   }
   return parts.join(", ");
-}
-
-function capitalise(s: string): string {
-  return s.charAt(0).toUpperCase() + s.slice(1);
 }
