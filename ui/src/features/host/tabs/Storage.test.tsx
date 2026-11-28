@@ -359,30 +359,88 @@ describe("MdArrays", () => {
     expect(none).toBeEmptyDOMElement();
   });
 
-  it("says what mdstat says: the members, the slots, a check's progress", () => {
+  const rows = () =>
+    screen
+      .getAllByRole("listitem")
+      .filter((li) => li.classList.contains("mdrow"));
+
+  it("says a healthy array is healthy, in words, not [UU]", () => {
+    render(
+      <MdArrays rows={[mdArrayFixture(), mdArrayFixture({ name: "md3" })]} />,
+    );
+    const [row] = rows();
+    expect(row).toHaveTextContent("Healthy");
+    expect(row).toHaveTextContent("RAID 1 · 2 of 2 disks");
+    expect(row).toHaveTextContent("Idle");
+    expect(row).not.toHaveTextContent("[UU]");
+    expect(
+      within(screen.getByRole("list", { name: "md2 members" })).getAllByRole(
+        "listitem",
+      ),
+    ).toHaveLength(2);
+    expect(screen.getByLabelText("Arrays summary")).toHaveTextContent(
+      "2 healthy",
+    );
+  });
+
+  it("shows a check's progress, speed, end and mismatches so far", () => {
     render(
       <MdArrays
+        now={new Date("2026-11-28T13:05:00Z")}
         rows={[
           mdArrayFixture({
             sync_action: "check",
             progress: 0.896,
             speed_bps: 98_697_216,
             eta_s: 6318,
+            mismatch_cnt: 0,
           }),
         ]}
       />,
     );
-    const row = screen.getByRole("listitem");
-    expect(row).toHaveTextContent("md2raid1 · sda1 sdc1[UU]");
-    expect(row).toHaveTextContent(
-      "check · 89.6 % · 98.7 MB/s · 1 h 45 min left",
-    );
+    const [row] = rows();
+    expect(row).toHaveTextContent("Checking");
+    expect(row).toHaveTextContent("Consistency check89.6 %");
+    expect(row).toHaveTextContent("98.7 MB/s");
+    // A weekday may lead the time where midnight falls in between.
+    expect(row).toHaveTextContent(/ETA (\w{3} )?\d\d:\d\d · 1 h 45 min left/);
+    expect(row).toHaveTextContent("0 mismatches so far");
     expect(
-      screen.getByRole("progressbar", { name: "md2 check" }),
+      screen.getByRole("progressbar", { name: "md2 Consistency check" }),
     ).toHaveAttribute("aria-valuenow", "90");
   });
 
-  it("marks a degraded array and says what the last check found", () => {
+  it("marks a rebuild yellow and says the redundancy is gone until it ends", () => {
+    render(
+      <MdArrays
+        rows={[
+          mdArrayFixture({
+            degraded: 1,
+            sync_action: "recover",
+            progress: 0.173,
+            members: [
+              { device: "sda1", state: "in_sync", slot: 0 },
+              { device: "sdb1", state: "faulty" },
+              { device: "sdc1", state: "spare", slot: 1 },
+            ],
+          }),
+        ]}
+      />,
+    );
+    const [row] = rows();
+    expect(row).toHaveClass("warn");
+    expect(row).toHaveTextContent("Rebuilding");
+    expect(row).toHaveTextContent("1 of 2 disks");
+    expect(row).toHaveTextContent("Rebuild onto sdc1");
+    expect(row).toHaveTextContent("sdb1faulty");
+    expect(row).toHaveTextContent("sdc1rebuilding");
+    expect(row).toHaveTextContent("no redundancy until done");
+    expect(screen.getByLabelText("Arrays summary")).toHaveTextContent(
+      "1 rebuilding",
+    );
+  });
+
+  it("marks a degraded array nothing is fixing red, with its empty slot", () => {
     render(
       <MdArrays
         rows={[
@@ -394,12 +452,81 @@ describe("MdArrays", () => {
         ]}
       />,
     );
-    expect(screen.getByText(/\[U_\]/)).toHaveClass("down");
-    expect(screen.getByText(/1 missing/)).toBeInTheDocument();
-    expect(
-      screen.getByText("128 sectors differed in the last check"),
-    ).toBeInTheDocument();
+    const [row] = rows();
+    expect(row).toHaveClass("crit");
+    expect(row).toHaveTextContent("Degraded");
+    expect(row).toHaveTextContent("slot 1 empty");
+    expect(row).toHaveTextContent("No rebuild running");
     expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+
+  it("keeps a degraded array red while md only checks it", () => {
+    render(
+      <MdArrays
+        rows={[
+          mdArrayFixture({
+            degraded: 1,
+            sync_action: "check",
+            progress: 0.12,
+            members: [{ device: "sda1", state: "in_sync", slot: 0 }],
+          }),
+        ]}
+      />,
+    );
+    const [row] = rows();
+    expect(row).toHaveClass("crit");
+    expect(row).toHaveTextContent("Degraded");
+    expect(row).toHaveTextContent("Consistency check12.0 %");
+    expect(row).toHaveTextContent("no rebuild running");
+    expect(row).not.toHaveTextContent("redundancy until done");
+  });
+
+  it("says a rebuild has not started when a spare waits", () => {
+    render(
+      <MdArrays
+        rows={[
+          mdArrayFixture({
+            degraded: 1,
+            sync_action: "frozen",
+            members: [
+              { device: "sda1", state: "in_sync", slot: 0 },
+              { device: "sdc1", state: "spare" },
+            ],
+          }),
+        ]}
+      />,
+    );
+    const [row] = rows();
+    expect(row).toHaveTextContent("sdc1spare");
+    expect(row).toHaveTextContent(
+      /^.*Rebuild not started: a spare is attached/,
+    );
+    expect(row).not.toHaveTextContent("mdadm --add");
+  });
+
+  it("keeps a quiet host's degraded array red", () => {
+    render(
+      <MdArrays
+        rows={[
+          mdArrayFixture({
+            degraded: 1,
+            stale: true,
+            members: [{ device: "sda1", state: "in_sync", slot: 0 }],
+          }),
+        ]}
+      />,
+    );
+    const [row] = rows();
+    expect(row).toHaveClass("crit");
+    expect(row).toHaveTextContent("Degraded");
+    expect(row).toHaveTextContent("Last reported");
+  });
+
+  it("says what the last check found on an idle array", () => {
+    render(<MdArrays rows={[mdArrayFixture({ mismatch_cnt: 128 })]} />);
+    expect(
+      screen.getByText("128 sectors mismatched in the last check"),
+    ).toBeInTheDocument();
   });
 
   it("draws no live progress for an array the host stopped reporting", () => {
@@ -416,6 +543,9 @@ describe("MdArrays", () => {
       />,
     );
     expect(screen.queryByRole("progressbar")).toBeNull();
-    expect(screen.getByText(/^last reported 3 h/)).toBeInTheDocument();
+    expect(rows()[0]).toHaveTextContent("No report");
+    expect(
+      screen.getByText(/^Last reported 3 h .*consistency check at 40\.0 %/),
+    ).toBeInTheDocument();
   });
 });

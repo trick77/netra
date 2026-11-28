@@ -6,7 +6,23 @@
 // drive, so a sixth drive adds a row rather than six more unlabelled lines.
 import type { ReactNode } from "react";
 import type { Filesystem, MdArray, MetricsResponse } from "../../../lib/api";
-import { arraysByDrive, etaText, slotMap, syncing } from "../arrays";
+import {
+  arrayStatus,
+  arraysByDrive,
+  emptySlots,
+  etaClock,
+  etaText,
+  levelName,
+  memberKind,
+  noRedundancy,
+  rebuilding,
+  spareWaiting,
+  syncName,
+  syncing,
+  type ArrayStatus,
+  type MemberKind,
+} from "../arrays";
+import { Badge, type Severity } from "../../../ui/Badge";
 import { fractionAt } from "../../../ui/charts/cursor";
 import type { ChartMarker } from "../../../ui/charts/Chart";
 import type { Range } from "../../../lib/range";
@@ -542,75 +558,212 @@ export function DriveRows({
 
 // --- Arrays ---------------------------------------------------------------
 
+// Worst first, so the summary leads with what needs a look.
+const SEVERITY_ORDER: Severity[] = ["critical", "warning", "neutral", "ok"];
+const ROW_TONE: Partial<Record<Severity, string>> = {
+  critical: "crit",
+  warning: "warn",
+};
+
 /**
- * The host's md arrays, a row each: level, members, which of them are in
- * sync, and while md works on one, how far it has got and how long it has
- * left. /proc/mdstat's answer, over the drives it keeps busy.
+ * The host's md arrays, a row each: a status word, the level and how many of
+ * its disks are there, a chip per member, and what md is doing: how far a
+ * sync has got, how fast, when it ends. Plain words, not mdstat's [UU].
  *
  * Nothing at all on a host without arrays, or whose agent predates the
  * snapshot: a heading over "no arrays" on every VPS is noise.
  */
-export function MdArrays({ rows }: { rows: readonly MdArray[] | null }) {
+export function MdArrays({
+  rows,
+  now,
+}: {
+  rows: readonly MdArray[] | null;
+  now?: Date;
+}) {
   if (!rows || rows.length === 0) return null;
+  const statuses = rows.map(arrayStatus);
+  const counts = new Map<string, ArrayStatus & { n: number }>();
+  for (const s of statuses) {
+    const c = counts.get(s.label);
+    if (c) c.n++;
+    else counts.set(s.label, { ...s, n: 1 });
+  }
+  const summary = [...counts.values()].sort(
+    (x, y) =>
+      SEVERITY_ORDER.indexOf(x.severity) - SEVERITY_ORDER.indexOf(y.severity),
+  );
   return (
     <section className="mdarrays" aria-label="Arrays">
-      <h3 className="grouphead">Arrays</h3>
+      <div className="grouphead mdtop">
+        <h3>Arrays</h3>
+        <span className="mdsummary" aria-label="Arrays summary">
+          {summary.map((s) => (
+            <Badge key={s.label} severity={s.severity}>
+              {s.n} {s.label.toLowerCase()}
+            </Badge>
+          ))}
+        </span>
+      </div>
       <ul>
-        {rows.map((a) => {
-          const down = a.degraded > 0;
-          // A stale row's progress is where the host stopped reporting, not
-          // where the sync is: no bar that reads as live.
-          const work = syncing(a) && !a.stale;
-          const pct = a.progress === null ? null : a.progress * 100;
-          const meta = [a.level, a.members.map((m) => m.device).join(" ")]
-            .filter((s) => s !== "")
-            .join(" · ");
+        {rows.map((a, i) => {
+          const status = statuses[i]!;
+          // A quiet host's degraded array keeps its red: the stale class only
+          // dims a row that has nothing worse to say.
+          const tone = ROW_TONE[status.severity] ?? (a.stale ? "stale" : null);
+          const disks =
+            a.raid_disks > 0
+              ? `${a.raid_disks - a.degraded} of ${a.raid_disks} disks`
+              : null;
           return (
-            <li key={a.name}>
-              <div className="mdhead">
-                <span className="mdname">{a.name}</span>
-                <span className="mdmeta">{meta}</span>
-                <span className={down ? "mdslots down" : "mdslots"}>
-                  {slotMap(a)}
-                  {down && ` ${a.degraded} missing`}
-                </span>
-                {a.stale && (
-                  <span className="mdmeta">last reported {relative(a.ts)}</span>
-                )}
+            <li key={a.name} className={tone ? `mdrow ${tone}` : "mdrow"}>
+              <div className="mdstatus">
+                <Badge severity={status.severity}>{status.label}</Badge>
               </div>
-              {work && (
-                <div className="mdsync">
-                  <div
-                    className="mdbar"
-                    role="progressbar"
-                    aria-label={`${a.name} ${a.sync_action}`}
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-valuenow={pct === null ? undefined : Math.round(pct)}
-                  >
-                    <span style={{ width: `${pct ?? 0}%` }} />
-                  </div>
-                  <span className="mdsynctext">
-                    {[
-                      a.sync_action,
-                      pct === null ? null : `${pct.toFixed(1)} %`,
-                      a.speed_bps === null ? null : `${bytes(a.speed_bps)}/s`,
-                      a.eta_s === null ? null : `${etaText(a.eta_s)} left`,
-                    ]
-                      .filter((s): s is string => s !== null)
-                      .join(" · ")}
-                  </span>
-                </div>
-              )}
-              {!work && a.mismatch_cnt !== null && a.mismatch_cnt > 0 && (
-                <p className="mdmismatch">
-                  {a.mismatch_cnt} sectors differed in the last check
-                </p>
-              )}
+              <div className="mdid">
+                <span className="mdname">{a.name}</span>
+                <span className="mdlevel">
+                  {levelName(a.level)}
+                  {a.level && disks && " · "}
+                  {disks && (
+                    <span className={a.degraded > 0 ? "mdalert" : undefined}>
+                      {disks}
+                    </span>
+                  )}
+                </span>
+              </div>
+              <MdMembers a={a} />
+              <div className="mdact">
+                <MdActivity a={a} now={now} />
+              </div>
             </li>
           );
         })}
       </ul>
     </section>
+  );
+}
+
+const MEMBER_NOTE: Partial<Record<MemberKind, string>> = {
+  faulty: "faulty",
+  rebuilding: "rebuilding",
+  spare: "spare",
+};
+
+function MdMembers({ a }: { a: MdArray }) {
+  const empty = emptySlots(a);
+  return (
+    <ul className="mdmembers" aria-label={`${a.name} members`}>
+      {a.members.map((m) => {
+        const kind = memberKind(m, a);
+        const note = kind === "other" ? m.state : MEMBER_NOTE[kind];
+        return (
+          <li key={m.device} className={`mdmember ${kind}`}>
+            <i aria-hidden />
+            {m.device}
+            {note && <small>{note}</small>}
+          </li>
+        );
+      })}
+      {empty.map((slot) => (
+        <li key={`slot${slot}`} className="mdmember vacant">
+          <i aria-hidden />
+          slot {slot} empty
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** What md is doing with the array, or why it is doing nothing. */
+function MdActivity({ a, now }: { a: MdArray; now?: Date }) {
+  // A stale row's progress is where the host stopped reporting, not where
+  // the sync is: no bar that reads as live.
+  if (a.stale) {
+    const at =
+      syncing(a) && a.progress !== null
+        ? `, ${syncName(a).toLowerCase()} at ${(a.progress * 100).toFixed(1)} %`
+        : "";
+    return (
+      <span className="mdquiet">
+        Last reported {relative(a.ts)}
+        {at}
+      </span>
+    );
+  }
+  if (!syncing(a)) {
+    if (a.degraded > 0)
+      return (
+        <span className="mdalert">
+          {spareWaiting(a)
+            ? "Rebuild not started: a spare is attached, md has not taken it (frozen or read-only?)."
+            : "No rebuild running: add a disk with mdadm --add."}
+        </span>
+      );
+    if (a.sync_action === "frozen")
+      return <span className="mdquiet">Sync paused</span>;
+    if (a.mismatch_cnt !== null && a.mismatch_cnt > 0)
+      return (
+        <span className="mdwarn">
+          {a.mismatch_cnt} sectors mismatched in the last check
+        </span>
+      );
+    return <span className="mdquiet">Idle</span>;
+  }
+  const pct = a.progress === null ? null : a.progress * 100;
+  const clock = etaClock(a, now);
+  const counting = a.sync_action === "check" || a.sync_action === "repair";
+  const facts = [
+    a.speed_bps === null ? null : <b key="speed">{bytes(a.speed_bps)}/s</b>,
+    a.eta_s === null ? null : (
+      <span key="eta">
+        {clock && (
+          <>
+            ETA <b>{clock}</b> ·{" "}
+          </>
+        )}
+        {etaText(a.eta_s)} left
+      </span>
+    ),
+    counting && a.mismatch_cnt !== null ? (
+      <span key="mm" className={a.mismatch_cnt > 0 ? "mdwarn" : undefined}>
+        {a.mismatch_cnt} mismatches so far
+      </span>
+    ) : null,
+    a.degraded > 0 && rebuilding(a) ? (
+      <span key="red" className="mdalert">
+        {noRedundancy(a)
+          ? "no redundancy until done"
+          : "reduced redundancy until done"}
+      </span>
+    ) : null,
+    // A check or resync on a degraded array puts nothing back.
+    a.degraded > 0 && !rebuilding(a) ? (
+      <span key="red" className="mdalert">
+        no rebuild running
+      </span>
+    ) : null,
+  ].filter((f) => f !== null);
+  return (
+    <>
+      <div className="mdacthead">
+        <span className="mdwhat">{syncName(a)}</span>
+        <span className="mdpct">
+          {pct === null ? "waiting" : `${pct.toFixed(1)} %`}
+        </span>
+      </div>
+      <div
+        className={
+          arrayStatus(a).severity === "warning" ? "mdbar warn" : "mdbar"
+        }
+        role="progressbar"
+        aria-label={`${a.name} ${syncName(a)}`}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={pct === null ? undefined : Math.round(pct)}
+      >
+        <span style={{ width: `${pct ?? 0}%` }} />
+      </div>
+      {facts.length > 0 && <div className="mdfacts">{facts}</div>}
+    </>
   );
 }
