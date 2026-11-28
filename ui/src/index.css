@@ -1781,222 +1781,45 @@ tbody tr:hover .host-cell-name {
   font-size: var(--text-micro);
   color: var(--muted);
 }
-/* The heading line carries the summary badges ("1 rebuilding", "2 healthy"):
-   whether anything needs a look, before a row is read. */
-.mdtop {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1) var(--space-3);
-}
-.mdtop h3 {
-  margin: 0;
-  font: inherit;
-}
-.mdsummary {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-}
-.mdarrays > ul {
-  list-style: none;
-  margin: 0 0 var(--space-5);
-  padding: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-ui);
-  overflow: hidden;
-}
-/* Status · array · members · activity. Fixed tracks for the first two, so the
-   members and the bars line up from row to row. */
-.mdrow {
-  display: grid;
-  /* minmax(0, …): just above the breakpoint the tracks shrink rather than
-     overflow, which the list's overflow:hidden would cut off. */
-  grid-template-columns: 112px minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 2fr);
-  gap: var(--space-2) var(--space-5);
-  align-items: center;
-  padding: var(--space-3) var(--space-4);
-  font-size: var(--text-ui);
-}
-.mdrow + .mdrow {
-  border-top: 1px solid var(--border);
-}
-/* Degraded with nothing fixing it: red. A rebuild md is already running is
-   yellow, it needs no one; the row still says when redundancy is gone. */
-.mdrow.crit {
-  box-shadow: inset 3px 0 0 var(--st-crit);
-  background: linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--st-crit) 12%, var(--surface)),
-    transparent 45%
-  );
-}
-.mdrow.warn {
-  box-shadow: inset 3px 0 0 var(--st-warn);
-  background: linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--st-warn) 9%, var(--surface)),
-    transparent 45%
-  );
-}
-.mdrow.stale {
-  opacity: 0.72;
-}
-.mdid {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-.mdname {
-  color: var(--ink);
-  font-weight: 600;
-  font-size: var(--text-body);
-}
-.mdlevel {
-  color: var(--muted);
-}
+/* The Arrays table is the Filesystems table: type, ground and row height come
+   from table/td/.tablewrap. Only the words that flag trouble get a colour. */
+/* One line, like every other cell. A big array (.many) wraps instead, against
+   .fstable's nowrap: a twelve-disk raid6 must not push the state and sync
+   columns off the table. Wrapping every list squeezed a five-disk raid5 onto
+   two lines to make room. */
 .mdmembers {
-  display: flex;
+  display: inline-flex;
+  gap: 0 var(--space-3);
+}
+.mdmembers.many {
   flex-wrap: wrap;
-  gap: 6px;
-  min-width: 0;
-  list-style: none;
-  margin: 0;
-  padding: 0;
+  white-space: normal;
+  max-width: 32rem;
 }
 .mdmember {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 2px 8px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-strong);
-  background: var(--surface-2);
-  color: var(--ink-2);
-  font-family: var(--font-mono);
-  font-size: var(--text-micro);
-}
-.mdmember i {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  flex: none;
-  background: var(--st-ok);
-}
-.mdmember small {
-  font-family: var(--font-sans);
-  font-size: var(--text-micro);
-  color: var(--muted);
-}
-.mdmember.faulty {
-  border-color: var(--st-crit);
-  color: var(--st-crit-text);
-}
-.mdmember.faulty i {
-  background: var(--st-crit);
-}
-.mdmember.faulty small {
-  color: var(--st-crit-text);
-}
-.mdmember.rebuilding {
-  border-color: var(--st-warn);
-}
-.mdmember.rebuilding i {
-  background: var(--st-warn);
-}
-.mdmember.rebuilding small {
-  color: var(--st-warn-text);
-}
-.mdmember.spare i,
-.mdmember.other i {
-  background: var(--ink-3);
-}
-/* "vacant", not "empty": .empty is the page-wide empty state's class. */
-.mdmember.vacant {
-  border-style: dashed;
-  background: transparent;
-  color: var(--st-crit-text);
-  font-family: var(--font-sans);
-}
-.mdmember.vacant i {
-  background: transparent;
-  border: 1px solid var(--st-crit);
-}
-.mdact {
-  min-width: 0;
+  white-space: nowrap;
 }
 .mdquiet {
   color: var(--muted);
 }
-.mdwarn {
-  color: var(--st-warn-text);
-}
+.mdmember.faulty,
+.mdmember.vacant,
 .mdalert {
   color: var(--st-crit-text);
 }
-.mdacthead {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: var(--space-3);
-  margin-bottom: 6px;
+.mdmember.rebuilding,
+.mdwarn {
+  color: var(--st-warn-text);
 }
-.mdwhat {
-  color: var(--ink);
-}
-.mdpct {
-  color: var(--ink);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-.mdbar {
-  height: 6px;
-  border-radius: var(--radius-pill);
-  background: var(--track);
-  overflow: hidden;
-}
-.mdbar > span {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--ink-2);
-}
-.mdbar.warn > span {
-  background: var(--st-warn);
-}
-.mdfacts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1) var(--space-4);
-  margin-top: 6px;
+.mdmember.spare,
+.mdmember.other {
   color: var(--muted);
-  font-variant-numeric: tabular-nums;
 }
-.mdfacts b {
-  color: var(--ink-2);
-  font-weight: 500;
-}
-/* Narrow: name and status on top, members and activity full width below. */
-@media (max-width: 860px) {
-  .mdrow {
-    grid-template-columns: 1fr auto;
-  }
-  .mdrow > .mdstatus {
-    order: 2;
-    justify-self: end;
-    align-self: start;
-  }
-  .mdrow > .mdid {
-    order: 1;
-  }
-  .mdrow > .mdmembers {
-    order: 3;
-    grid-column: 1 / -1;
-  }
-  .mdrow > .mdact {
-    order: 4;
-    grid-column: 1 / -1;
-  }
+/* The sync's word, then the ten cells the Used column draws. */
+.mdsync {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
 }
 /* The Overview's line: a badge per array that is at work or degraded. */
 .mdsyncnote {

@@ -6,14 +6,13 @@ import {
   emptySlots,
   etaClock,
   etaText,
-  levelName,
   memberDrive,
   memberKind,
   mentionDetail,
+  mismatchesCurrent,
   needsMention,
   noRedundancy,
   spareWaiting,
-  syncName,
   syncing,
 } from "./arrays";
 
@@ -68,40 +67,41 @@ describe("md arrays", () => {
 
   it("leads with one status word, worst reading first", () => {
     const label = (over: Partial<MdArray>) => arrayStatus(mdArray(over));
-    expect(label({})).toEqual({ label: "Healthy", severity: "ok" });
+    expect(label({})).toEqual({ label: "healthy", severity: "ok" });
     expect(label({ sync_action: "check" })).toEqual({
-      label: "Checking",
+      label: "checking",
       severity: "neutral",
     });
-    expect(label({ sync_action: "resync" }).label).toBe("Resyncing");
-    expect(label({ sync_action: "frozen" }).label).toBe("Sync paused");
+    expect(label({ sync_action: "resync" }).label).toBe("resyncing");
+    expect(label({ sync_action: "frozen" }).label).toBe("sync paused");
+    expect(label({ sync_action: "weird" }).label).toBe("weird");
     // Degraded and fixing itself: yellow, nobody has to act.
     expect(label({ degraded: 1, sync_action: "recover" })).toEqual({
-      label: "Rebuilding",
+      label: "rebuilding",
       severity: "warning",
     });
     // Degraded and nothing fixing it: red.
     expect(label({ degraded: 1 })).toEqual({
-      label: "Degraded",
+      label: "degraded",
       severity: "critical",
     });
     expect(label({ degraded: 1, sync_action: "frozen" }).label).toBe(
-      "Degraded",
+      "degraded",
     );
     // A check or resync on a degraded array puts nothing back.
-    expect(label({ degraded: 1, sync_action: "check" }).label).toBe("Degraded");
+    expect(label({ degraded: 1, sync_action: "check" }).label).toBe("degraded");
     expect(label({ degraded: 1, sync_action: "resync" }).label).toBe(
-      "Degraded",
+      "degraded",
     );
     // A quiet host: a healthy array has nothing to say, a degraded one stays red.
-    expect(label({ stale: true }).label).toBe("No report");
+    expect(label({ stale: true }).label).toBe("no report");
     expect(label({ degraded: 1, stale: true })).toEqual({
-      label: "Degraded",
+      label: "degraded",
       severity: "critical",
     });
     expect(
       label({ degraded: 1, sync_action: "recover", stale: true }).label,
-    ).toBe("Degraded");
+    ).toBe("degraded");
   });
 
   it("names each member's part and the slots nobody holds", () => {
@@ -147,10 +147,6 @@ describe("md arrays", () => {
         }),
       ),
     ).toEqual([1]);
-    expect(syncName(a)).toBe("Rebuild onto sdc1");
-    expect(syncName(mdArray({ sync_action: "check" }))).toBe(
-      "Consistency check",
-    );
   });
 
   it("knows when a degraded array cannot lose another disk", () => {
@@ -163,10 +159,12 @@ describe("md arrays", () => {
     expect(noRedundancy(mdArray({ level: "raid10", degraded: 1 }))).toBe(true);
   });
 
-  it("spells the level", () => {
-    expect(levelName("raid1")).toBe("RAID 1");
-    expect(levelName("raid10")).toBe("RAID 10");
-    expect(levelName("linear")).toBe("linear");
+  it("trusts a mismatch count only from a check or an idle array", () => {
+    expect(mismatchesCurrent(mdArray())).toBe(true);
+    expect(mismatchesCurrent(mdArray({ sync_action: "check" }))).toBe(true);
+    expect(mismatchesCurrent(mdArray({ sync_action: "repair" }))).toBe(true);
+    expect(mismatchesCurrent(mdArray({ sync_action: "recover" }))).toBe(false);
+    expect(mismatchesCurrent(mdArray({ stale: true }))).toBe(false);
   });
 
   it("says when a sync ends on the clock, from the reading's time", () => {

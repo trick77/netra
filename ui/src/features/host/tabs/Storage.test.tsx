@@ -359,28 +359,31 @@ describe("MdArrays", () => {
     expect(none).toBeEmptyDOMElement();
   });
 
-  const rows = () =>
-    screen
-      .getAllByRole("listitem")
-      .filter((li) => li.classList.contains("mdrow"));
+  // The table's body rows, header left out.
+  const rows = () => screen.getAllByRole("row").slice(1);
 
-  it("says a healthy array is healthy, in words, not [UU]", () => {
+  it("puts each array on one table row, name first, in words not [UU]", () => {
     render(
       <MdArrays rows={[mdArrayFixture(), mdArrayFixture({ name: "md3" })]} />,
     );
-    const [row] = rows();
-    expect(row).toHaveTextContent("Healthy");
-    expect(row).toHaveTextContent("RAID 1 · 2 of 2 disks");
-    expect(row).toHaveTextContent("Idle");
-    expect(row).not.toHaveTextContent("[UU]");
     expect(
-      within(screen.getByRole("list", { name: "md2 members" })).getAllByRole(
-        "listitem",
-      ),
-    ).toHaveLength(2);
-    expect(screen.getByLabelText("Arrays summary")).toHaveTextContent(
-      "2 healthy",
+      screen.getAllByRole("columnheader").map((th) => th.textContent),
+    ).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("Array"),
+        expect.stringContaining("State"),
+        expect.stringContaining("Mismatches"),
+      ]),
     );
+    const [row] = rows();
+    const cells = within(row!).getAllByRole("cell");
+    expect(cells[0]).toHaveTextContent("md2raid1");
+    expect(cells[1]).toHaveTextContent("healthy");
+    expect(cells[2]).toHaveTextContent("2 / 2");
+    expect(cells[3]).toHaveTextContent("sda1sdc1");
+    expect(row).not.toHaveTextContent("[UU]");
+    expect(row).not.toHaveClass("rail");
+    expect(rows()).toHaveLength(2);
   });
 
   it("shows a check's progress, speed, end and mismatches so far", () => {
@@ -399,18 +402,18 @@ describe("MdArrays", () => {
       />,
     );
     const [row] = rows();
-    expect(row).toHaveTextContent("Checking");
-    expect(row).toHaveTextContent("Consistency check89.6 %");
-    expect(row).toHaveTextContent("98.7 MB/s");
+    const cells = within(row!).getAllByRole("cell");
+    expect(cells[1]).toHaveTextContent("checking");
+    expect(cells[4]).toHaveTextContent(/^check.*89%$/);
+    expect(cells[5]).toHaveTextContent("98.7 MB/s");
     // A weekday may lead the time where midnight falls in between.
-    expect(row).toHaveTextContent(/ETA (\w{3} )?\d\d:\d\d · 1 h 45 min left/);
-    expect(row).toHaveTextContent("0 mismatches so far");
-    expect(
-      screen.getByRole("progressbar", { name: "md2 Consistency check" }),
-    ).toHaveAttribute("aria-valuenow", "90");
+    expect(cells[6]).toHaveTextContent(/^(\w{3} )?\d\d:\d\d · 1 h 45 min$/);
+    expect(cells[7]).toHaveTextContent("0");
+    // A check needs no one: no rail.
+    expect(row).not.toHaveClass("rail");
   });
 
-  it("marks a rebuild yellow and says the redundancy is gone until it ends", () => {
+  it("marks a rebuild yellow and names the disk it writes onto", () => {
     render(
       <MdArrays
         rows={[
@@ -428,16 +431,35 @@ describe("MdArrays", () => {
       />,
     );
     const [row] = rows();
-    expect(row).toHaveClass("warn");
-    expect(row).toHaveTextContent("Rebuilding");
-    expect(row).toHaveTextContent("1 of 2 disks");
-    expect(row).toHaveTextContent("Rebuild onto sdc1");
-    expect(row).toHaveTextContent("sdb1faulty");
-    expect(row).toHaveTextContent("sdc1rebuilding");
-    expect(row).toHaveTextContent("no redundancy until done");
-    expect(screen.getByLabelText("Arrays summary")).toHaveTextContent(
-      "1 rebuilding",
+    const cells = within(row!).getAllByRole("cell");
+    expect(row).toHaveClass("rail-warning");
+    expect(cells[1]).toHaveTextContent("rebuilding");
+    expect(cells[2]).toHaveTextContent("1 / 2, no redundancy");
+    expect(cells[3]).toHaveTextContent("sda1sdb1 faultysdc1 rebuilding");
+    expect(cells[4]).toHaveTextContent(/^rebuild.*17%$/);
+  });
+
+  it("never rounds a running sync up to 100%, nor shows an old count", () => {
+    render(
+      <MdArrays
+        rows={[
+          mdArrayFixture({
+            degraded: 1,
+            sync_action: "recover",
+            progress: 0.996,
+            mismatch_cnt: 128,
+            members: [
+              { device: "sda1", state: "in_sync", slot: 0 },
+              { device: "sdc1", state: "spare", slot: 1 },
+            ],
+          }),
+        ]}
+      />,
     );
+    const cells = within(rows()[0]!).getAllByRole("cell");
+    expect(cells[4]).toHaveTextContent(/99%$/);
+    // A rebuild leaves the last check's count standing: not the rebuild's.
+    expect(cells[7]).toHaveTextContent("–");
   });
 
   it("marks a degraded array nothing is fixing red, with its empty slot", () => {
@@ -453,11 +475,12 @@ describe("MdArrays", () => {
       />,
     );
     const [row] = rows();
-    expect(row).toHaveClass("crit");
-    expect(row).toHaveTextContent("Degraded");
-    expect(row).toHaveTextContent("slot 1 empty");
-    expect(row).toHaveTextContent("No rebuild running");
-    expect(screen.queryByRole("progressbar")).toBeNull();
+    const cells = within(row!).getAllByRole("cell");
+    expect(row).toHaveClass("rail-critical");
+    expect(cells[1]).toHaveTextContent("degraded");
+    expect(cells[3]).toHaveTextContent("slot 1 empty");
+    expect(cells[4]).toHaveTextContent("no rebuild");
+    expect(cells[7]).toHaveTextContent("128");
   });
 
   it("keeps a degraded array red while md only checks it", () => {
@@ -474,14 +497,13 @@ describe("MdArrays", () => {
       />,
     );
     const [row] = rows();
-    expect(row).toHaveClass("crit");
-    expect(row).toHaveTextContent("Degraded");
-    expect(row).toHaveTextContent("Consistency check12.0 %");
-    expect(row).toHaveTextContent("no rebuild running");
-    expect(row).not.toHaveTextContent("redundancy until done");
+    const cells = within(row!).getAllByRole("cell");
+    expect(row).toHaveClass("rail-critical");
+    expect(cells[1]).toHaveTextContent("degraded");
+    expect(cells[4]).toHaveTextContent(/^check.*12%$/);
   });
 
-  it("says a rebuild has not started when a spare waits", () => {
+  it("calls a spare md has not taken a spare", () => {
     render(
       <MdArrays
         rows={[
@@ -496,12 +518,10 @@ describe("MdArrays", () => {
         ]}
       />,
     );
-    const [row] = rows();
-    expect(row).toHaveTextContent("sdc1spare");
-    expect(row).toHaveTextContent(
-      /^.*Rebuild not started: a spare is attached/,
-    );
-    expect(row).not.toHaveTextContent("mdadm --add");
+    const cells = within(rows()[0]!).getAllByRole("cell");
+    expect(cells[1]).toHaveTextContent("degraded");
+    expect(cells[3]).toHaveTextContent("sda1sdc1 spare");
+    expect(cells[4]).toHaveTextContent("rebuild not started");
   });
 
   it("keeps a quiet host's degraded array red", () => {
@@ -517,16 +537,20 @@ describe("MdArrays", () => {
       />,
     );
     const [row] = rows();
-    expect(row).toHaveClass("crit");
-    expect(row).toHaveTextContent("Degraded");
-    expect(row).toHaveTextContent("Last reported");
+    expect(row).toHaveClass("rail-critical");
+    expect(within(row!).getAllByRole("cell")[1]).toHaveTextContent("degraded");
   });
 
-  it("says what the last check found on an idle array", () => {
-    render(<MdArrays rows={[mdArrayFixture({ mismatch_cnt: 128 })]} />);
-    expect(
-      screen.getByText("128 sectors mismatched in the last check"),
-    ).toBeInTheDocument();
+  it("sorts the worst array first", () => {
+    render(
+      <MdArrays
+        rows={[
+          mdArrayFixture({ name: "md0" }),
+          mdArrayFixture({ name: "md1", degraded: 1 }),
+        ]}
+      />,
+    );
+    expect(within(rows()[0]!).getAllByRole("cell")[0]).toHaveTextContent("md1");
   });
 
   it("draws no live progress for an array the host stopped reporting", () => {
@@ -542,10 +566,10 @@ describe("MdArrays", () => {
         ]}
       />,
     );
-    expect(screen.queryByRole("progressbar")).toBeNull();
-    expect(rows()[0]).toHaveTextContent("No report");
-    expect(
-      screen.getByText(/^Last reported 3 h .*consistency check at 40\.0 %/),
-    ).toBeInTheDocument();
+    const cells = within(rows()[0]!).getAllByRole("cell");
+    expect(cells[1]).toHaveTextContent("no report");
+    // Where the host stopped, not where the sync is: no bar, no speed.
+    expect(cells[4]).toHaveTextContent(/^last report 3 h/);
+    for (const i of [5, 6, 7]) expect(cells[i]).toHaveTextContent("–");
   });
 });
