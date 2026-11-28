@@ -1081,11 +1081,74 @@ describe("Overview, md arrays", () => {
         },
       ],
     });
-    expect(screen.getByLabelText("Arrays at work")).toHaveTextContent(
-      "md1 check 69.0 %, 5 h 36 min left",
+    expect(screen.getByLabelText("Arrays needing a look")).toHaveTextContent(
+      "md1 checking 69.0 %, 5 h 36 min left",
     );
-    expect(screen.getByLabelText("Arrays at work")).not.toHaveTextContent(
-      "md3",
+    expect(
+      screen.getByLabelText("Arrays needing a look"),
+    ).not.toHaveTextContent("md3");
+  });
+
+  it("names a degraded array even while md is not working on it", () => {
+    renderOverview({
+      arrays: [
+        {
+          ...md,
+          name: "md1",
+          degraded: 1,
+          sync_action: "idle",
+          progress: null,
+          eta_s: null,
+        },
+      ],
+    });
+    expect(screen.getByLabelText("Arrays needing a look")).toHaveTextContent(
+      "md1 degraded no rebuild running",
+    );
+  });
+
+  // A check on a degraded array puts nothing back: still red, not a rebuild.
+  it("keeps a degraded array red while md only checks it", () => {
+    renderOverview({
+      arrays: [
+        {
+          ...md,
+          name: "md1",
+          sync_action: "check",
+          progress: 0.69,
+          eta_s: 20160,
+        },
+        {
+          ...md,
+          name: "md2",
+          degraded: 1,
+          sync_action: "check",
+          progress: 0.12,
+          eta_s: null,
+        },
+      ],
+    });
+    expect(screen.getByLabelText("Arrays needing a look")).toHaveTextContent(
+      "md1 checking 69.0 %, 5 h 36 min left · md2 degraded no rebuild running, check 12.0 %",
+    );
+  });
+
+  it("keeps naming a degraded array whose host went quiet", () => {
+    renderOverview({
+      arrays: [
+        {
+          ...md,
+          name: "md1",
+          degraded: 1,
+          sync_action: "idle",
+          progress: null,
+          eta_s: null,
+          stale: true,
+        },
+      ],
+    });
+    expect(screen.getByLabelText("Arrays needing a look")).toHaveTextContent(
+      /^md1 degraded last reported/,
     );
   });
 
@@ -1101,7 +1164,7 @@ describe("Overview, md arrays", () => {
         },
       ],
     });
-    expect(screen.queryByLabelText("Arrays at work")).toBeNull();
+    expect(screen.queryByLabelText("Arrays needing a look")).toBeNull();
   });
 
   // A host that went quiet mid-check: its last progress is not news.
@@ -1118,6 +1181,6 @@ describe("Overview, md arrays", () => {
         },
       ],
     });
-    expect(screen.queryByLabelText("Arrays at work")).toBeNull();
+    expect(screen.queryByLabelText("Arrays needing a look")).toBeNull();
   });
 });

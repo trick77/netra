@@ -600,6 +600,15 @@ export function getDrives(id: number | string): Promise<Drive[]> {
   return request<Drive[]>(`/api/v1/hosts/${id}/drives`);
 }
 
+/** One device in an array (read.MdMember). slot is absent for a spare or a
+ * failed member: it holds no position. */
+export interface MdMember {
+  device: string;
+  /** Comma-separated sysfs states: in_sync, faulty, spare, write_mostly... */
+  state: string;
+  slot?: number;
+}
+
 /** One md array as its agent last reported it (read.MdArray). */
 export interface MdArray {
   name: string;
@@ -616,7 +625,7 @@ export interface MdArray {
   /** Seconds left at the current speed. */
   eta_s: number | null;
   mismatch_cnt: number | null;
-  members: { device: string; state: string; slot?: number }[];
+  members: MdMember[];
   ts: string;
   /** Not reported for a while: the figures are as of `ts`, not now. */
   stale: boolean;

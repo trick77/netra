@@ -18,10 +18,10 @@ import type {
   MetricsResponse,
   Unit,
 } from "../../../lib/api";
-import { syncLine, syncing } from "../arrays";
+import { arrayStatus, mentionDetail, needsMention } from "../arrays";
 import { binaryBytes, bytes, percent, relative } from "../../../lib/format";
 import { FLAP_THRESHOLD, isReporting, osLabel } from "../../../lib/host";
-import type { Severity } from "../../../ui/Badge";
+import { Badge, type Severity } from "../../../ui/Badge";
 import { Panel } from "./Panel";
 import { SeverityMark } from "../../../ui/SeverityMark";
 import { When } from "../../../ui/When";
@@ -558,9 +558,7 @@ export function Overview({
   mutes,
   arrays,
 }: OverviewProps) {
-  // A stale row is a host that stopped reporting mid-sync: its progress is
-  // frozen, not live, and this line claims the work is happening now.
-  const working = (arrays ?? []).filter((a) => syncing(a) && !a.stale);
+  const working = (arrays ?? []).filter(needsMention);
   const attention = needsAttention({
     host,
     hostMetrics,
@@ -637,11 +635,26 @@ export function Overview({
           a single host (#92). */}
       <AttentionBand rows={attention} now={now ?? new Date()} />
       {/* A check or a rebuild keeps the disks busy and the load up for
-          hours, and nothing else on this tab says so. Only while one runs:
-          an idle array has nothing to tell the Overview. */}
+          hours, and nothing else on this tab says so; a degraded array is
+          one disk from data loss. A healthy idle array has nothing to tell
+          the Overview. */}
       {working.length > 0 && (
-        <p className="mdsyncnote" aria-label="Arrays at work">
-          {working.map(syncLine).join(" · ")}
+        <p className="mdsyncnote" aria-label="Arrays needing a look">
+          {working.map((a, i) => {
+            const s = arrayStatus(a);
+            const detail = mentionDetail(a, now);
+            return (
+              <span key={a.name}>
+                {/* Text, not a gap: copied or read aloud, one array's
+                    detail would run into the next one's name. */}
+                {i > 0 && <span className="mdsep">{" · "}</span>}
+                <Badge severity={s.severity}>
+                  {a.name} {s.label.toLowerCase()}
+                </Badge>{" "}
+                {detail}
+              </span>
+            );
+          })}
         </p>
       )}
       {/* The machine in one line, under the name: what it is, where it is.
