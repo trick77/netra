@@ -3684,6 +3684,11 @@ svg.spark {
 .evlist li:last-child {
   border-bottom: 0;
 }
+/* A message without spaces (an image reference, a long unit name) breaks
+   inside its own track rather than running out of the card. */
+.evlist li > span:nth-child(3) {
+  overflow-wrap: anywhere;
+}
 .evlist time,
 .evlist li > :first-child {
   color: var(--muted);
