@@ -15,7 +15,10 @@ COPY ui/ ./
 RUN npm run build
 
 # --- Go sources: the module and the code, shared by both binaries ---------------
-FROM golang:1.27-alpine AS gosrc
+# $BUILDPLATFORM, not the target: Go cross-compiles natively and the sources are
+# arch-independent, while the arm64 compile under QEMU takes minutes. Only the
+# runtime stage's apk add is emulated.
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS gosrc
 WORKDIR /src
 COPY backend/go.mod backend/go.sum ./
 RUN go mod download
@@ -24,9 +27,11 @@ COPY backend/internal/ ./internal/
 
 # --- Agent: build the binary ----------------------------------------------------
 FROM gosrc AS agent-build
+# Set by BuildKit: the release builds this image for more than one platform.
+ARG TARGETOS TARGETARCH
 # Declared after the module download: it changes on every release.
 ARG VERSION=dev
-RUN CGO_ENABLED=0 go build -trimpath \
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
       -ldflags="-s -w -X github.com/trick77/ship/kit/version.Version=${VERSION}" \
       -o /out/netra-agent ./cmd/netra-agent
 
@@ -54,11 +59,14 @@ ENTRYPOINT ["/usr/local/bin/netra-agent"]
 
 # --- Hub: build the binary ------------------------------------------------------
 FROM gosrc AS build
+# The hub ships amd64 only, but builds on an arm64 Mac: without the target, the
+# binary would come out in the host's architecture.
+ARG TARGETOS TARGETARCH
 # .dockerignore keeps the checkout's dist/ out of the context, so the ui stage's
 # output is the only thing go:embed sees.
 COPY --from=ui /src/backend/internal/hub/web/dist ./internal/hub/web/dist
 ARG VERSION=dev
-RUN CGO_ENABLED=0 go build -trimpath \
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
       -ldflags="-s -w -X github.com/trick77/ship/kit/version.Version=${VERSION}" \
       -o /out/netra ./cmd/netra
 

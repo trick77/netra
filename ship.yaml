@@ -18,8 +18,10 @@ steps:
 images:
   - {}
   # The agent, same version as the hub it reports to.
+  # arm64 for the Raspberry Pi 5 on Raspberry Pi OS 64-bit. No linux/arm/v7: older 32-bit Pis are out of scope.
   - suffix: -agent
     target: netra-agent
+    platforms: [linux/amd64, linux/arm64]
 allow:
   - { rule: distroless, image: -agent, why: "the agent runs smartctl: distroless has no smartmontools" }
   - { rule: containerfile, image: -agent, why: "root by design: smartctl's ATA/NVMe passthrough ioctls need SYS_RAWIO, non-root gets EACCES on every SMART read" }
