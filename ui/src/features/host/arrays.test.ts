@@ -1,15 +1,17 @@
 import { describe, expect, it } from "vitest";
-import type { MdArray } from "../../lib/api";
+import type { MdArray, MdSync } from "../../lib/api";
 import {
   arrayStatus,
   arraysByDrive,
   emptySlots,
-  etaClock,
   etaText,
   memberDrive,
   memberKind,
   mentionDetail,
+  mismatchChange,
+  mismatchChecks,
   mismatchesCurrent,
+  mismatchSteps,
   needsMention,
   noRedundancy,
   spareWaiting,
@@ -167,21 +169,53 @@ describe("md arrays", () => {
     expect(mismatchesCurrent(mdArray({ stale: true }))).toBe(false);
   });
 
-  it("says when a sync ends on the clock, from the reading's time", () => {
-    const now = new Date("2026-11-28T13:05:00Z");
-    expect(
-      etaClock({ ts: "2026-11-28T13:00:00Z", eta_s: 3600 }, now, "UTC"),
-    ).toBe("14:00");
-    expect(
-      etaClock({ ts: "2026-11-28T13:00:00Z", eta_s: 14 * 3600 }, now, "UTC"),
-    ).toBe("Sun 03:00");
-    // Past six days a weekday names the wrong week: the date instead.
-    expect(
-      etaClock({ ts: "2026-11-28T13:00:00Z", eta_s: 9 * 86_400 }, now, "UTC"),
-    ).toBe("7 Dec 13:00");
-    expect(etaClock({ ts: "2026-11-28T13:00:00Z", eta_s: null }, now)).toBe(
+  it("draws the mismatch count as a step per finished check", () => {
+    const sync = (
+      name: string,
+      ended: string,
+      count: number,
+      extra: Partial<MdSync> = {},
+    ): MdSync => ({
+      name,
+      action: "check",
+      started_at: ended,
+      ended_at: ended,
+      progress: 1,
+      completed: true,
+      mismatch_cnt: count,
+      active_s: 0,
+      ...extra,
+    });
+    const syncs = [
+      sync("md3", "2026-11-05T00:00:00Z", 12),
+      sync("md3", "2026-10-01T00:00:00Z", 8),
+      // Stopped half way, another array, a rebuild: none is a step.
+      sync("md3", "2026-11-03T00:00:00Z", 2, { completed: false }),
+      sync("md2", "2026-11-04T00:00:00Z", 99),
+      sync("md3", "2026-11-02T00:00:00Z", 50, { action: "recover" }),
+    ];
+    const checks = mismatchChecks(syncs, "md3");
+    expect(checks.map((c) => c.count)).toEqual([8, 12]);
+
+    // Points on the 1st, 3rd, 5th, 7th and 9th: October's 8 until the check
+    // on the 5th, then 12.
+    const window = {
+      from: "2026-11-01T00:00:00Z",
+      to: "2026-11-09T00:00:00Z",
+    };
+    const steps = mismatchSteps(checks, window, 5);
+    expect(steps).toEqual([8, 8, 12, 12, 12]);
+    expect(mismatchChange(steps)).toBe(4);
+
+    // Before the first check the hub knows of, nothing is drawn.
+    expect(mismatchSteps(checks.slice(1), window, 5)).toEqual([
       null,
-    );
+      null,
+      12,
+      12,
+      12,
+    ]);
+    expect(mismatchChange([null, null])).toBe(null);
   });
 
   it("says the time left in hours and minutes", () => {

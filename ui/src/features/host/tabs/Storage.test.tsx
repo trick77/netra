@@ -1,7 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { MdArray, MetricsResponse } from "../../../lib/api";
+import type { MdArray, MdSync, MetricsResponse } from "../../../lib/api";
 import { ABSENT } from "../../../lib/format";
 import { STORAGE_GROUPS } from "../chartSpecs";
 import { DriveRows, FilesystemTable, MdArrays } from "./Storage";
@@ -368,25 +374,28 @@ describe("MdArrays", () => {
     );
     expect(
       screen.getAllByRole("columnheader").map((th) => th.textContent),
-    ).toEqual(
-      expect.arrayContaining([
-        expect.stringContaining("Array"),
-        expect.stringContaining("State"),
-        expect.stringContaining("Mismatches"),
-      ]),
-    );
+    ).toEqual([
+      expect.stringContaining("Array"),
+      expect.stringContaining("Disks"),
+      expect.stringContaining("Members"),
+      expect.stringContaining("Sync"),
+      expect.stringContaining("ETA"),
+      expect.stringContaining("Last sync"),
+      expect.stringContaining("Mismatches"),
+    ]);
     const [row] = rows();
     const cells = within(row!).getAllByRole("cell");
-    expect(cells[0]).toHaveTextContent("md2raid1");
-    expect(cells[1]).toHaveTextContent("healthy");
-    expect(cells[2]).toHaveTextContent("2 / 2");
-    expect(cells[3]).toHaveTextContent("sda1sdc1");
+    // The state rides on the name, as Drive health's pill does.
+    expect(cells[0]).toHaveTextContent("md2raid1healthy");
+    expect(cells[1]).toHaveTextContent("2 / 2");
+    expect(cells[2]).toHaveTextContent("sda1sdc1");
+    expect(cells[5]).toHaveTextContent("–");
     expect(row).not.toHaveTextContent("[UU]");
     expect(row).not.toHaveClass("rail");
     expect(rows()).toHaveLength(2);
   });
 
-  it("shows a check's progress, speed, end and mismatches so far", () => {
+  it("shows a check's progress, time left and mismatches so far", () => {
     render(
       <MdArrays
         now={new Date("2026-11-28T13:05:00Z")}
@@ -403,12 +412,14 @@ describe("MdArrays", () => {
     );
     const [row] = rows();
     const cells = within(row!).getAllByRole("cell");
-    expect(cells[1]).toHaveTextContent("checking");
-    expect(cells[4]).toHaveTextContent(/^check.*89%$/);
-    expect(cells[5]).toHaveTextContent("98.7 MB/s");
-    // A weekday may lead the time where midnight falls in between.
-    expect(cells[6]).toHaveTextContent(/^(\w{3} )?\d\d:\d\d · 1 h 45 min$/);
-    expect(cells[7]).toHaveTextContent("0");
+    expect(cells[0]).toHaveTextContent("checking");
+    // The bar and its figure; the Last sync pill names the sync. (The
+    // meter's label is screen-reader text.)
+    expect(cells[3]).toHaveTextContent(/89%$/);
+    // How long it has left, no clock time and no speed.
+    expect(cells[4]).toHaveTextContent(/^1 h 45 min$/);
+    expect(row).not.toHaveTextContent("MB/s");
+    expect(cells[6]).toHaveTextContent("0");
     // A check needs no one: no rail.
     expect(row).not.toHaveClass("rail");
   });
@@ -433,10 +444,14 @@ describe("MdArrays", () => {
     const [row] = rows();
     const cells = within(row!).getAllByRole("cell");
     expect(row).toHaveClass("rail-warning");
-    expect(cells[1]).toHaveTextContent("rebuilding");
-    expect(cells[2]).toHaveTextContent("1 / 2, no redundancy");
-    expect(cells[3]).toHaveTextContent("sda1sdb1 faultysdc1 rebuilding");
-    expect(cells[4]).toHaveTextContent(/^rebuild.*17%$/);
+    expect(cells[0]).toHaveTextContent("rebuilding");
+    expect(cells[1]).toHaveTextContent("1 / 2, no redundancy");
+    // The disk it writes onto by colour and title, no third "rebuilding".
+    expect(cells[2]).toHaveTextContent(/^sda1sdb1 faultysdc1$/);
+    expect(
+      within(cells[2]!).getByLabelText("sdc1, rebuilding onto this disk"),
+    ).toHaveClass("rebuilding");
+    expect(cells[3]).toHaveTextContent(/17%$/);
   });
 
   it("never rounds a running sync up to 100%, nor shows an old count", () => {
@@ -457,9 +472,9 @@ describe("MdArrays", () => {
       />,
     );
     const cells = within(rows()[0]!).getAllByRole("cell");
-    expect(cells[4]).toHaveTextContent(/99%$/);
+    expect(cells[3]).toHaveTextContent(/99%$/);
     // A rebuild leaves the last check's count standing: not the rebuild's.
-    expect(cells[7]).toHaveTextContent("–");
+    expect(cells[6]).toHaveTextContent("–");
   });
 
   it("marks a degraded array nothing is fixing red, with its empty slot", () => {
@@ -477,10 +492,10 @@ describe("MdArrays", () => {
     const [row] = rows();
     const cells = within(row!).getAllByRole("cell");
     expect(row).toHaveClass("rail-critical");
-    expect(cells[1]).toHaveTextContent("degraded");
-    expect(cells[3]).toHaveTextContent("slot 1 empty");
-    expect(cells[4]).toHaveTextContent("no rebuild");
-    expect(cells[7]).toHaveTextContent("128");
+    expect(cells[0]).toHaveTextContent("degraded");
+    expect(cells[2]).toHaveTextContent("slot 1 empty");
+    expect(cells[3]).toHaveTextContent("no rebuild");
+    expect(cells[6]).toHaveTextContent("128");
   });
 
   it("keeps a degraded array red while md only checks it", () => {
@@ -499,8 +514,8 @@ describe("MdArrays", () => {
     const [row] = rows();
     const cells = within(row!).getAllByRole("cell");
     expect(row).toHaveClass("rail-critical");
-    expect(cells[1]).toHaveTextContent("degraded");
-    expect(cells[4]).toHaveTextContent(/^check.*12%$/);
+    expect(cells[0]).toHaveTextContent("degraded");
+    expect(cells[3]).toHaveTextContent(/12%$/);
   });
 
   it("calls a spare md has not taken a spare", () => {
@@ -519,9 +534,9 @@ describe("MdArrays", () => {
       />,
     );
     const cells = within(rows()[0]!).getAllByRole("cell");
-    expect(cells[1]).toHaveTextContent("degraded");
-    expect(cells[3]).toHaveTextContent("sda1sdc1 spare");
-    expect(cells[4]).toHaveTextContent("rebuild not started");
+    expect(cells[0]).toHaveTextContent("degraded");
+    expect(cells[2]).toHaveTextContent("sda1sdc1 spare");
+    expect(cells[3]).toHaveTextContent("rebuild not started");
   });
 
   it("keeps a quiet host's degraded array red", () => {
@@ -538,7 +553,7 @@ describe("MdArrays", () => {
     );
     const [row] = rows();
     expect(row).toHaveClass("rail-critical");
-    expect(within(row!).getAllByRole("cell")[1]).toHaveTextContent("degraded");
+    expect(within(row!).getAllByRole("cell")[0]).toHaveTextContent("degraded");
   });
 
   it("sorts the worst array first", () => {
@@ -567,9 +582,134 @@ describe("MdArrays", () => {
       />,
     );
     const cells = within(rows()[0]!).getAllByRole("cell");
-    expect(cells[1]).toHaveTextContent("no report");
-    // Where the host stopped, not where the sync is: no bar, no speed.
-    expect(cells[4]).toHaveTextContent(/^last report 3 h/);
-    for (const i of [5, 6, 7]) expect(cells[i]).toHaveTextContent("–");
+    expect(cells[0]).toHaveTextContent("no report");
+    // Where the host stopped, not where the sync is: no bar, no time left.
+    expect(cells[3]).toHaveTextContent(/^last report 3 h/);
+    for (const i of [4, 6]) expect(cells[i]).toHaveTextContent("–");
+  });
+
+  const NOW = new Date("2026-11-29T12:00:00Z");
+  const check = (over: Partial<MdSync> = {}): MdSync => ({
+    name: "md2",
+    action: "check",
+    started_at: "2026-11-26T07:48:00Z",
+    ended_at: "2026-11-26T12:00:00Z",
+    progress: 1,
+    completed: true,
+    mismatch_cnt: 0,
+    active_s: 0,
+    ...over,
+  });
+
+  it("names the last sync, when it ended and how long it took", () => {
+    render(
+      <MdArrays
+        now={NOW}
+        rows={[
+          mdArrayFixture({ last_sync: check() }),
+          mdArrayFixture({
+            name: "md3",
+            last_sync: check({
+              name: "md3",
+              completed: false,
+              progress: 0.624,
+              ended_at: "2026-11-20T12:00:00Z",
+            }),
+          }),
+          mdArrayFixture({
+            name: "md4",
+            sync_action: "recover",
+            degraded: 1,
+            last_sync: check({
+              name: "md4",
+              action: "recover",
+              started_at: "2026-11-29T10:00:00Z",
+              ended_at: null,
+              completed: null,
+            }),
+          }),
+          // Run in two slices days apart: the time md spent, not the days.
+          mdArrayFixture({
+            name: "md5",
+            last_sync: check({
+              name: "md5",
+              started_at: "2026-11-20T12:00:00Z",
+              ended_at: "2026-11-24T12:00:00Z",
+              active_s: 9 * 3600,
+            }),
+          }),
+          // A quiet host's open sync has no clock running on it.
+          mdArrayFixture({
+            name: "md6",
+            stale: true,
+            last_sync: check({
+              name: "md6",
+              started_at: "2026-11-01T10:00:00Z",
+              ended_at: null,
+              completed: null,
+            }),
+          }),
+        ]}
+      />,
+    );
+    // includes, not startsWith: a railed row opens on its severity's word.
+    const lastSync = (name: string) =>
+      within(rows().find((r) => r.textContent?.includes(name))!).getAllByRole(
+        "cell",
+      )[5];
+    // Sorted by it, the oldest sync comes first.
+    fireEvent.click(screen.getByRole("button", { name: /Last sync/ }));
+    expect(rows()[0]).toHaveTextContent("md6");
+    expect(lastSync("md2")).toHaveTextContent(/^check3 d ago · 4 h 12 min$/);
+    // mdcheck runs a check a night at a time: paused, not failed.
+    expect(lastSync("md3")).toHaveTextContent(/^checkpaused at 62% · 9 d ago$/);
+    expect(lastSync("md4")).toHaveTextContent(/^rebuildstarted 2 h ago$/);
+    expect(lastSync("md5")).toHaveTextContent(/^check5 d ago · 9 h$/);
+    expect(lastSync("md6")).toHaveTextContent(/^checkno report$/);
+  });
+
+  it("draws the mismatch count over the range once a check found any", () => {
+    const window = {
+      from: "2026-08-31T12:00:00Z",
+      to: "2026-11-29T12:00:00Z",
+    };
+    render(
+      <MdArrays
+        now={NOW}
+        range="3mo"
+        rows={[
+          // A new check is under way and has counted 300 so far: the figure
+          // stays the last finished check's, where the line ends.
+          mdArrayFixture({
+            mismatch_cnt: 300,
+            sync_action: "check",
+            progress: 0.1,
+          }),
+          mdArrayFixture({ name: "md3", mismatch_cnt: 0 }),
+        ]}
+        syncs={{
+          window,
+          syncs: [
+            check({ ended_at: "2026-08-01T00:00:00Z", mismatch_cnt: 8 }),
+            check({ ended_at: "2026-11-26T12:12:00Z", mismatch_cnt: 12 }),
+            check({ name: "md3", mismatch_cnt: 0 }),
+          ],
+        }}
+      />,
+    );
+    const mismatches = (name: string) =>
+      within(rows().find((r) => r.textContent?.startsWith(name))!).getAllByRole(
+        "cell",
+      )[6]!;
+    // md2: the count, its steps, and +4 over the range.
+    expect(mismatches("md2")).toHaveTextContent(/^12\+4$/);
+    expect(
+      within(mismatches("md2")).getByRole("button", {
+        name: "md2 mismatches: open the chart",
+      }),
+    ).toBeInTheDocument();
+    // md3 never found one: the digit alone.
+    expect(mismatches("md3")).toHaveTextContent(/^0$/);
+    expect(within(mismatches("md3")).queryByRole("button")).toBeNull();
   });
 });

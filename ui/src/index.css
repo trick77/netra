@@ -1827,6 +1827,22 @@ tbody tr:hover .host-cell-name {
   align-items: center;
   gap: var(--space-3);
 }
+/* Name and level, then the state's badge, as Drive health's pill sits. The
+   last sync's pill, then when. The mismatch count, its steps, its change. */
+.mdname,
+.mdlast,
+.mdmismatch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.mdmismatch {
+  justify-content: flex-end;
+}
+.mddelta {
+  min-width: 3.5em;
+  text-align: right;
+}
 /* The Overview's line: a badge per array that is at work or degraded. */
 .mdsyncnote {
   display: flex;

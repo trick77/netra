@@ -36,6 +36,7 @@ import {
 import { Ledger } from "./Ledger";
 import { PairRows } from "./PairRows";
 import { DriveRows, FilesystemTable, MdArrays } from "./Storage";
+import type { ArraySyncs } from "../arrays";
 import { resolveSpec } from "./resolveSpec";
 
 export interface GraphsProps {
@@ -67,6 +68,10 @@ export interface GraphsProps {
   /** The host's md arrays, for the Storage tab's Arrays section and the
    * array each drive row names. */
   arrays?: readonly MdArray[] | null;
+  /** Their syncs over the page's window, for the mismatch chart. */
+  arraySyncs?: ArraySyncs | null;
+  /** Another range's syncs, for the mismatch chart's enlarged view. */
+  fetchArraySyncs?: (range: Range) => Promise<ArraySyncs>;
   /** The mount inventory, for the Storage tab's Filesystems table. */
   filesystems?: readonly Filesystem[] | null;
   /** The host's last_seen, dating each mount's stored gauge. */
@@ -312,7 +317,12 @@ export function PanelGroups({
         ) : block.form === "drives" ? (
           <div key={block.title}>
             {/* The arrays over the drives they keep busy. */}
-            <MdArrays rows={sources.arrays ?? null} />
+            <MdArrays
+              rows={sources.arrays ?? null}
+              syncs={sources.arraySyncs ?? null}
+              range={sources.range}
+              fetchSyncs={sources.fetchArraySyncs}
+            />
             <DriveRows group={block} sources={sources} range={sources.range} />
           </div>
         ) : (
