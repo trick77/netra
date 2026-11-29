@@ -207,6 +207,53 @@ func TestIntegrationDimensionListingsRenderAsEmptyArrays(t *testing.T) {
 	}
 }
 
+// The md syncs over a window: [] for a host with none, a bad time is a 400,
+// an unknown host a 404.
+func TestIntegrationArraySyncsOverTheWire(t *testing.T) {
+	srv, s := newAdminFixture(t)
+	id, _ := createHost(t, srv, "mirrored")
+	base := "/api/v1/hosts/" + itoa(id) + "/arrays/syncs"
+	from := time.Now().Add(-7 * 24 * time.Hour).UTC().Format(time.RFC3339)
+
+	resp := doAdmin(t, srv, http.MethodGet, base+"?from="+from, "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d: %s", resp.StatusCode, readBody(t, resp))
+	}
+	if body := strings.TrimSpace(readBody(t, resp)); body != "[]" {
+		t.Errorf("body = %s, want []", body)
+	}
+
+	if _, err := s.Pool().Exec(context.Background(), `
+		INSERT INTO md_syncs (host_id, name, action, started_at, ended_at, done, total, completed, mismatch_cnt)
+		VALUES ($1, 'md2', 'check', now() - interval '2 days', now() - interval '1 day', 10, 10, true, 128)`, id); err != nil {
+		t.Fatalf("seed md_syncs: %v", err)
+	}
+	resp = doAdmin(t, srv, http.MethodGet, base+"?from="+from, "")
+	var syncs []struct {
+		Name        string  `json:"name"`
+		Progress    float64 `json:"progress"`
+		MismatchCnt int64   `json:"mismatch_cnt"`
+	}
+	decodeJSON(t, resp, &syncs)
+	if len(syncs) != 1 || syncs[0].Name != "md2" || syncs[0].MismatchCnt != 128 || syncs[0].Progress != 1 {
+		t.Errorf("syncs = %+v, want md2's check counting 128", syncs)
+	}
+
+	// No from, a from after to, and times that are not times.
+	for _, q := range []string{"", "?from=2026-11-29T00:00:00Z&to=2026-11-01T00:00:00Z",
+		"?from=yesterday", "?from=" + from + "&to=soon"} {
+		if resp := doAdmin(t, srv, http.MethodGet, base+q, ""); resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("GET %s: status = %d, want 400", q, resp.StatusCode)
+		}
+	}
+	if resp := doAdmin(t, srv, http.MethodGet, "/api/v1/hosts/4242/arrays/syncs?from="+from, ""); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("unknown host: status = %d, want 404", resp.StatusCode)
+	}
+	if resp := doAdmin(t, srv, http.MethodGet, "/api/v1/hosts/abc/arrays/syncs", ""); resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("non-numeric id: status = %d, want 400", resp.StatusCode)
+	}
+}
+
 // The whole /metrics envelope on the wire: the tier that answered, the step it
 // implies, both windows, and the column names that make the tier impossible to
 // confuse.
