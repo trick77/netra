@@ -11,6 +11,7 @@ import {
   getFilesystems,
   getDrives,
   getArrays,
+  getArraySyncs,
   getHost,
   getInterfaces,
   getMetrics,
@@ -21,6 +22,7 @@ import {
   type Container,
   type Drive,
   type MdArray,
+  type MdSync,
   type Event,
   type Filesystem,
   type Iface,
@@ -48,6 +50,7 @@ import {
 } from "../../lib/range";
 import { POLL_MS, pollMsFor, usePoll } from "../../lib/poll";
 import { loadRange } from "../settings/SettingsPage";
+import type { ArraySyncs } from "./arrays";
 import { RANGE_OPTIONS, RANGE_VALUES } from "./ranges";
 import { Events } from "./tabs/Events";
 import {
@@ -79,6 +82,20 @@ export type HostTab =
   | "packages"
   | "events"
   | "agent";
+
+/** The md syncs over a window, with the window they were asked for: the
+ * mismatch chart lays its steps out on it. */
+function arraySyncsOf(
+  hostId: number | string,
+  window: { from: string; to: string },
+): Promise<ArraySyncs> {
+  return getArraySyncs(hostId, window.from, window.to).then(
+    (syncs: MdSync[]) => ({
+      syncs,
+      window: { from: window.from, to: window.to },
+    }),
+  );
+}
 
 /** How many of the window's events the marked tabs ask for. */
 const MARKER_EVENTS = 500;
@@ -155,6 +172,9 @@ interface TabData {
   drives: Drive[] | null;
   /** The md arrays: Storage's Arrays section, the Overview's sync line. */
   arrays: MdArray[] | null;
+  /** The md syncs over the page's window: the Arrays table's mismatch
+   * chart. */
+  arraySyncs: ArraySyncs | null;
   /** Everything the hub says is wrong, fleet-wide -- narrowed to this host
    * where the band reads it. One endpoint answers for the whole fleet, so
    * there is nothing per-host to ask for. null when the call failed, which
@@ -260,6 +280,7 @@ const NO_DATA: TabData = {
   filesystems: null,
   drives: null,
   arrays: null,
+  arraySyncs: null,
   conditions: null,
   addresses: null,
   interfaces: null,
@@ -386,6 +407,12 @@ export function HostPage({
         step: familyStep(family, next, window.step),
       });
     },
+    [hostId],
+  );
+
+  // The md syncs of one range, for the mismatch chart's enlarged view.
+  const fetchArraySyncs = useCallback(
+    (next: Range) => arraySyncsOf(hostId, rangeWindow(next)),
     [hostId],
   );
 
@@ -614,6 +641,7 @@ export function HostPage({
               filesystems,
               drives,
               arrays,
+              arraySyncs,
               filesystemMetrics,
               diskIoMetrics,
               smartMetrics,
@@ -626,6 +654,8 @@ export function HostPage({
               // The md arrays over those drives. orNull: a hub too old to
               // serve the route draws no Arrays section.
               orNull(getArrays(hostId)),
+              // Their checks over the window, for the mismatch chart.
+              orNull(arraySyncsOf(hostId, window)),
               metrics("filesystem"),
               metrics("disk_io"),
               // The SMART readings over time, which is what turns the Drives
@@ -641,6 +671,7 @@ export function HostPage({
               filesystems,
               drives,
               arrays,
+              arraySyncs,
               filesystemMetrics,
               diskIoMetrics,
               smartMetrics,
@@ -1092,6 +1123,8 @@ export function HostPage({
               range={drawn}
               fetchFamily={fetchFamily}
               arrays={data.arrays}
+              arraySyncs={data.arraySyncs}
+              fetchArraySyncs={fetchArraySyncs}
               events={markers}
             />
             <Drives

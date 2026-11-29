@@ -5,18 +5,27 @@
 // utilisation and latency side by side, each column on one scale for every
 // drive, so a sixth drive adds a row rather than six more unlabelled lines.
 import type { ReactNode } from "react";
-import type { Filesystem, MdArray, MetricsResponse } from "../../../lib/api";
+import type {
+  Filesystem,
+  MdArray,
+  MdSync,
+  MetricsResponse,
+} from "../../../lib/api";
 import {
   arrayStatus,
   arraysByDrive,
   emptySlots,
-  etaClock,
   etaText,
   memberKind,
+  mismatchChange,
+  mismatchChecks,
   mismatchesCurrent,
+  mismatchSteps,
   noRedundancy,
   spareWaiting,
+  SYNC_WORD,
   syncing,
+  type ArraySyncs,
   type MemberKind,
 } from "../arrays";
 import { Badge, type Severity } from "../../../ui/Badge";
@@ -558,33 +567,36 @@ export function DriveRows({
 // Worst first: the row that needs a look leads.
 const SEVERITY_ORDER: Severity[] = ["critical", "warning", "neutral", "ok"];
 
-/** md's own word for a sync, which is what the row says beside its bar. */
-const SYNC_WORD: Record<string, string> = {
-  check: "check",
-  repair: "repair",
-  resync: "resync",
-  recover: "rebuild",
-  reshape: "reshape",
-};
-
 /** True when the row's sync figures are now: md at work, the host talking. */
 function live(a: MdArray): boolean {
   return !a.stale && syncing(a);
 }
 
+/** The mismatch chart's size: the Filesystems trend's height, narrower. */
+const MISMATCH_WIDTH = 64;
+const MISMATCH_STEPS = 96;
+
 /**
  * The host's md arrays, one table row each, in the Filesystems table's own
- * component and type: name, state, disks, members, how far a sync has got,
- * how fast, when it ends. Plain words, not mdstat's [UU].
+ * component and type: name and state, disks, members, how far a sync has
+ * got and how long it has left, the last sync, and the mismatch count over
+ * the page's range. Plain words, not mdstat's [UU].
  *
  * Nothing at all on a host without arrays, or whose agent predates the
  * snapshot: a heading over "no arrays" on every VPS is noise.
  */
 export function MdArrays({
   rows,
+  syncs = null,
+  range,
+  fetchSyncs,
   now,
 }: {
   rows: readonly MdArray[] | null;
+  /** The syncs over the page's window; null draws no mismatch chart. */
+  syncs?: ArraySyncs | null;
+  range?: Range;
+  fetchSyncs?: (range: Range) => Promise<ArraySyncs>;
   now?: Date;
 }) {
   if (!rows || rows.length === 0) return null;
@@ -592,22 +604,24 @@ export function MdArrays({
     {
       key: "array",
       header: "Array",
-      cell: (a) => (
-        <span className="fsname">
-          {a.name}
-          {a.level && <small>{a.level}</small>}
-        </span>
-      ),
-      sortValue: (a) => a.name,
-    },
-    {
-      key: "state",
-      header: "State",
+      // The state rides on the name, as Drive health's pill does: one
+      // column fewer, and the name is what the eye finds first.
       cell: (a) => {
         const s = arrayStatus(a);
-        return <Badge severity={s.severity}>{s.label}</Badge>;
+        return (
+          <span className="mdname">
+            <span className="fsname">
+              {a.name}
+              {a.level && <small>{a.level}</small>}
+            </span>
+            <Badge severity={s.severity}>{s.label}</Badge>
+          </span>
+        );
       },
-      sortValue: (a) => SEVERITY_ORDER.indexOf(arrayStatus(a).severity),
+      // Worst first, then by name: the column that carries the state sorts
+      // by it.
+      sortValue: (a) =>
+        `${SEVERITY_ORDER.indexOf(arrayStatus(a).severity)} ${a.name}`,
     },
     {
       key: "disks",
@@ -649,9 +663,9 @@ export function MdArrays({
         }
         const word = SYNC_WORD[a.sync_action] ?? a.sync_action;
         if (a.progress === null) return `${word} waiting`;
+        // The bar alone: which sync it is, the Last sync pill beside says.
         return (
           <div className="mdsync">
-            {word}
             <div className="usage-cell">
               <Meter
                 value={a.progress * 100}
@@ -671,36 +685,32 @@ export function MdArrays({
       sortValue: (a) => (live(a) ? a.progress : null),
     },
     {
-      key: "speed",
-      header: "Speed",
-      align: "right",
-      cell: (a) =>
-        live(a) && a.speed_bps !== null ? `${bytes(a.speed_bps)}/s` : ABSENT,
-      sortValue: (a) => (live(a) ? a.speed_bps : null),
-    },
-    {
       key: "eta",
       header: "ETA",
       align: "right",
-      cell: (a) => {
-        if (!live(a) || a.eta_s === null) return ABSENT;
-        const clock = etaClock(a, now);
-        return clock ? `${clock} · ${etaText(a.eta_s)}` : etaText(a.eta_s);
-      },
+      // How long it has left, nothing more: the clock time it would end at
+      // moves with every scrape's speed.
+      cell: (a) => (live(a) && a.eta_s !== null ? etaText(a.eta_s) : ABSENT),
       sortValue: (a) => (live(a) ? a.eta_s : null),
+    },
+    {
+      key: "lastsync",
+      header: "Last sync",
+      cell: (a) => (
+        <LastSync s={a.last_sync ?? null} stale={a.stale} now={now} />
+      ),
+      sortValue: (a) =>
+        a.last_sync
+          ? Date.parse(a.last_sync.ended_at ?? a.last_sync.started_at)
+          : null,
     },
     {
       key: "mismatches",
       header: "Mismatches",
       align: "right",
-      cell: (a) =>
-        a.mismatch_cnt === null || !mismatchesCurrent(a) ? (
-          ABSENT
-        ) : (
-          <span className={a.mismatch_cnt > 0 ? "mdwarn" : undefined}>
-            {a.mismatch_cnt}
-          </span>
-        ),
+      cell: (a) => (
+        <Mismatches a={a} syncs={syncs} range={range} fetchSyncs={fetchSyncs} />
+      ),
       sortValue: (a) => (mismatchesCurrent(a) ? a.mismatch_cnt : null),
     },
   ];
@@ -715,18 +725,178 @@ export function MdArrays({
           const s = arrayStatus(a).severity;
           return s === "critical" || s === "warning" ? s : null;
         }}
-        defaultSort={{ key: "state", dir: "asc" }}
+        defaultSort={{ key: "array", dir: "asc" }}
       />
     </section>
+  );
+}
+
+/** The newest sync: its word as a pill, then when and how long, or where an
+ * unfinished one paused. */
+function LastSync({
+  s,
+  stale,
+  now,
+}: {
+  s: MdSync | null;
+  stale: boolean;
+  now?: Date;
+}) {
+  if (s === null) return ABSENT;
+  const word = SYNC_WORD[s.action] ?? s.action;
+  let text: ReactNode;
+  if (s.ended_at === null)
+    // A quiet host's sync may have ended long ago: no clock running on it.
+    // In minutes, not "57 m 24 s": the seconds tick and widen the column.
+    text = stale
+      ? "no report"
+      : `started ${etaText(((now ?? new Date()).getTime() - Date.parse(s.started_at)) / 1000)} ago`;
+  else if (s.completed === false)
+    // "paused", not "stopped": mdcheck runs a check a few hours a night and
+    // md resumes it from where it left off.
+    text = `paused at ${Math.floor((s.progress ?? 0) * 100)}% · ${relative(s.ended_at, now)}`;
+  else {
+    // The time md spent, slices added up; ended - started would count the
+    // days between them.
+    const took =
+      s.active_s > 0
+        ? s.active_s
+        : (Date.parse(s.ended_at) - Date.parse(s.started_at)) / 1000;
+    text = `${relative(s.ended_at, now)} · ${etaText(took)}`;
+  }
+  return (
+    <span className="mdlast">
+      <Badge severity="neutral">{word}</Badge>
+      <span className="mdquiet">{text}</span>
+    </span>
+  );
+}
+
+/**
+ * The kernel's mismatch count, and once a check has ever found one, the
+ * count over the page's range as a step per check with its change across
+ * the range. A count of 0 every time is just "0": a flat line at zero says
+ * nothing a digit does not.
+ */
+function Mismatches({
+  a,
+  syncs,
+  range,
+  fetchSyncs,
+}: {
+  a: MdArray;
+  syncs: ArraySyncs | null;
+  range?: Range;
+  fetchSyncs?: (range: Range) => Promise<ArraySyncs>;
+}) {
+  const checks = syncs ? mismatchChecks(syncs.syncs, a.name) : [];
+  const steps = syncs
+    ? mismatchSteps(checks, syncs.window, MISMATCH_STEPS)
+    : [];
+  const drawn = syncs !== null && steps.some((v) => v !== null);
+  // With a chart, the figure is where its line ends: the last finished
+  // check. The kernel's own count may be a running or paused check's part.
+  if (drawn && checks.some((c) => c.count > 0)) {
+    const last = checks[checks.length - 1]!.count;
+    return (
+      <MismatchTrend
+        a={a}
+        count={last}
+        steps={steps}
+        syncs={syncs}
+        range={range}
+        fetchSyncs={fetchSyncs}
+      />
+    );
+  }
+  // Without one, the kernel's count -- when it is a finished check's: a
+  // rebuild leaves the last check's standing, a quiet host's is old.
+  if (a.mismatch_cnt === null || !mismatchesCurrent(a)) return ABSENT;
+  return (
+    <span className={a.mismatch_cnt > 0 ? "mdwarn" : undefined}>
+      {a.mismatch_cnt}
+    </span>
+  );
+}
+
+/** A count with its steps over the range and its change across it. */
+function MismatchTrend({
+  a,
+  count,
+  steps,
+  syncs,
+  range,
+  fetchSyncs,
+}: {
+  a: MdArray;
+  count: number;
+  steps: (number | null)[];
+  syncs: ArraySyncs;
+  range?: Range;
+  fetchSyncs?: (range: Range) => Promise<ArraySyncs>;
+}) {
+  const change = mismatchChange(steps) ?? 0;
+  const series = (values: (number | null)[]) => [
+    { name: `${a.name} mismatches`, color: "var(--st-warn)", values },
+  ];
+  return (
+    <span className="mdmismatch">
+      <span className={count > 0 ? "mdwarn" : undefined}>{count}</span>
+      <Enlargeable
+        title={`Mismatches: ${a.name}`}
+        series={series(steps)}
+        min={0}
+        filled
+        window={syncs.window}
+        range={range}
+        ranges={RAIL_RANGES}
+        fetchSeries={
+          fetchSyncs
+            ? async (next: Range) => {
+                const wide = await fetchSyncs(next);
+                return {
+                  series: series(
+                    mismatchSteps(
+                      mismatchChecks(wide.syncs, a.name),
+                      wide.window,
+                      MISMATCH_STEPS,
+                    ),
+                  ),
+                  window: wide.window,
+                } satisfies DetailData;
+              }
+            : undefined
+        }
+        label={`${a.name} mismatches: open the chart`}
+      >
+        <Sparkline
+          values={steps}
+          width={MISMATCH_WIDTH}
+          height={TREND_HEIGHT}
+          // No floor at 0: 8,900 to 12,160 is the trend, and drawn from zero
+          // it is a flat line at the top. The enlarged view keeps its axis.
+          color="var(--st-warn)"
+          label={`${a.name} mismatches over time`}
+        />
+      </Enlargeable>
+      <span
+        className={`mddelta${change > 0 ? " mdwarn" : change === 0 ? " mdquiet" : ""}`}
+        title="change over the range"
+      >
+        {change > 0 ? `+${change}` : change < 0 ? `−${-change}` : "±0"}
+      </span>
+    </span>
   );
 }
 
 /** Past this many entries the members wrap rather than widen the table. */
 const MEMBERS_ON_ONE_LINE = 6;
 
+// No word for the disk md is rebuilding onto: the badge and the Sync column
+// already say "rebuilding", so the device alone, in the warning colour, with
+// the word in its title for a reader who cannot see the colour.
 const MEMBER_NOTE: Partial<Record<MemberKind, string>> = {
   faulty: "faulty",
-  rebuilding: "rebuilding",
   spare: "spare",
 };
 
@@ -744,7 +914,18 @@ function MdMembers({ a }: { a: MdArray }) {
         const kind = memberKind(m, a);
         const note = kind === "other" ? m.state : MEMBER_NOTE[kind];
         return (
-          <span key={m.device} className={`mdmember ${kind}`}>
+          <span
+            key={m.device}
+            className={`mdmember ${kind}`}
+            title={
+              kind === "rebuilding" ? "rebuilding onto this disk" : undefined
+            }
+            aria-label={
+              kind === "rebuilding"
+                ? `${m.device}, rebuilding onto this disk`
+                : undefined
+            }
+          >
             {m.device}
             {note && ` ${note}`}
           </span>

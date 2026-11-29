@@ -20,6 +20,8 @@ vi.mock("../../lib/api", () => ({
   getEvents: vi.fn(),
   getConditions: vi.fn(),
   getDrives: vi.fn(),
+  getArrays: vi.fn(),
+  getArraySyncs: vi.fn(),
   getMutes: vi.fn(),
 }));
 
@@ -326,6 +328,16 @@ describe("HostPage", () => {
     await waitFor(() => expect(api.getPackages).toHaveBeenCalled());
     expect(api.getUnits).not.toHaveBeenCalled();
     expect(screen.queryByRole("region", { name: "Units" })).toBeNull();
+  });
+
+  it("asks the storage tab's md syncs over the page's window", async () => {
+    vi.mocked(api.getArrays).mockResolvedValue([]);
+    vi.mocked(api.getArraySyncs).mockResolvedValue([]);
+    render(<HostPage hostId={7} tab="storage" onTabChange={() => {}} />);
+    await waitFor(() => expect(api.getArraySyncs).toHaveBeenCalled());
+    const [id, from, to] = vi.mocked(api.getArraySyncs).mock.calls[0]!;
+    expect(id).toBe(7);
+    expect(Date.parse(to) - Date.parse(from)).toBeGreaterThan(0);
   });
 
   it("scopes the events tab to this host", async () => {

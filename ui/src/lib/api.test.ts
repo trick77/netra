@@ -3,6 +3,7 @@ import {
   getFleetContainers,
   getFleetMetrics,
   getHosts,
+  getArraySyncs,
   getMetrics,
   createHost,
   deleteHost,
@@ -57,6 +58,15 @@ describe("api", () => {
     expect(url).toContain("family=host");
     expect(url).toContain("from=2026-08-10T00%3A00%3A00Z");
     expect(url).toContain("step=5m");
+  });
+
+  it("asks an array's syncs over a window", async () => {
+    mockFetch(200, []);
+    await getArraySyncs(3, "2026-11-01T00:00:00Z", "2026-11-29T00:00:00Z");
+    const [url] = (fetch as unknown as Mock).mock.calls[0];
+    expect(url).toContain("/api/v1/hosts/3/arrays/syncs?");
+    expect(url).toContain("from=2026-11-01T00%3A00%3A00Z");
+    expect(url).toContain("to=2026-11-29T00%3A00%3A00Z");
   });
 
   // The fleet route asks about several hosts at once and answers with ONE

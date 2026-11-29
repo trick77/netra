@@ -3,7 +3,7 @@
 // mdstat's [UU_] and sysfs's "recover" mean nothing to someone asking whether
 // the array is fine.
 
-import type { MdArray, MdMember } from "../../lib/api";
+import type { MdArray, MdMember, MdSync } from "../../lib/api";
 import { relative } from "../../lib/format";
 import type { Severity } from "../../ui/Badge";
 
@@ -160,37 +160,70 @@ export function etaText(seconds: number): string {
   return rest === 0 ? `${h} h` : `${h} h ${rest} min`;
 }
 
+/** The md syncs over a window, and the window: the mismatch chart's input. */
+export interface ArraySyncs {
+  syncs: MdSync[];
+  window: { from: string; to: string };
+}
+
+/** md's own word for a sync as the table says it: "recover" is a rebuild. */
+export const SYNC_WORD: Record<string, string> = {
+  check: "check",
+  repair: "repair",
+  resync: "resync",
+  recover: "rebuild",
+  reshape: "reshape",
+};
+
+/** The finished checks and repairs of one array that counted mismatches,
+ * oldest first: the steps of its mismatch chart. */
+export function mismatchChecks(
+  syncs: readonly MdSync[],
+  name: string,
+): { at: number; count: number }[] {
+  return syncs
+    .filter(
+      (s) =>
+        s.name === name &&
+        (s.action === "check" || s.action === "repair") &&
+        s.completed === true &&
+        s.ended_at !== null &&
+        s.mismatch_cnt !== null,
+    )
+    .map((s) => ({ at: Date.parse(s.ended_at!), count: s.mismatch_cnt! }))
+    .sort((a, b) => a.at - b.at);
+}
+
 /**
- * When the sync ends, on the reader's clock: "21:48" today, "Sun 03:12"
- * later. From the reading's own time, not now: eta_s was true at ts.
+ * The mismatch count as a step across the window, in `points` even steps:
+ * each check sets the value until the next. null before the first check the
+ * hub knows of, so a chart does not draw a count nobody measured.
  */
-export function etaClock(
-  a: Pick<MdArray, "ts" | "eta_s">,
-  now: Date = new Date(),
-  tz?: string,
-): string | null {
-  if (a.eta_s === null) return null;
-  const start = Date.parse(a.ts);
-  if (Number.isNaN(start)) return null;
-  const end = new Date(start + a.eta_s * 1000);
-  const day = (d: Date) =>
-    d.toLocaleDateString("en-GB", { timeZone: tz, dateStyle: "short" });
-  const time = end.toLocaleTimeString("en-GB", {
-    timeZone: tz,
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  });
-  if (day(end) === day(now)) return time;
-  // A weekday alone names the wrong week once the end is 6 days or more out.
-  const far = end.getTime() - now.getTime() >= 6 * 86_400_000;
-  const date = end.toLocaleDateString(
-    "en-GB",
-    far
-      ? { timeZone: tz, day: "numeric", month: "short" }
-      : { timeZone: tz, weekday: "short" },
-  );
-  return `${date} ${time}`;
+export function mismatchSteps(
+  checks: readonly { at: number; count: number }[],
+  window: { from: string; to: string },
+  points: number,
+): (number | null)[] {
+  const from = Date.parse(window.from);
+  const to = Date.parse(window.to);
+  const out: (number | null)[] = [];
+  for (let i = 0; i < points; i++) {
+    const t = from + ((to - from) * i) / Math.max(points - 1, 1);
+    let v: number | null = null;
+    for (const c of checks) if (c.at <= t) v = c.count;
+    out.push(v);
+  }
+  return out;
+}
+
+/** The change over the steps: the last value less the first one drawn.
+ * null with fewer than one value. */
+export function mismatchChange(
+  steps: readonly (number | null)[],
+): number | null {
+  const drawn = steps.filter((v): v is number => v !== null);
+  if (drawn.length === 0) return null;
+  return drawn[drawn.length - 1]! - drawn[0]!;
 }
 
 /** True when the Overview should name the array: md is working on it, or it

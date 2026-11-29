@@ -629,10 +629,43 @@ export interface MdArray {
   ts: string;
   /** Not reported for a while: the figures are as of `ts`, not now. */
   stale: boolean;
+  /** The newest sync the hub has seen, running or ended. Absent from a hub
+   * older than the field. */
+  last_sync?: MdSync | null;
+}
+
+/** One md sync of an array: a check, repair, resync, recover or reshape. */
+export interface MdSync {
+  name: string;
+  /** md's own word: check, repair, resync, recover, reshape. */
+  action: string;
+  started_at: string;
+  /** Null while it runs. */
+  ended_at: string | null;
+  /** 0-1 at the latest reading: where it stands, or where it stopped. */
+  progress: number | null;
+  /** Whether it ran to its end; null while it runs. */
+  completed: boolean | null;
+  /** What the kernel counted, once ended, over every slice of a check run
+   * in slices. Null for a sync that counts none. */
+  mismatch_cnt: number | null;
+  /** Seconds md spent on it, its slices added up. */
+  active_s: number;
 }
 
 export function getArrays(id: number | string): Promise<MdArray[]> {
   return request<MdArray[]>(`/api/v1/hosts/${id}/arrays`);
+}
+
+/** The md syncs over [from, to], with each array's last finished check
+ * before from: the mismatch count the window opens on. */
+export function getArraySyncs(
+  id: number | string,
+  from: string,
+  to: string,
+): Promise<MdSync[]> {
+  const q = new URLSearchParams({ from, to });
+  return request<MdSync[]>(`/api/v1/hosts/${id}/arrays/syncs?${q}`);
 }
 
 export function getPackages(id: number | string): Promise<Pkg[]> {
