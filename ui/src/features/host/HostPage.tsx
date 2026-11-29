@@ -111,8 +111,8 @@ const MARKED_TABS: ReadonlySet<HostTab> = new Set([
 export const HOST_TABS: readonly { id: HostTab; label: string }[] = [
   { id: "overview", label: "Overview" },
   { id: "system", label: "System" },
-  { id: "network", label: "Network" },
   { id: "storage", label: "Storage" },
+  { id: "network", label: "Network" },
   { id: "containers", label: "Containers" },
   // What is installed. The units needing attention are not here: what is
   // running is the System tab's, which they head.
