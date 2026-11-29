@@ -227,13 +227,19 @@ function containerMessage(
     const times = delta > 1 ? ` ${delta}×` : "";
     return `${name} restarted${times} (restart count ${from} → ${to})`;
   }
-  const imageFrom = text(f, "image_from");
-  const imageTo = text(f, "image_to");
+  const imageFrom = shortDigest(text(f, "image_from"));
+  const imageTo = shortDigest(text(f, "image_to"));
   if (imageFrom && imageTo) {
     return `${name} redeployed, image ${imageFrom} → ${imageTo}`;
   }
   if (from !== to) return `${name} restarted (restart count ${from} → ${to})`;
   return `${name} restarted`;
+}
+
+/** A digest cut to the 12 hex digits docker prints: the 64 of a full sha256
+ * ran past the Events card and say no more to someone reading it. */
+export function shortDigest(image: string): string {
+  return image.replace(/sha256:([0-9a-f]{12})[0-9a-f]{52}/g, "sha256:$1");
 }
 
 function unitMessage(name: string, f: Record<string, unknown>): string {

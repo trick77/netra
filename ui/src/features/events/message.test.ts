@@ -323,6 +323,25 @@ describe("messageOf, container events", () => {
     ).toBe("relume-tv/relume-tv redeployed, image nginx:1.26 → nginx:1.27");
   });
 
+  it("cuts an image digest to the 12 digits docker prints", () => {
+    const digest =
+      "sha256:d049911c8a1c33cbe442000f01eb0a012213f45c0697ca866cc8f20d17981234";
+    expect(
+      messageOf(
+        container("container_recreate", {
+          from: 0,
+          to: 0,
+          delta: 0,
+          image_from: digest,
+          image_to: "ghcr.io/trick77/peeq:latest",
+          ts_source: "observed",
+        }),
+      ),
+    ).toBe(
+      "relume-tv/relume-tv redeployed, image sha256:d049911c8a1c → ghcr.io/trick77/peeq:latest",
+    );
+  });
+
   it("calls a counter reset a restart: docker start resets it too", () => {
     expect(
       messageOf(
