@@ -293,6 +293,10 @@ recreated: history and token stay, the agent keeps running untouched.
 
 ## Deploy an agent
 
+The agent image is published for `linux/amd64` and `linux/arm64` — a Raspberry
+Pi 5 on 64-bit Raspberry Pi OS works. 32-bit ARM (`linux/arm/v7`) is not built,
+so a 32-bit Pi OS fails at the image pull. The hub image is `linux/amd64` only.
+
 ### With the setup script (recommended)
 
 ```sh

@@ -1730,7 +1730,8 @@ EOF
 # rather than missing hardware, EXCEPT on a virtual host, where it is neither: a
 # guest has no thermal hardware to expose and no driver will conjure any. Telling
 # a VPS operator to modprobe coretemp is advice that can only waste their time,
-# so the two cases say different things.
+# so the cases say different things. A third is an ARM board: coretemp, k10temp
+# and nct6775 are all x86 drivers, and the SoC's thermal zone needs no module.
 #
 # A note either way, never a prompt: nothing else in the agent depends on it.
 _sensor_module_hint() {
@@ -1745,6 +1746,18 @@ _sensor_module_hint() {
         info "                   host ($VIRT): a guest is not given the CPU's thermal data"
         return 0
     fi
+    # ARM boards expose the SoC thermal zone the kernel found in the device tree;
+    # there is no coretemp/k10temp/nct6775 equivalent to load, so the x86 remedy
+    # below would be advice that cannot work on this host.
+    case "${AGENT_ARCH:-$(uname -m 2>/dev/null)}" in
+    aarch64 | arm64 | arm*)
+        warn "no CPU temperature sensor was found. On an ARM board that is the SoC's" \
+            "thermal zone — cpu_thermal on a Raspberry Pi — which the kernel takes" \
+            "from the device tree rather than from a module to load. Optional;" \
+            "everything else works without it."
+        return 0
+        ;;
+    esac
     warn_cmd "modprobe coretemp && echo coretemp > /etc/modules-load.d/coretemp.conf" \
         "no CPU temperature sensor was found. On physical hardware that is usually a" \
         "driver that is not loaded rather than a chip that is not there — coretemp" \

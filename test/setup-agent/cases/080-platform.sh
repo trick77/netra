@@ -269,6 +269,9 @@ assert_not_contains "$RUN_OUT" "modprobe" "and is not told to load a driver that
 assert_eq "" "$SKIPPED_NOTES" "missing sensors on a VM are not a degradation"
 
 VIRT=""
+# Pinned so the assertion is about the physical-host branch rather than about
+# the architecture of whatever machine runs the suite.
+AGENT_ARCH=x86_64
 SKIPPED_NOTES=""
 run_capture _sensor_module_hint
 assert_contains "$RUN_OUT" "coretemp" "physical hardware still gets the driver hint"
@@ -278,6 +281,21 @@ SKIPPED_NOTES=""
 _sensor_module_hint >/dev/null 2>&1
 assert_contains "$(flatten "$SKIPPED_NOTES")" "no CPU temperature sensor" \
     "and it is recorded as a note"
+
+# An ARM board runs none of those drivers: the SoC's thermal zone is what the
+# kernel found in the device tree, so there is no module to point at.
+AGENT_ARCH=aarch64
+VIRT=""
+SKIPPED_NOTES=""
+run_capture _sensor_module_hint
+assert_contains "$RUN_OUT" "thermal zone" \
+    "an ARM board is told the sensor is the SoC's thermal zone"
+assert_not_contains "$RUN_OUT" "modprobe" "and is offered no module to load"
+SKIPPED_NOTES=""
+_sensor_module_hint >/dev/null 2>&1
+assert_contains "$(flatten "$SKIPPED_NOTES")" "no CPU temperature sensor" \
+    "and the ARM note is recorded too"
+unset AGENT_ARCH
 
 # --- 5. warn_cmd keeps the command copy-pasteable -----------------------------
 #
