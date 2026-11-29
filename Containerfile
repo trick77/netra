@@ -6,7 +6,9 @@
 # empty .gitkeep, so a Go build that skips this stage embeds one empty file. That
 # image starts, answers /healthz, passes the compose healthcheck, and serves a
 # "UI not built" page where the UI should be.
-FROM node:26-alpine AS ui
+# $BUILDPLATFORM: only dist/ (arch-independent) leaves this stage, so npm ci and
+# vite's native bindings never run emulated.
+FROM --platform=$BUILDPLATFORM node:26-alpine AS ui
 WORKDIR /src/ui
 COPY ui/package.json ui/package-lock.json ./
 RUN npm ci
@@ -59,8 +61,9 @@ ENTRYPOINT ["/usr/local/bin/netra-agent"]
 
 # --- Hub: build the binary ------------------------------------------------------
 FROM gosrc AS build
-# The hub ships amd64 only, but builds on an arm64 Mac: without the target, the
-# binary would come out in the host's architecture.
+# gosrc runs on $BUILDPLATFORM, so without GOOS/GOARCH any build whose --platform
+# differs from the builder copies a host-arch binary into the target-arch runtime
+# image: exec format error at start.
 ARG TARGETOS TARGETARCH
 # .dockerignore keeps the checkout's dist/ out of the context, so the ui stage's
 # output is the only thing go:embed sees.
