@@ -108,6 +108,8 @@ services:
     # a kernel without CFS bandwidth control, which preflight does not check.
     mem_limit: ${AGENT_MEM_LIMIT:-128m}
     environment:
+      # The host's zone, from .env (TZ there), else Europe/Berlin.
+      TZ: ${TZ:-Europe/Berlin}
       GOMEMLIMIT: ${AGENT_GOMEMLIMIT:-100MiB}
 
     # Every bind is written in LONG FORM on purpose. The `source:target:ro` short
