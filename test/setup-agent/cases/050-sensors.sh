@@ -84,6 +84,16 @@ hwmon1|cpu_thermal|temp1_input"
 assert_eq "cpu_thermal" "$(pick_primary_sensor "$ROWS5")" \
     "a Raspberry Pi's cpu_thermal counts as a CPU chip"
 
+ROWS6="hwmon0|cpu_thermal|temp1_input
+hwmon1|coretemp|temp1_input"
+assert_eq "coretemp" "$(pick_primary_sensor "$ROWS6")" \
+    "coretemp outranks cpu_thermal regardless of hwmon order"
+
+ROWS7="hwmon0|acpitz|temp1_input
+hwmon1|cpu_thermal|temp1_input"
+assert_eq "cpu_thermal" "$(pick_primary_sensor "$ROWS7")" \
+    "cpu_thermal outranks acpitz"
+
 # --- 2. the name falls back to device/name ------------------------------------
 R="$TMP/r2"
 mkdir -p "$R/sys/class/hwmon/hwmon0/device"

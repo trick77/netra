@@ -15,8 +15,9 @@ steps:
   - { name: setup-agent, run: make test-setup-agent }
   # Hub and agent share one go.mod: nothing in the compiler keeps hub code out of the agent binary.
   - { name: agent imports, run: ./scripts/agent-imports.sh }
-  # The agent also ships for linux/arm64, built on a darwin or linux/amd64 host: an arch-only compile error (syscall struct fields differ per arch) must not first show in the Release run.
-  - { name: agent arm64, run: GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go -C backend vet ./cmd/netra-agent ./internal/agent/... && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go -C backend build -o /dev/null ./cmd/netra-agent }
+  # The agent also ships for linux/arm64, built on a darwin or linux/amd64 host: an arch-only
+  # compile error must not first show in the Release run; vet covers the whole in-module closure.
+  - { name: agent arm64, run: "GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go -C backend vet $(GOOS=linux GOARCH=arm64 go -C backend list -deps -f '{{if .Module}}{{if .Module.Main}}{{.ImportPath}}{{end}}{{end}}' ./cmd/netra-agent) && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go -C backend build -o /dev/null ./cmd/netra-agent" }
 images:
   - {}
   # The agent, same version as the hub it reports to.
