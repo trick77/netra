@@ -1768,9 +1768,15 @@ tbody tr:hover .host-cell-name {
 .fstable td:not(:first-child) {
   white-space: nowrap;
 }
+/* The drive's name reads like the first column of Filesystems and Arrays: the
+   bare th rule is a column head's, small and muted, and it is a row head. */
 .driverows th[scope="row"] {
   vertical-align: top;
   white-space: nowrap;
+  font-size: inherit;
+  line-height: inherit;
+  font-weight: inherit;
+  color: inherit;
 }
 .drivename {
   display: block;
