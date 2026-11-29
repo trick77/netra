@@ -39,8 +39,8 @@ services:
     mem_limit: 512m
 
     environment:
-      # The host's zone, from .env (TZ there), else Europe/Berlin.
-      TZ: ${TZ:-Europe/Berlin}
+      # The host's zone, from TIMEZONE in .env (the container's TZ).
+      TZ: ${TIMEZONE}
       # Container-internal. Traefik dials this port over the `traefik`
       # network; nothing on the host ever binds it, so it is fixed and has no
       # reason to be configurable. Same for the healthcheck below and the
@@ -152,7 +152,7 @@ services:
     mem_limit: 2g
 
     environment:
-      TZ: ${TZ:-Europe/Berlin}
+      TZ: ${TIMEZONE}
       POSTGRES_USER: netra
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}"
       POSTGRES_DB: netra
