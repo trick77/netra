@@ -1710,8 +1710,9 @@ hwmon_chips() {
 #
 # The preference list is walked IN ORDER and the first match wins. NEVER
 # hottest-wins: the hottest chip on a NAS is a spinning disk.
+# cpu_thermal is the Raspberry Pi's SoC sensor (bcm2711/bcm2712 thermal zone).
 pick_primary_sensor() {
-    for _pp_pref in coretemp k10temp zenpower thermal_zone acpitz; do
+    for _pp_pref in coretemp k10temp zenpower cpu_thermal thermal_zone acpitz; do
         while IFS='|' read -r _pp_h _pp_n _pp_l; do
             [ -n "$_pp_h" ] || continue
             if [ "$_pp_n" = "$_pp_pref" ]; then
