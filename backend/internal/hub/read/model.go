@@ -574,6 +574,30 @@ type MdArray struct {
 	// host gone quiet mid-check would otherwise show its progress frozen as
 	// though it were live.
 	Stale bool `json:"stale"`
+	// The newest sync md_syncs holds for the array, running or ended; nil
+	// before the hub has seen one.
+	LastSync *MdSync `json:"last_sync"`
+}
+
+// MdSync is one md sync of an array -- a check, repair, resync, recover or
+// reshape -- from the scrape that first saw it to the one after it ended.
+//
+// Table: md_syncs
+type MdSync struct {
+	Name      string     `json:"name"`
+	Action    string     `json:"action"`
+	StartedAt time.Time  `json:"started_at"`
+	EndedAt   *time.Time `json:"ended_at"`
+	// 0-1 at the latest reading: where it stands, or where it stopped.
+	Progress *float64 `json:"progress"`
+	// Whether it ran to its end; nil while it runs.
+	Completed *bool `json:"completed"`
+	// What the kernel counted, once ended, over every slice of a check run
+	// in slices; nil while it runs, and for a sync that counts none.
+	MismatchCnt *int64 `json:"mismatch_cnt"`
+	// Seconds md spent on it, its slices added up: ended_at - started_at
+	// would count the days between them.
+	ActiveS int64 `json:"active_s"`
 }
 
 // MdMember is one device in an array, an element of md_arrays.members.

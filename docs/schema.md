@@ -2,7 +2,7 @@
 
 # Database schema
 
-32 tables, 33 continuous aggregates; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
+33 tables, 33 continuous aggregates; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
 
 ## agent_samples
 
@@ -687,6 +687,37 @@ Go types:
 Foreign keys:
 
 - `host_id` → `hosts` (`id`), on delete CASCADE
+
+## md_syncs
+
+Go types:
+
+- `read.MdSync` (internal/hub/read): MdSync is one md sync of an array -- a check, repair, resync, recover or reshape -- from the scrape that first saw it to the one after it ended.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `host_id` | integer | no |  | 1 |
+| `name` | text | no |  | 2 |
+| `action` | text | no |  |  |
+| `started_at` | timestamp with time zone | no |  | 3 |
+| `ended_at` | timestamp with time zone | yes |  |  |
+| `resumed_at` | timestamp with time zone | no | `now()` |  |
+| `active_s` | bigint | no | `0` |  |
+| `read_at` | timestamp with time zone | no | `now()` |  |
+| `done` | bigint | yes |  |  |
+| `total` | bigint | yes |  |  |
+| `speed_kib` | bigint | yes |  |  |
+| `completed` | boolean | yes |  |  |
+| `carried` | bigint | no | `0` |  |
+| `mismatch_cnt` | bigint | yes |  |  |
+
+Foreign keys:
+
+- `host_id` → `hosts` (`id`), on delete CASCADE
+
+Indexes:
+
+- `md_syncs_open_idx` (`host_id`, `name`) unique where `ended_at IS NULL`
 
 ## metric_ewma
 
@@ -1376,6 +1407,22 @@ erDiagram
         bigint mismatch_cnt
         jsonb members
     }
+    md_syncs {
+        integer host_id PK, FK
+        text name PK
+        text action
+        timestamp_with_time_zone started_at PK
+        timestamp_with_time_zone ended_at
+        timestamp_with_time_zone resumed_at
+        bigint active_s
+        timestamp_with_time_zone read_at
+        bigint done
+        bigint total
+        bigint speed_kib
+        boolean completed
+        bigint carried
+        bigint mismatch_cnt
+    }
     metric_ewma {
         integer host_id PK, FK
         text kind PK
@@ -1484,6 +1531,7 @@ erDiagram
     host_samples }o--|| hosts : "host_id"
     host_snmp_samples }o--|| hosts : "host_id"
     md_arrays }o--|| hosts : "host_id"
+    md_syncs }o--|| hosts : "host_id"
     metric_ewma }o--|| hosts : "host_id"
     metric_ewma_hour }o--|| hosts : "host_id"
     net_samples }o--|| hosts : "host_id"

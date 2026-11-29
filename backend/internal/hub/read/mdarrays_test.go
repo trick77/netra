@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/trick77/netra/internal/hub/read"
 )
@@ -61,5 +62,53 @@ func TestIntegrationArraysOfAnUnknownHost(t *testing.T) {
 	svc, _ := newService(t)
 	if _, err := svc.Arrays(context.Background(), 987654); !errors.Is(err, read.ErrNotFound) {
 		t.Errorf("err = %v, want ErrNotFound", err)
+	}
+	if _, err := svc.ArraySyncs(context.Background(), 987654, time.Time{}, time.Time{}); !errors.Is(err, read.ErrNotFound) {
+		t.Errorf("ArraySyncs err = %v, want ErrNotFound", err)
+	}
+}
+
+// An array carries its newest sync. The window's syncs come with the last
+// finished check before it, which the mismatch chart opens on, and nothing
+// older.
+func TestIntegrationArraySyncsOverAWindow(t *testing.T) {
+	ctx := context.Background()
+	svc, pool := newService(t)
+	id := seedHost(t, pool, "checked")
+	exec(t, pool, `
+		INSERT INTO md_arrays (host_id, name, ts, level, raid_disks, degraded, state,
+		                       sync_action, members)
+		VALUES ($1, 'md3', now(), 'raid1', 2, 0, 'clean', 'idle', '[]'),
+		       ($1, 'md4', now(), 'raid1', 2, 0, 'clean', 'idle', '[]')`, id)
+	exec(t, pool, `
+		INSERT INTO md_syncs (host_id, name, action, started_at, ended_at, done, total, completed, mismatch_cnt)
+		VALUES ($1, 'md3', 'check', now() - interval '90 days', now() - interval '89 days', 100, 100, true, 8),
+		       ($1, 'md3', 'check', now() - interval '60 days', now() - interval '59 days', 100, 100, true, 10),
+		       ($1, 'md3', 'check', now() - interval '40 days', now() - interval '39 days', 50, 100, false, 2),
+		       ($1, 'md3', 'check', now() - interval '3 days', now() - interval '3 days' + interval '4 hours', 100, 100, true, 12)`, id)
+
+	arrays, err := svc.Arrays(ctx, id)
+	if err != nil {
+		t.Fatalf("Arrays: %v", err)
+	}
+	last := arrays[0].LastSync
+	if last == nil || last.MismatchCnt == nil || *last.MismatchCnt != 12 || last.Completed == nil || !*last.Completed {
+		t.Errorf("md3 last sync = %+v, want the finished check counting 12", last)
+	}
+	if last != nil && (last.Progress == nil || *last.Progress != 1) {
+		t.Errorf("md3 last sync progress = %v, want 1", last.Progress)
+	}
+	if arrays[1].LastSync != nil {
+		t.Errorf("md4 last sync = %+v, want none", arrays[1].LastSync)
+	}
+
+	// A 30-day window: the check 3 days ago, and the last finished one
+	// before it (60 days ago, counting 10), not the stopped one at 40 days.
+	syncs, err := svc.ArraySyncs(ctx, id, time.Now().Add(-30*24*time.Hour), time.Time{})
+	if err != nil {
+		t.Fatalf("ArraySyncs: %v", err)
+	}
+	if len(syncs) != 2 || *syncs[0].MismatchCnt != 10 || *syncs[1].MismatchCnt != 12 {
+		t.Fatalf("syncs = %+v, want the counts 10 then 12", syncs)
 	}
 }

@@ -39,6 +39,7 @@ func (h *readHandler) register(mux *http.ServeMux) {
 	mux.Handle("GET /api/v1/hosts/{id}/interfaces", listing(h.svc.Interfaces))
 	mux.Handle("GET /api/v1/hosts/{id}/drives", listing(h.svc.Drives))
 	mux.Handle("GET /api/v1/hosts/{id}/arrays", listing(h.svc.Arrays))
+	mux.Handle("GET /api/v1/hosts/{id}/arrays/syncs", http.HandlerFunc(h.arraySyncs))
 	mux.Handle("GET /api/v1/hosts/{id}/packages", listing(h.svc.Packages))
 	mux.Handle("GET /api/v1/hosts/{id}/units", listing(h.svc.Units))
 	mux.Handle("GET /api/v1/hosts/{id}/metrics", http.HandlerFunc(h.metrics))
@@ -142,6 +143,46 @@ func (h *readHandler) metrics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, res)
+}
+
+// arraySyncs is the md syncs over a window: what the Arrays table draws its
+// mismatch counts from. from and to as for metrics: from required, an empty
+// to is now.
+func (h *readHandler) arraySyncs(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	from, err := parseTime(q.Get("from"), "from")
+	if err != nil {
+		writeReadError(w, r, err)
+		return
+	}
+	to, err := parseTime(q.Get("to"), "to")
+	if err != nil {
+		writeReadError(w, r, err)
+		return
+	}
+	if to.IsZero() {
+		to = h.now()
+	}
+	// No from would be the whole history without the check before it; a from
+	// after to, only that check. Neither is a window.
+	if from.IsZero() {
+		writeReadError(w, r, invalidf("from is required"))
+		return
+	}
+	if from.After(to) {
+		writeReadError(w, r, invalidf("from must not be after to"))
+		return
+	}
+	rows, err := h.svc.ArraySyncs(r.Context(), id, from, to)
+	if err != nil {
+		writeReadError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, rows)
 }
 
 func (h *readHandler) fleetMetrics(w http.ResponseWriter, r *http.Request) {
