@@ -190,7 +190,7 @@ func fakeDaemon(t *testing.T, h http.HandlerFunc) {
 	}
 
 	oldURL, oldClient, oldSocket := dockerBaseURL, dockerClient, dockerSocket
-	dockerBaseURL, dockerClient, dockerSocket = srv.URL+"/"+dockerAPIVersion, srv.Client(), socket
+	dockerBaseURL, dockerClient, dockerSocket = srv.URL, srv.Client(), socket
 	t.Cleanup(func() {
 		dockerBaseURL, dockerClient, dockerSocket = oldURL, oldClient, oldSocket
 	})
@@ -201,9 +201,9 @@ func TestSystemDockerContainers(t *testing.T) {
 	// container's image as never pulled.
 	fakeDaemon(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/" + dockerAPIVersion + "/containers/json":
+		case "/containers/json":
 			_, _ = io.WriteString(w, containersJSONFixture)
-		case "/" + dockerAPIVersion + "/images/json":
+		case "/images/json":
 			_, _ = io.WriteString(w, `[
 			  {"Id": "sha256:d0e5d", "RepoDigests": ["nginx@sha256:aaaa"]},
 			  {"Id": "sha256:b0b0b", "RepoDigests": []}
@@ -245,7 +245,7 @@ func TestSystemDockerContainers(t *testing.T) {
 // a full set of rows, with every image exactly as the container named it.
 func TestSystemDockerContainersSurvivesNoImageList(t *testing.T) {
 	fakeDaemon(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/"+dockerAPIVersion+"/containers/json" {
+		if r.URL.Path == "/containers/json" {
 			_, _ = io.WriteString(w, containersJSONFixture)
 			return
 		}
@@ -319,7 +319,7 @@ func TestSystemDockerInspect(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SystemDockerInspect: %v", err)
 	}
-	if want := "/" + dockerAPIVersion + "/containers/8dfafdbc3a40/json"; asked != want {
+	if want := "/containers/8dfafdbc3a40/json"; asked != want {
 		t.Errorf("asked %q, want %q", asked, want)
 	}
 	if got.RestartCount != 3 {
@@ -336,6 +336,61 @@ func TestSystemDockerInspect(t *testing.T) {
 	})
 	if _, err := SystemDockerInspect(t.Context(), "8dfafdbc3a40"); err == nil {
 		t.Error("want an error on 403, got nil")
+	}
+}
+
+// The daemon says why it refused, and that sentence is the whole diagnosis.
+// Engine 29 rejecting an API version below its floor answers exactly this, and
+// reporting only "400 Bad Request" turns it into a status code with no cause.
+func TestDockerGetReportsTheDaemonsMessage(t *testing.T) {
+	const message = "client version 1.41 is too old. Minimum supported API version is 1.44"
+	fakeDaemon(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, `{"message":"`+message+`"}`)
+	})
+
+	_, err := dockerGet(t.Context(), "/containers/json")
+	if err == nil {
+		t.Fatal("want an error on 400, got nil")
+	}
+	if !strings.Contains(err.Error(), message) {
+		t.Errorf("err = %q, want it to carry the daemon's message %q", err, message)
+	}
+	if !strings.HasPrefix(err.Error(), "docker returned 400 Bad Request: ") {
+		t.Errorf("err = %q, want the status line before the message", err)
+	}
+}
+
+// The request path carries no API version, which is what lets a daemon answer
+// in its own: a pinned path is a floor the daemon can raise. Every request the
+// package builds is driven, because the prefix used to live in the shared base
+// URL and would come back on all of them at once.
+func TestDockerRequestsCarryNoVersionPrefix(t *testing.T) {
+	fakeDaemon(t, func(w http.ResponseWriter, r *http.Request) {
+		// The assertion this test exists for, made on the path the package
+		// actually sent rather than on one the test assumed.
+		if strings.Contains(r.URL.Path, "/v1.") {
+			t.Errorf("request path %q carries an API version prefix", r.URL.Path)
+		}
+		switch r.URL.Path {
+		case "/containers/json":
+			_, _ = io.WriteString(w, containersJSONFixture)
+		case "/images/json":
+			_, _ = io.WriteString(w, `[]`)
+		case "/containers/8dfafdbc3a40/json":
+			_, _ = io.WriteString(w, `{"RestartCount": 1}`)
+		default:
+			// Only the unversioned paths are answered, so a call that
+			// succeeds below is proof that its request carried no prefix.
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+
+	if _, err := SystemDockerContainers(t.Context()); err != nil {
+		t.Errorf("SystemDockerContainers: %v", err)
+	}
+	if _, err := SystemDockerInspect(t.Context(), "8dfafdbc3a40"); err != nil {
+		t.Errorf("SystemDockerInspect: %v", err)
 	}
 }
 

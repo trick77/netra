@@ -31,20 +31,29 @@ var dockerSocket = "/var/run/docker.sock"
 // goes away. See the row guard in Collect.
 var ErrNoDockerSocket = errors.New("docker socket not mounted")
 
-// dockerAPIVersion is pinned low deliberately: /containers/json has been
-// stable since long before this, and pinning avoids a newer daemon changing
-// the default response shape under the agent.
-const dockerAPIVersion = "v1.41"
-
-// dockerBaseURL is what every request is built against. The host part is
-// ignored for a unix socket but must be present and valid for net/http to
-// build the request at all.
+// dockerBaseURL is what every request is built against, unversioned on
+// purpose: an omitted version prefix means the daemon answers in its OWN
+// current API version, which is what Docker documents and what every other
+// client does.
+//
+// The version used to be pinned here, and a pin is a floor the daemon can
+// raise under us rather than a shape we control. Engine 29 dropped every API
+// below v1.44, so each pinned request came back "400 Bad Request" -- a
+// collector that stops reading names on the newest daemon, on exactly the
+// hosts it exists for. The fields read here (Id, Names, Image, ImageID,
+// Labels, State, Status, HostConfig.NetworkMode; inspect RestartCount and
+// State.StartedAt; images Id and RepoDigests) are unchanged from v1.41
+// through v1.57, and an unversioned request works on everything from Docker
+// 20.10 (Debian's docker.io) to 29.x.
+//
+// The host part is ignored for a unix socket but must be present and valid
+// for net/http to build the request at all.
 //
 // A var for the same reason dockerSocket is one: a test points it, and
 // dockerClient, at an httptest server and drives the real request path --
 // which is otherwise the one part of this file no test can reach. Nothing in
 // the agent assigns it.
-var dockerBaseURL = "http://docker/" + dockerAPIVersion
+var dockerBaseURL = "http://docker"
 
 // dockerContainer is the subset of /containers/json netra reads.
 type dockerContainer struct {
@@ -204,6 +213,10 @@ func SystemDockerInspect(ctx context.Context, id string) (ContainerStatus, error
 // (it needs a socket). One copy keeps that untestable surface at one function,
 // and keeps the three from drifting in how they word a non-200.
 //
+// A non-200 carries the daemon's own message where it sent one: the status
+// line alone is what turned a raised API floor -- "client version 1.41 is too
+// old. Minimum supported API version is 1.44" -- into a bare 400 in a log.
+//
 // The caller closes the body.
 func dockerGet(ctx context.Context, path string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, dockerBaseURL+path, nil)
@@ -216,7 +229,18 @@ func dockerGet(ctx context.Context, path string) (*http.Response, error) {
 		return nil, fmt.Errorf("query docker: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
+		// Bounded, and only the error shape: a body is not this error's
+		// business, and one that is large or never ends must not stall a
+		// scrape. A daemon that sent no such body costs only the message,
+		// and the status line is still reported.
+		var e struct {
+			Message string `json:"message"`
+		}
+		_ = json.NewDecoder(io.LimitReader(resp.Body, 512)).Decode(&e)
 		_ = resp.Body.Close()
+		if e.Message != "" {
+			return nil, fmt.Errorf("docker returned %s: %s", resp.Status, e.Message)
+		}
 		return nil, fmt.Errorf("docker returned %s", resp.Status)
 	}
 	return resp, nil
