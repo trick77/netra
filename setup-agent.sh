@@ -753,13 +753,20 @@ _p() {
 # is what the operator is told to edit.
 #
 # AGENT_FWCMDLINE_PATH replaces the probe outright: it names exactly one file,
-# which is then both what is read and what is printed.
+# which is then both what is read and what is printed — but only when it is
+# READABLE. An override pointing at a file that is not there (or not readable)
+# is not honoured: a missing file would be grepped, putting "No such file" on
+# stderr mid-scroll, and its path would be printed in a remedy for a file the
+# operator cannot edit. Both variables stay empty then, and the generic warning
+# is what is left.
 _resolve_pi_cmdline() {
     P_FWCMDLINE=""
     P_FWCMDLINE_HOST=""
     if [ -n "${AGENT_FWCMDLINE_PATH:-}" ]; then
-        P_FWCMDLINE="$AGENT_FWCMDLINE_PATH"
-        P_FWCMDLINE_HOST="$AGENT_FWCMDLINE_PATH"
+        if [ -r "$AGENT_FWCMDLINE_PATH" ]; then
+            P_FWCMDLINE="$AGENT_FWCMDLINE_PATH"
+            P_FWCMDLINE_HOST="$AGENT_FWCMDLINE_PATH"
+        fi
         return 0
     fi
     if [ -f "$(_p /boot/firmware/cmdline.txt)" ]; then
@@ -1024,11 +1031,25 @@ check_cgroup_v2() {
                     "agent reports no per-container memory and its own memory limit is not" \
                     "enforced."
             else
-                warn_cmd "sed -i '1 s/\$/ cgroup_enable=memory/' $P_FWCMDLINE_HOST && reboot" \
-                    "the memory cgroup controller is not enabled (Raspberry Pi OS ships it" \
-                    "disabled), so the agent reports no per-container memory and its own memory" \
-                    "limit is not enforced. To enable it, append cgroup_enable=memory to the" \
-                    "kernel command line and reboot."
+                # A path carrying a single quote cannot be quoted safely in a
+                # copy-pasteable command, and an escaped one is unreadable:
+                # that host gets the explanation without a command.
+                case "$P_FWCMDLINE_HOST" in
+                *"'"*)
+                    warn "the memory cgroup controller is not enabled (Raspberry Pi OS ships" \
+                        "it disabled), so the agent reports no per-container memory and its own" \
+                        "memory limit is not enforced. To enable it, append" \
+                        "cgroup_enable=memory to the kernel command line in" \
+                        "$P_FWCMDLINE_HOST and reboot."
+                    ;;
+                *)
+                    warn_cmd "sed -i '1 s/\$/ cgroup_enable=memory/' '$P_FWCMDLINE_HOST' && reboot" \
+                        "the memory cgroup controller is not enabled (Raspberry Pi OS ships it" \
+                        "disabled), so the agent reports no per-container memory and its own memory" \
+                        "limit is not enforced. To enable it, append cgroup_enable=memory to the" \
+                        "kernel command line and reboot."
+                    ;;
+                esac
             fi
         else
             warn "the memory cgroup controller is not available on this host, so the agent" \

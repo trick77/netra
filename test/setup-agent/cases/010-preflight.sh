@@ -157,10 +157,55 @@ run_capture env AGENT_SETUP_ROOT="$ROOT" AGENT_TTY="$NO_TTY" \
     --location "Zurich, CH" --provider Raspberry --host-type bare_metal \
     --template-dir "$REPO/deploy/agent" --output-dir "$ROOT/out"
 assert_eq 0 "$RUN_RC" "an older Pi host still completes"
-assert_contains "$RUN_OUT" "cgroup_enable=memory/' /boot/cmdline.txt" \
+assert_contains "$RUN_OUT" "cgroup_enable=memory/' '/boot/cmdline.txt'" \
     "the remedy names the older cmdline path it actually found"
 assert_not_contains "$RUN_OUT" "/boot/firmware" \
     "a host without the firmware file is not sent to it"
+
+# --- 2a-iv. an override that is not there is not honoured ---------------------
+# A path the operator named but that does not exist cannot be read, and a grep
+# for it would put "No such file" on stderr in the middle of the scroll. It is
+# dropped instead, which lands the host on the generic warning — with no sed
+# against a file that is not there.
+ROOT=$(mkroot cgroupovrmissing)
+printf 'cpuset cpu io pids\n' >"$ROOT/sys/fs/cgroup/cgroup.controllers"
+run_capture env AGENT_SETUP_ROOT="$ROOT" AGENT_TTY="$NO_TTY" \
+    AGENT_ANSWERS_FILE="$(answers cgroupovrmissing y y y)" \
+    AGENT_FWCMDLINE_PATH="$ROOT/boot/gone/cmdline.txt" \
+    AGENT_SHIM_MODPROBE_HWMON="$ROOT/sys/class/hwmon" \
+    "$SH" "$SETUP" --sys-admin --pid-host \
+    --token nta_test --hub-url https://hub.example \
+    --location "Zurich, CH" --provider Hetzner --host-type bare_metal \
+    --template-dir "$REPO/deploy/agent" --output-dir "$ROOT/out"
+assert_eq 0 "$RUN_RC" "a host with a missing override still completes"
+assert_contains "$(flatten "$RUN_OUT")" "cgroup_disable=memory" \
+    "a missing override falls back to the generic warning"
+assert_not_contains "$RUN_OUT" "sed -i" \
+    "no remedy command is offered for a file that is not there"
+assert_not_contains "$RUN_OUT" "No such file" \
+    "the missing override is not probed, so it cannot fail noisily"
+
+# --- 2a-v. the printed command survives a path with a space in it ------------
+# The command is meant to be copied verbatim, so the path is single-quoted and
+# a space in it stays part of the argument rather than splitting the command.
+ROOT=$(mkroot cgroupovrspace)
+printf 'cpuset cpu io pids\n' >"$ROOT/sys/fs/cgroup/cgroup.controllers"
+mkdir -p "$ROOT/boot/pi dir"
+printf 'console=serial0,115200 root=/dev/mmcblk0p2 rootwait\n' \
+    >"$ROOT/boot/pi dir/cmdline.txt"
+run_capture env AGENT_SETUP_ROOT="$ROOT" AGENT_TTY="$NO_TTY" \
+    AGENT_ANSWERS_FILE="$(answers cgroupovrspace y y y)" \
+    AGENT_FWCMDLINE_PATH="$ROOT/boot/pi dir/cmdline.txt" \
+    AGENT_SHIM_MODPROBE_HWMON="$ROOT/sys/class/hwmon" \
+    "$SH" "$SETUP" --sys-admin --pid-host \
+    --token nta_test --hub-url https://hub.example \
+    --location "Zurich, CH" --provider Raspberry --host-type bare_metal \
+    --template-dir "$REPO/deploy/agent" --output-dir "$ROOT/out"
+assert_eq 0 "$RUN_RC" "a host with a spaced override path still completes"
+assert_contains "$RUN_OUT" "cgroup_enable=memory/' '$ROOT/boot/pi dir/cmdline.txt'" \
+    "the printed command single-quotes a path that contains a space"
+assert_contains "$RUN_OUT" "pi dir/cmdline.txt' && reboot" \
+    "the quoted path runs to the end of the command, not to the space"
 
 # --- 2b. no memory controller on a non-Pi host => warn, no firmware path -----
 # Without a Pi cmdline file there is no one file to edit, and cgroup_enable= is
