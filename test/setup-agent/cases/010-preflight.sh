@@ -115,10 +115,57 @@ assert_contains "$(flatten "$RUN_OUT")" "cgroup_enable=memory" \
     "the missing memory controller warning names cgroup_enable=memory"
 assert_contains "$RUN_OUT" "/boot/firmware/cmdline.txt" \
     "the Raspberry Pi remedy names the firmware cmdline file"
+assert_contains "$RUN_OUT" "sed -i" "the Raspberry Pi remedy is a command that can be run"
+
+# --- 2a-ii. the parameter is already there => no second append ----------------
+# Appending cgroup_enable=memory twice is a line nobody can read, and running
+# the sed again would be the recommended action for a host that already did.
+# So the warning stops at "a reboot is pending, or the kernel ignores it".
+ROOT=$(mkroot cgroupnomemfwset)
+printf 'cpuset cpu io pids\n' >"$ROOT/sys/fs/cgroup/cgroup.controllers"
+mkdir -p "$ROOT/boot/firmware"
+printf 'console=serial0,115200 root=/dev/mmcblk0p2 rootwait cgroup_enable=memory\n' \
+    >"$ROOT/boot/firmware/cmdline.txt"
+run_capture env AGENT_SETUP_ROOT="$ROOT" AGENT_TTY="$NO_TTY" \
+    AGENT_ANSWERS_FILE="$(answers cgroupnomemfwset y y y)" \
+    AGENT_SHIM_MODPROBE_HWMON="$ROOT/sys/class/hwmon" \
+    "$SH" "$SETUP" --sys-admin --pid-host \
+    --token nta_test --hub-url https://hub.example \
+    --location "Zurich, CH" --provider Raspberry --host-type bare_metal \
+    --template-dir "$REPO/deploy/agent" --output-dir "$ROOT/out"
+assert_eq 0 "$RUN_RC" "a host without the memory controller still completes"
+# "sed -i" rather than a bare "sed": words like "used" or "closed" appear in
+# an ordinary run, and the assertion is about the offered remedy.
+assert_not_contains "$RUN_OUT" "sed -i" \
+    "an already-set parameter is not appended a second time"
+assert_contains "$(flatten "$RUN_OUT")" "a reboot is pending" \
+    "with the parameter already set the warning points at the reboot"
+
+# --- 2a-iii. bullseye and older: the remedy names /boot/cmdline.txt ----------
+# Bookworm moved the file; bullseye never did. The command the operator copies
+# must name the file that is actually on this host.
+ROOT=$(mkroot cgroupnomemboot)
+printf 'cpuset cpu io pids\n' >"$ROOT/sys/fs/cgroup/cgroup.controllers"
+mkdir -p "$ROOT/boot"
+printf 'console=serial0,115200 root=/dev/mmcblk0p2 rootwait\n' \
+    >"$ROOT/boot/cmdline.txt"
+run_capture env AGENT_SETUP_ROOT="$ROOT" AGENT_TTY="$NO_TTY" \
+    AGENT_ANSWERS_FILE="$(answers cgroupnomemboot y y y)" \
+    AGENT_SHIM_MODPROBE_HWMON="$ROOT/sys/class/hwmon" \
+    "$SH" "$SETUP" --sys-admin --pid-host \
+    --token nta_test --hub-url https://hub.example \
+    --location "Zurich, CH" --provider Raspberry --host-type bare_metal \
+    --template-dir "$REPO/deploy/agent" --output-dir "$ROOT/out"
+assert_eq 0 "$RUN_RC" "an older Pi host still completes"
+assert_contains "$RUN_OUT" "cgroup_enable=memory/' /boot/cmdline.txt" \
+    "the remedy names the older cmdline path it actually found"
+assert_not_contains "$RUN_OUT" "/boot/firmware" \
+    "a host without the firmware file is not sent to it"
 
 # --- 2b. no memory controller on a non-Pi host => warn, no firmware path -----
-# Without /boot/firmware/cmdline.txt there is no one file to edit, so the
-# warning tells the operator to add the parameter in their boot loader.
+# Without a Pi cmdline file there is no one file to edit, and cgroup_enable= is
+# a Raspberry Pi kernel parameter: mainline only knows cgroup_disable=, so the
+# wrong advice would be a command the kernel ignores.
 ROOT=$(mkroot cgroupnomem)
 printf 'cpuset cpu io pids\n' >"$ROOT/sys/fs/cgroup/cgroup.controllers"
 run_capture env AGENT_SETUP_ROOT="$ROOT" AGENT_TTY="$NO_TTY" \
@@ -129,10 +176,35 @@ run_capture env AGENT_SETUP_ROOT="$ROOT" AGENT_TTY="$NO_TTY" \
     --location "Zurich, CH" --provider Hetzner --host-type bare_metal \
     --template-dir "$REPO/deploy/agent" --output-dir "$ROOT/out"
 assert_eq 0 "$RUN_RC" "a host without the memory controller still completes"
-assert_contains "$(flatten "$RUN_OUT")" "cgroup_enable=memory" \
-    "the warning names cgroup_enable=memory"
+assert_contains "$(flatten "$RUN_OUT")" "cgroup_disable=memory" \
+    "the non-Pi warning names the mainline parameter"
+assert_not_contains "$(flatten "$RUN_OUT")" "cgroup_enable" \
+    "a non-Pi host is not given a Raspberry Pi kernel parameter"
 assert_not_contains "$(flatten "$RUN_OUT")" "/boot/firmware" \
     "a non-Pi host is not told to edit a Raspberry Pi file"
+
+# --- 2b-ii. bookworm's leftover stub is not a cmdline file -------------------
+# Bookworm deletes nothing: it replaces /boot/cmdline.txt with a note saying the
+# file moved. Reading that as this host's kernel command line would find no
+# parameter in a stale note and offer a sed on it, so it is rejected for not
+# carrying root= — and the generic text is what is left.
+ROOT=$(mkroot cgroupnomemstub)
+printf 'cpuset cpu io pids\n' >"$ROOT/sys/fs/cgroup/cgroup.controllers"
+mkdir -p "$ROOT/boot"
+printf 'cmdline.txt has moved to /boot/firmware/cmdline.txt\n' \
+    >"$ROOT/boot/cmdline.txt"
+run_capture env AGENT_SETUP_ROOT="$ROOT" AGENT_TTY="$NO_TTY" \
+    AGENT_ANSWERS_FILE="$(answers cgroupnomemstub y y y)" \
+    AGENT_SHIM_MODPROBE_HWMON="$ROOT/sys/class/hwmon" \
+    "$SH" "$SETUP" --sys-admin --pid-host \
+    --token nta_test --hub-url https://hub.example \
+    --location "Zurich, CH" --provider Hetzner --host-type bare_metal \
+    --template-dir "$REPO/deploy/agent" --output-dir "$ROOT/out"
+assert_eq 0 "$RUN_RC" "a host with only a stub still completes"
+assert_contains "$(flatten "$RUN_OUT")" "cgroup_disable=memory" \
+    "a stub-only host gets the generic warning"
+assert_not_contains "$RUN_OUT" "/boot/cmdline.txt" \
+    "the stub is not mistaken for the kernel command line"
 
 # --- 2c. memory controller present => no warning -----------------------------
 # The fixture default already lists memory, which is what keeps every other

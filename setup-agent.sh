@@ -738,6 +738,42 @@ _p() {
     printf '%s%s' "$AGENT_SETUP_ROOT" "$1"
 }
 
+# _resolve_pi_cmdline — set $P_FWCMDLINE (the probe path, which is what gets
+# read) and $P_FWCMDLINE_HOST (the un-prefixed path a remedy may name).
+#
+# The Raspberry Pi kernel command line lives in one of two files: bookworm and
+# later moved it to /boot/firmware/cmdline.txt, bullseye and older use
+# /boot/cmdline.txt. Bookworm does not delete the old path, it leaves a stub
+# there whose text only says the file moved — so the older file is accepted
+# only when it still carries root=, which every real command line does and the
+# stub does not. Neither file on a non-Pi host: both stay empty.
+#
+# The two variables are the split the cgroup bind comment in check_cgroup_v2
+# describes: the probe path carries $AGENT_SETUP_ROOT under test, the host path
+# is what the operator is told to edit.
+#
+# AGENT_FWCMDLINE_PATH replaces the probe outright: it names exactly one file,
+# which is then both what is read and what is printed.
+_resolve_pi_cmdline() {
+    P_FWCMDLINE=""
+    P_FWCMDLINE_HOST=""
+    if [ -n "${AGENT_FWCMDLINE_PATH:-}" ]; then
+        P_FWCMDLINE="$AGENT_FWCMDLINE_PATH"
+        P_FWCMDLINE_HOST="$AGENT_FWCMDLINE_PATH"
+        return 0
+    fi
+    if [ -f "$(_p /boot/firmware/cmdline.txt)" ]; then
+        P_FWCMDLINE="$(_p /boot/firmware/cmdline.txt)"
+        P_FWCMDLINE_HOST="/boot/firmware/cmdline.txt"
+        return 0
+    fi
+    if [ -f "$(_p /boot/cmdline.txt)" ] &&
+        grep -q 'root=' "$(_p /boot/cmdline.txt)"; then
+        P_FWCMDLINE="$(_p /boot/cmdline.txt)"
+        P_FWCMDLINE_HOST="/boot/cmdline.txt"
+    fi
+}
+
 init_paths() {
     # $P_TTY is a probe path but is deliberately NOT prefixed: it is a device,
     # not part of the fixture tree. Tests point AGENT_TTY at an unopenable path
@@ -748,7 +784,7 @@ init_paths() {
     P_OSRELEASE="${AGENT_OSRELEASE_PATH:-$(_p /etc/os-release)}"
     P_MACHINEID="${AGENT_MACHINEID_PATH:-$(_p /etc/machine-id)}"
     P_CGROUP="${AGENT_CGROUP_ROOT:-$(_p /sys/fs/cgroup)}"
-    P_FWCMDLINE="${AGENT_FWCMDLINE_PATH:-$(_p /boot/firmware/cmdline.txt)}"
+    _resolve_pi_cmdline
     P_MOUNTINFO="${AGENT_MOUNTINFO_PATH:-$(_p /proc/1/mountinfo)}"
 
     P_SYSFS="${AGENT_SYSFS_ROOT:-$(_p /sys)}"
@@ -970,22 +1006,36 @@ check_cgroup_v2() {
     # the agent would report no per-container memory and its own memory limit
     # would go unenforced — everything else still works, which is why this is
     # a warning and never a die.
+    #
+    # The remedy differs by host because the parameter does: cgroup_enable=
+    # exists only in the Raspberry Pi kernel. Mainline accepts cgroup_disable=
+    # and nothing else, so telling a generic host to add cgroup_enable=memory
+    # would be advice it cannot follow.
     case " $(cat "$P_CGROUP/cgroup.controllers") " in
     *" memory "*)
         :
         ;;
     *)
-        if [ -f "$P_FWCMDLINE" ]; then
-            warn_cmd "sed -i '1 s/\$/ cgroup_enable=memory/' /boot/firmware/cmdline.txt && reboot" \
-                "the memory cgroup controller is not enabled (Raspberry Pi OS ships it" \
-                "disabled), so the agent reports no per-container memory and its own memory" \
-                "limit is not enforced. To enable it, append cgroup_enable=memory to the" \
-                "kernel command line and reboot."
+        if [ -n "$P_FWCMDLINE" ]; then
+            if grep -q 'cgroup_enable=memory' "$P_FWCMDLINE"; then
+                warn "the memory cgroup controller is not enabled, although" \
+                    "$P_FWCMDLINE_HOST already carries cgroup_enable=memory: a reboot is" \
+                    "pending, or this kernel ignores the parameter. Until it takes effect the" \
+                    "agent reports no per-container memory and its own memory limit is not" \
+                    "enforced."
+            else
+                warn_cmd "sed -i '1 s/\$/ cgroup_enable=memory/' $P_FWCMDLINE_HOST && reboot" \
+                    "the memory cgroup controller is not enabled (Raspberry Pi OS ships it" \
+                    "disabled), so the agent reports no per-container memory and its own memory" \
+                    "limit is not enforced. To enable it, append cgroup_enable=memory to the" \
+                    "kernel command line and reboot."
+            fi
         else
-            warn "the memory cgroup controller is not enabled, so the agent reports no" \
-                "per-container memory and its own memory limit is not enforced. To enable" \
-                "it, add cgroup_enable=memory to the kernel command line of your boot loader" \
-                "and reboot."
+            warn "the memory cgroup controller is not available on this host, so the agent" \
+                "reports no per-container memory and its own memory limit is not enforced." \
+                "Check the kernel command line for cgroup_disable=memory and remove it in the" \
+                "boot loader configuration, or the kernel may lack CONFIG_MEMCG. Inside a" \
+                "container guest (LXC) the host must delegate the memory controller."
         fi
         ;;
     esac
