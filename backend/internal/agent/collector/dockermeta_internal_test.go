@@ -1,9 +1,11 @@
 package collector
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,6 +15,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // The decode is worth pinning on its own because nothing else can catch it
@@ -177,11 +180,10 @@ func TestPulledImage(t *testing.T) {
 // fakeDaemon points the package's request paths at an httptest server instead
 // of the unix socket, and at a socket file that exists so the presence check
 // passes. apiVersion is what its /_ping reports, or "" for a ping that carries
-// no Api-Version header. Restored by t.Cleanup, which also forgets the
-// negotiated version so one test's daemon cannot steer the next one's requests.
+// no Api-Version header.
 //
 // The returned counter is how often /_ping was asked, which is how a test sees
-// a negotiation or a re-negotiation happen.
+// a negotiation, a re-negotiation or the absence of one.
 //
 // This is what makes the request path testable at all: everything from the
 // socket check through the negotiated prefix, the GETs and the rows that come
@@ -189,14 +191,37 @@ func TestPulledImage(t *testing.T) {
 func fakeDaemon(t *testing.T, apiVersion string, h http.HandlerFunc) *atomic.Int32 {
 	t.Helper()
 
+	headers := map[string]string{}
+	if apiVersion != "" {
+		headers["Api-Version"] = apiVersion
+	}
+	return fakeDaemonWith(t, http.StatusOK, headers, h)
+}
+
+// fakeDaemonWith is fakeDaemon with the /_ping answer spelled out: the status
+// it returns and every header on it. A daemon that refuses the ping, or one
+// whose Min-Api-Version is above anything checked here, is only reachable this
+// way.
+//
+// Every negotiation fact is put back on cleanup -- the version, its retry time,
+// whether it is the fallback, and the clock -- so one test's daemon cannot
+// steer the next one's requests.
+func fakeDaemonWith(
+	t *testing.T, pingStatus int, pingHeaders map[string]string, h http.HandlerFunc,
+) *atomic.Int32 {
+	t.Helper()
+
 	var pings atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/_ping" {
 			pings.Add(1)
-			if apiVersion != "" {
-				w.Header().Set("Api-Version", apiVersion)
+			for name, value := range pingHeaders {
+				w.Header().Set(name, value)
 			}
-			_, _ = io.WriteString(w, "OK")
+			w.WriteHeader(pingStatus)
+			if pingStatus == http.StatusOK {
+				_, _ = io.WriteString(w, "OK")
+			}
 			return
 		}
 		h(w, r)
@@ -208,13 +233,13 @@ func fakeDaemon(t *testing.T, apiVersion string, h http.HandlerFunc) *atomic.Int
 		t.Fatalf("create fake socket: %v", err)
 	}
 
-	oldURL, oldClient, oldSocket := dockerBaseURL, dockerClient, dockerSocket
+	oldURL, oldClient, oldSocket, oldNow := dockerBaseURL, dockerClient, dockerSocket, dockerNow
 	dockerBaseURL, dockerClient, dockerSocket = srv.URL, srv.Client(), socket
 	// Before as well as after: a version negotiated against an earlier
 	// server in the same test must not prefix this one's requests.
 	dockerAPIClear()
 	t.Cleanup(func() {
-		dockerBaseURL, dockerClient, dockerSocket = oldURL, oldClient, oldSocket
+		dockerBaseURL, dockerClient, dockerSocket, dockerNow = oldURL, oldClient, oldSocket, oldNow
 		dockerAPIClear()
 	})
 	return &pings
@@ -385,11 +410,10 @@ func TestDockerGetReportsTheDaemonsMessage(t *testing.T) {
 	}
 }
 
-// A message is prose the daemon wrote and can be longer than a status line:
-// the body is read far enough to hold it. A shorter bound would cut this one
-// in half and report a sentence that stops mid-word, which reads as a decode
-// bug rather than as the daemon's answer.
-func TestDockerGetReportsALongJSONMessage(t *testing.T) {
+// A message longer than a log line is still the message: the error carries its
+// start rather than falling back to the bare status line. The cap that keeps
+// it one line is the same 200 bytes every other body gets.
+func TestDockerGetUsesALongJSONMessage(t *testing.T) {
 	message := strings.Repeat("the daemon explains itself at length. ", 40) // >512 bytes
 	fakeDaemon(t, "1.41", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
@@ -400,14 +424,17 @@ func TestDockerGetReportsALongJSONMessage(t *testing.T) {
 	if err == nil {
 		t.Fatal("want an error on 400, got nil")
 	}
-	if !strings.Contains(err.Error(), message) {
-		t.Errorf("err = %q, want the whole message (%d bytes)", err, len(message))
+	want := "docker returned 400 Bad Request: " + message[:200]
+	if got := err.Error(); got != want {
+		t.Errorf("err = %q, want %q", got, want)
 	}
 }
 
 // Not every refusal comes from the daemon. A socket shim or a proxy answers in
 // whatever it likes, and the body is often the only diagnosis there is -- so
-// it is reported, trimmed to one readable line rather than printed raw.
+// it is reported, folded onto one line rather than printed raw. A body that
+// IS the API's error shape is different: an empty message there is the daemon
+// declining to explain, and printing its JSON back at the reader is noise.
 func TestDockerGetReportsABodyThatIsNotAMessage(t *testing.T) {
 	for _, tc := range []struct{ name, body, want string }{
 		{"plain text is trimmed", "\n  bad gateway\n\n",
@@ -418,6 +445,10 @@ func TestDockerGetReportsABodyThatIsNotAMessage(t *testing.T) {
 			"docker returned 500 Internal Server Error: " + strings.Repeat("x", 200)},
 		{"no body at all", "",
 			"docker returned 500 Internal Server Error"},
+		{"empty JSON message is not text", `{"message":""}`,
+			"docker returned 500 Internal Server Error"},
+		{"JSON message folds to one line", `{"message":"line one\nline two"}`,
+			"docker returned 500 Internal Server Error: line one line two"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fakeDaemon(t, "1.41", func(w http.ResponseWriter, _ *http.Request) {
@@ -436,10 +467,42 @@ func TestDockerGetReportsABodyThatIsNotAMessage(t *testing.T) {
 	}
 }
 
+// A cut in the middle of a character is not text. The plain-text fallback is
+// folded onto one line, cut to 200 bytes and then walked back to a character
+// boundary; "€" is three bytes, so a 200-byte cut lands inside one and the
+// half-character has to go rather than survive as a broken byte in a log line.
+func TestDockerGetCutsPlainTextOnACharacterBoundary(t *testing.T) {
+	body := strings.Repeat("€", 100) // 300 bytes
+	fakeDaemon(t, "1.41", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = io.WriteString(w, body)
+	})
+
+	_, err := dockerGet(t.Context(), "/containers/json")
+	if err == nil {
+		t.Fatal("want an error on 500, got nil")
+	}
+	const prefix = "docker returned 500 Internal Server Error: "
+	msg, ok := strings.CutPrefix(err.Error(), prefix)
+	if !ok {
+		t.Fatalf("err = %q, want the status line first", err)
+	}
+	if len(msg) > 200 {
+		t.Errorf("message is %d bytes, want at most 200", len(msg))
+	}
+	if !utf8.ValidString(msg) {
+		t.Errorf("message %q is not valid UTF-8", msg)
+	}
+	if msg == "" || !strings.HasPrefix(body, msg) {
+		t.Errorf("message %q is not the start of what the daemon sent", msg)
+	}
+}
+
 // The prefix is the daemon's own version, capped at the newest one whose
-// shapes this file was checked against. The cap is what keeps a future
-// default shape from arriving unread, and the numeric comparison is what keeps
-// an old daemon from being asked for a path it never had.
+// shapes this file was checked against. The cap is what keeps a future default
+// shape from arriving unread, and the numeric comparison is what keeps an old
+// daemon from being asked for a path it never had. A daemon that will not name
+// a version is asked for the fallback.
 func TestDockerAPIPrefix(t *testing.T) {
 	for _, tc := range []struct{ name, apiVersion, want string }{
 		{"older daemon", "1.41", "/v1.41"},
@@ -448,8 +511,8 @@ func TestDockerAPIPrefix(t *testing.T) {
 		// "1.9" is BELOW "1.41" numerically and above it as text: capping by
 		// string would hand this daemon a version it has never served.
 		{"numeric, not lexical", "1.9", "/v1.9"},
-		{"ping without the header", "", ""},
-		{"header that is not a version", "client/29.10", ""},
+		{"ping without the header", "", "/v" + dockerFallbackAPIVersion},
+		{"header that is not a version", "client/29.10", "/v" + dockerFallbackAPIVersion},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fakeDaemon(t, tc.apiVersion, func(w http.ResponseWriter, _ *http.Request) {
@@ -461,6 +524,49 @@ func TestDockerAPIPrefix(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A daemon whose own floor is above the newest version checked here accepts
+// nothing below that floor, so the floor is what it must be asked for: the one
+// case where the cap has to give way, or every request 400s.
+func TestDockerAPIPrefixHonoursTheDaemonsFloor(t *testing.T) {
+	t.Run("floor above the cap is used", func(t *testing.T) {
+		fakeDaemonWith(t, http.StatusOK, map[string]string{
+			"Api-Version":     "1.65",
+			"Min-Api-Version": "1.60",
+		}, func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/v1.60/containers/json":
+				_, _ = io.WriteString(w, containersJSONFixture)
+			case "/v1.60/images/json":
+				_, _ = io.WriteString(w, `[]`)
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		})
+
+		if got := dockerAPIPrefix(t.Context()); got != "/v1.60" {
+			t.Errorf("dockerAPIPrefix = %q, want /v1.60", got)
+		}
+		// And the requests really go there: a prefix nobody routes on would
+		// still read as correct from the prefix alone.
+		if _, err := SystemDockerContainers(t.Context()); err != nil {
+			t.Errorf("SystemDockerContainers: %v", err)
+		}
+	})
+
+	t.Run("floor below the cap does not move it", func(t *testing.T) {
+		fakeDaemonWith(t, http.StatusOK, map[string]string{
+			"Api-Version":     "1.44",
+			"Min-Api-Version": "1.24",
+		}, func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		})
+
+		if got := dockerAPIPrefix(t.Context()); got != "/v1.44" {
+			t.Errorf("dockerAPIPrefix = %q, want /v1.44", got)
+		}
+	})
 }
 
 // A negotiated version is a property of the daemon process, so it is asked
@@ -481,10 +587,121 @@ func TestDockerAPIPrefixIsNegotiatedOnce(t *testing.T) {
 	}
 }
 
-// A non-200 is how a daemon says the negotiated path is wrong -- an upgrade
-// that raised its floor, a downgrade that lowered it. The version must be
-// forgotten, or every later scrape repeats the same refusal until the agent is
-// restarted, which is the failure the pin had.
+// A 404 on inspect is routine -- the container exited between the list and the
+// inspect -- and a proxy may 403 a single endpoint. Neither is about the
+// version, so neither may cost a ping, and the collector swallows the image
+// list's failure, so a lost negotiation there would not even show up.
+func TestDockerAPIStaysNegotiatedOffAVersionFailure(t *testing.T) {
+	t.Run("404 on inspect", func(t *testing.T) {
+		pings := fakeDaemon(t, "1.41", func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/v1.41/containers/json":
+				_, _ = io.WriteString(w, containersJSONFixture)
+			case "/v1.41/images/json":
+				_, _ = io.WriteString(w, `[]`)
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		})
+
+		if _, err := SystemDockerContainers(t.Context()); err != nil {
+			t.Fatalf("SystemDockerContainers: %v", err)
+		}
+		if _, err := SystemDockerInspect(t.Context(), "gone"); err == nil {
+			t.Fatal("want an error on 404, got nil")
+		}
+		if got := pings.Load(); got != 1 {
+			t.Errorf("pings = %d, want 1: a 404 is not a version answer", got)
+		}
+	})
+
+	t.Run("403 on the image list", func(t *testing.T) {
+		pings := fakeDaemon(t, "1.41", func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/v1.41/containers/json" {
+				_, _ = io.WriteString(w, containersJSONFixture)
+				return
+			}
+			w.WriteHeader(http.StatusForbidden)
+		})
+
+		for i := 0; i < 2; i++ {
+			if _, err := SystemDockerContainers(t.Context()); err != nil {
+				t.Fatalf("call %d: SystemDockerContainers: %v", i, err)
+			}
+		}
+		if got := pings.Load(); got != 1 {
+			t.Errorf("pings = %d, want 1: a 403 is not a version answer", got)
+		}
+	})
+}
+
+// A daemon that will not answer the ping is asked for the fallback, and the
+// fallback stands for a while: a ping on every scrape would turn one broken
+// endpoint into two requests per container scrape, forever. Past the window the
+// daemon is asked again, which is how one that starts answering is noticed.
+func TestDockerAPIFallbackWhenThePingIsRefused(t *testing.T) {
+	pings := fakeDaemonWith(t, http.StatusForbidden, nil, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1.44/containers/json":
+			_, _ = io.WriteString(w, containersJSONFixture)
+		case "/v1.44/images/json":
+			_, _ = io.WriteString(w, `[]`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	dockerNow = func() time.Time { return now }
+
+	if _, err := SystemDockerContainers(t.Context()); err != nil {
+		t.Fatalf("SystemDockerContainers: %v", err)
+	}
+	if got := pings.Load(); got != 1 {
+		t.Fatalf("pings = %d, want 1", got)
+	}
+
+	// Nine minutes later the fallback still stands.
+	now = now.Add(9 * time.Minute)
+	if _, err := SystemDockerContainers(t.Context()); err != nil {
+		t.Fatalf("SystemDockerContainers: %v", err)
+	}
+	if got := pings.Load(); got != 1 {
+		t.Errorf("pings inside the retry window = %d, want 1", got)
+	}
+
+	// Past it, the daemon is asked again.
+	now = now.Add(2 * time.Minute)
+	if _, err := SystemDockerContainers(t.Context()); err != nil {
+		t.Fatalf("SystemDockerContainers: %v", err)
+	}
+	if got := pings.Load(); got != 2 {
+		t.Errorf("pings after the retry window = %d, want 2", got)
+	}
+}
+
+// A daemon that does not answer at all -- the socket mounted but dockerd down
+// -- is a ping failure like any other: the fallback is used, and the request
+// that follows fails on its own terms rather than on the negotiation's.
+func TestDockerAPIPrefixFallsBackWhenTheDaemonDoesNotAnswer(t *testing.T) {
+	fakeDaemon(t, "1.41", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	dockerClient = &http.Client{Transport: &http.Transport{
+		DialContext: func(context.Context, string, string) (net.Conn, error) {
+			return nil, errors.New("no daemon listening")
+		},
+	}}
+
+	if got := dockerAPIPrefix(t.Context()); got != "/v"+dockerFallbackAPIVersion {
+		t.Errorf("dockerAPIPrefix = %q, want the fallback", got)
+	}
+}
+
+// A 400 is how a daemon says the negotiated path is wrong -- an upgrade that
+// raised its floor, a downgrade that lowered it. The version must be forgotten,
+// or every later scrape repeats the same refusal until the agent is restarted,
+// which is the failure the pin had.
 func TestDockerAPIRenegotiatesAfterRefusal(t *testing.T) {
 	pings := fakeDaemon(t, "1.41", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
