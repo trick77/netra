@@ -8,7 +8,7 @@ require (
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/trick77/ship/kit v0.22.0
-	github.com/trick77/ship/kit/auth v0.4.2
+	github.com/trick77/ship/kit/auth v0.4.4
 	github.com/trick77/toolkit v0.9.1
 	google.golang.org/protobuf v1.36.12
 )
