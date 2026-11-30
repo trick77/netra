@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	_ "time/tzdata" // the alpine image ships no zoneinfo; TZ from .env must load anyway
 
 	"github.com/trick77/netra/internal/agent/client"
 	"github.com/trick77/netra/internal/agent/collector"
