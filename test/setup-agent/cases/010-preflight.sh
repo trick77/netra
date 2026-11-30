@@ -93,6 +93,64 @@ assert_eq 1 "$RUN_RC" "hybrid cgroup host exits non-zero"
 assert_contains "$RUN_OUT" "cgroup v2" "hybrid failure names cgroup v2"
 assert_contains "$RUN_OUT" "hybrid" "hybrid failure says hybrid"
 
+# --- 2a. no memory controller + a Pi firmware cmdline => warn with the fix ---
+# Raspberry Pi OS boots with the memory controller disabled: the agent then
+# reports no per-container memory and its own memory limit is not enforced.
+# Everything else works, so this warns rather than dies — and on a Pi it names
+# the exact command that turns it on.
+ROOT=$(mkroot cgroupnomemfw)
+printf 'cpuset cpu io pids\n' >"$ROOT/sys/fs/cgroup/cgroup.controllers"
+mkdir -p "$ROOT/boot/firmware"
+printf 'console=serial0,115200 root=/dev/mmcblk0p2 rootwait\n' \
+    >"$ROOT/boot/firmware/cmdline.txt"
+run_capture env AGENT_SETUP_ROOT="$ROOT" AGENT_TTY="$NO_TTY" \
+    AGENT_ANSWERS_FILE="$(answers cgroupnomemfw y y y)" \
+    AGENT_SHIM_MODPROBE_HWMON="$ROOT/sys/class/hwmon" \
+    "$SH" "$SETUP" --sys-admin --pid-host \
+    --token nta_test --hub-url https://hub.example \
+    --location "Zurich, CH" --provider Raspberry --host-type bare_metal \
+    --template-dir "$REPO/deploy/agent" --output-dir "$ROOT/out"
+assert_eq 0 "$RUN_RC" "a host without the memory controller still completes"
+assert_contains "$(flatten "$RUN_OUT")" "cgroup_enable=memory" \
+    "the missing memory controller warning names cgroup_enable=memory"
+assert_contains "$RUN_OUT" "/boot/firmware/cmdline.txt" \
+    "the Raspberry Pi remedy names the firmware cmdline file"
+
+# --- 2b. no memory controller on a non-Pi host => warn, no firmware path -----
+# Without /boot/firmware/cmdline.txt there is no one file to edit, so the
+# warning tells the operator to add the parameter in their boot loader.
+ROOT=$(mkroot cgroupnomem)
+printf 'cpuset cpu io pids\n' >"$ROOT/sys/fs/cgroup/cgroup.controllers"
+run_capture env AGENT_SETUP_ROOT="$ROOT" AGENT_TTY="$NO_TTY" \
+    AGENT_ANSWERS_FILE="$(answers cgroupnomem y y y)" \
+    AGENT_SHIM_MODPROBE_HWMON="$ROOT/sys/class/hwmon" \
+    "$SH" "$SETUP" --sys-admin --pid-host \
+    --token nta_test --hub-url https://hub.example \
+    --location "Zurich, CH" --provider Hetzner --host-type bare_metal \
+    --template-dir "$REPO/deploy/agent" --output-dir "$ROOT/out"
+assert_eq 0 "$RUN_RC" "a host without the memory controller still completes"
+assert_contains "$(flatten "$RUN_OUT")" "cgroup_enable=memory" \
+    "the warning names cgroup_enable=memory"
+assert_not_contains "$(flatten "$RUN_OUT")" "/boot/firmware" \
+    "a non-Pi host is not told to edit a Raspberry Pi file"
+
+# --- 2c. memory controller present => no warning -----------------------------
+# The fixture default already lists memory, which is what keeps every other
+# full run quiet; this pins that the warning is about the controller and not a
+# blanket one.
+ROOT=$(mkroot cgroupmem)
+printf 'cpuset cpu io memory pids\n' >"$ROOT/sys/fs/cgroup/cgroup.controllers"
+run_capture env AGENT_SETUP_ROOT="$ROOT" AGENT_TTY="$NO_TTY" \
+    AGENT_ANSWERS_FILE="$(answers cgroupmem y y y)" \
+    AGENT_SHIM_MODPROBE_HWMON="$ROOT/sys/class/hwmon" \
+    "$SH" "$SETUP" --sys-admin --pid-host \
+    --token nta_test --hub-url https://hub.example \
+    --location "Zurich, CH" --provider Hetzner --host-type bare_metal \
+    --template-dir "$REPO/deploy/agent" --output-dir "$ROOT/out"
+assert_eq 0 "$RUN_RC" "a host with the memory controller completes"
+assert_not_contains "$(flatten "$RUN_OUT")" "cgroup_enable=memory" \
+    "a host with the memory controller is not warned about it"
+
 # --- 3. /etc/machine-id present but zero length => fail -----------------------
 ROOT=$(mkroot emptymachineid)
 : >"$ROOT/etc/machine-id"

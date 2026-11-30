@@ -748,6 +748,7 @@ init_paths() {
     P_OSRELEASE="${AGENT_OSRELEASE_PATH:-$(_p /etc/os-release)}"
     P_MACHINEID="${AGENT_MACHINEID_PATH:-$(_p /etc/machine-id)}"
     P_CGROUP="${AGENT_CGROUP_ROOT:-$(_p /sys/fs/cgroup)}"
+    P_FWCMDLINE="${AGENT_FWCMDLINE_PATH:-$(_p /boot/firmware/cmdline.txt)}"
     P_MOUNTINFO="${AGENT_MOUNTINFO_PATH:-$(_p /proc/1/mountinfo)}"
 
     P_SYSFS="${AGENT_SYSFS_ROOT:-$(_p /sys)}"
@@ -798,6 +799,7 @@ debug_paths() {
     printf 'osrelease|%s\n' "$P_OSRELEASE"
     printf 'machineid|%s\n' "$P_MACHINEID"
     printf 'cgroup|%s\n' "$P_CGROUP"
+    printf 'fwcmdline|%s\n' "$P_FWCMDLINE"
     printf 'mountinfo|%s\n' "$P_MOUNTINFO"
     printf 'sysfs|%s\n' "$P_SYSFS"
     printf 'sysblock|%s\n' "$P_SYSBLOCK"
@@ -961,6 +963,32 @@ check_cgroup_v2() {
             "Boot with systemd.unified_cgroup_hierarchy=1 on the kernel command line and try again."
     fi
     info "  cgroup:          v2 (unified) at $P_CGROUP"
+
+    # The memory controller is what the container collector reads
+    # (memory.current and memory.max), and compose's mem_limit is only
+    # enforced through it. Raspberry Pi OS ships the controller DISABLED, so
+    # the agent would report no per-container memory and its own memory limit
+    # would go unenforced — everything else still works, which is why this is
+    # a warning and never a die.
+    case " $(cat "$P_CGROUP/cgroup.controllers") " in
+    *" memory "*)
+        :
+        ;;
+    *)
+        if [ -f "$P_FWCMDLINE" ]; then
+            warn_cmd "sed -i '1 s/\$/ cgroup_enable=memory/' /boot/firmware/cmdline.txt && reboot" \
+                "the memory cgroup controller is not enabled (Raspberry Pi OS ships it" \
+                "disabled), so the agent reports no per-container memory and its own memory" \
+                "limit is not enforced. To enable it, append cgroup_enable=memory to the" \
+                "kernel command line and reboot."
+        else
+            warn "the memory cgroup controller is not enabled, so the agent reports no" \
+                "per-container memory and its own memory limit is not enforced. To enable" \
+                "it, add cgroup_enable=memory to the kernel command line of your boot loader" \
+                "and reboot."
+        fi
+        ;;
+    esac
 
     # The emitted bind hardcodes /sys/fs/cgroup as its source, because a bind
     # source is an EMIT path and $P_CGROUP carries $AGENT_SETUP_ROOT under test.
