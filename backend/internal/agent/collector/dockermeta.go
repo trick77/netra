@@ -10,7 +10,9 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -31,29 +33,150 @@ var dockerSocket = "/var/run/docker.sock"
 // goes away. See the row guard in Collect.
 var ErrNoDockerSocket = errors.New("docker socket not mounted")
 
-// dockerBaseURL is what every request is built against, unversioned on
-// purpose: an omitted version prefix means the daemon answers in its OWN
-// current API version, which is what Docker documents and what every other
-// client does.
+// dockerBaseURL is what every request is built against. The host part is
+// ignored for a unix socket but must be present and valid for net/http to
+// build the request at all.
 //
-// The version used to be pinned here, and a pin is a floor the daemon can
-// raise under us rather than a shape we control. Engine 29 dropped every API
-// below v1.44, so each pinned request came back "400 Bad Request" -- a
-// collector that stops reading names on the newest daemon, on exactly the
-// hosts it exists for. The fields read here (Id, Names, Image, ImageID,
-// Labels, State, Status, HostConfig.NetworkMode; inspect RestartCount and
-// State.StartedAt; images Id and RepoDigests) are unchanged from v1.41
-// through v1.57, and an unversioned request works on everything from Docker
-// 20.10 (Debian's docker.io) to 29.x.
+// It carries no API version, and the version is not simply left off either.
+// A fixed pin is a floor the daemon can raise: a path pinned to v1.41 got
+// "400 Bad Request" on every request under Engine 29.0-29.2, which raised the
+// minimum API to v1.44 -- and a later 29.x lowered that minimum to v1.40
+// again, so no number written here is a stable contract. Omitting the version
+// is no better: the daemon then answers in its own newest default shape, and
+// a field read here can leave that shape without any error at all, which is
+// the silent version of the same failure.
 //
-// The host part is ignored for a unix socket but must be present and valid
-// for net/http to build the request at all.
+// So the version is negotiated per daemon, the way the Docker CLI and SDK do
+// it: /_ping reports the daemon's Api-Version, and dockerAPIPrefix asks for
+// the lower of that and dockerMaxAPIVersion. A daemon upgraded or downgraded
+// under a running agent is re-negotiated on the next call.
 //
 // A var for the same reason dockerSocket is one: a test points it, and
 // dockerClient, at an httptest server and drives the real request path --
 // which is otherwise the one part of this file no test can reach. Nothing in
 // the agent assigns it.
 var dockerBaseURL = "http://docker"
+
+// dockerMaxAPIVersion is the newest daemon API whose shapes the fields read in
+// this file have been checked against (Engine 29.10), and the cap on what the
+// daemon is asked for. A daemon newer than this is asked for this version
+// rather than its own, because past the point someone read, nobody has: the
+// whole point of naming a version is that a shape change cannot arrive unread.
+const dockerMaxAPIVersion = "1.57"
+
+// dockerAPINegotiated is the version dockerAPIPrefix last settled on, "1.44"
+// or the like, and "" until a /_ping has said. Guarded by dockerAPIMu, which
+// covers this string alone: collectors call dockerGet concurrently, and holding
+// the lock across the ping would serialise every scrape's first request behind
+// one daemon round trip.
+var (
+	dockerAPIMu         sync.Mutex
+	dockerAPINegotiated string
+)
+
+// dockerAPIPrefix is the "/v1.44" that goes in front of every request path, or
+// "" when no version could be negotiated. Unversioned then, which is the
+// daemon's own default -- all that is left when it will not name a version.
+func dockerAPIPrefix(ctx context.Context) string {
+	dockerAPIMu.Lock()
+	version := dockerAPINegotiated
+	dockerAPIMu.Unlock()
+
+	if version == "" {
+		version = dockerPingVersion(ctx)
+		if version == "" {
+			return ""
+		}
+		dockerAPIMu.Lock()
+		dockerAPINegotiated = version
+		dockerAPIMu.Unlock()
+	}
+	return "/v" + version
+}
+
+// dockerPingVersion asks /_ping which API the daemon serves, capped at
+// dockerMaxAPIVersion, or "" when the daemon did not say.
+//
+// The ping is unversioned on purpose: /_ping is the one path Docker serves
+// without one, because it is how a client learns which version to ask for.
+//
+// A failed negotiation is not cached -- dockerAPIPrefix only stores a version
+// it got -- so the next scrape pings again. That is what lets an agent that
+// started before dockerd answered recover without a restart.
+func dockerPingVersion(ctx context.Context) string {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, dockerBaseURL+"/_ping", nil)
+	if err != nil {
+		return ""
+	}
+
+	resp, err := dockerClient.Do(req)
+	if err != nil {
+		return ""
+	}
+	// Drain a little so the shared connection returns to the idle pool.
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 512))
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return ""
+	}
+
+	version, ok := dockerAPIVersionAtMost(resp.Header.Get("Api-Version"))
+	if !ok {
+		return ""
+	}
+	return version
+}
+
+// dockerAPIVersionAtMost caps the daemon's version at dockerMaxAPIVersion, and
+// reports false when v is not a version at all -- a header from a proxy, or a
+// daemon too old to send one.
+//
+// The comparison is numeric, not lexical: as text "1.9" sorts ABOVE both
+// "1.41" and the cap, so a daemon whose newest API is 1.9 would be handed the
+// capped 1.57 -- a path it has never had -- and 400 on every request.
+func dockerAPIVersionAtMost(v string) (string, bool) {
+	major, minor, ok := splitDockerAPIVersion(v)
+	if !ok {
+		return "", false
+	}
+	maxMajor, maxMinor, ok := splitDockerAPIVersion(dockerMaxAPIVersion)
+	if !ok {
+		return "", false
+	}
+	if major < maxMajor || (major == maxMajor && minor < maxMinor) {
+		return fmt.Sprintf("%d.%d", major, minor), true
+	}
+	return dockerMaxAPIVersion, true
+}
+
+// splitDockerAPIVersion splits "1.44" into 1 and 44. Anything that is not
+// exactly two dot-separated non-negative integers is not a version.
+func splitDockerAPIVersion(v string) (major, minor int, ok bool) {
+	maj, min, found := strings.Cut(v, ".")
+	if !found {
+		return 0, 0, false
+	}
+	major, err := strconv.Atoi(maj)
+	if err != nil || major < 0 {
+		return 0, 0, false
+	}
+	minor, err = strconv.Atoi(min)
+	if err != nil || minor < 0 {
+		return 0, 0, false
+	}
+	return major, minor, true
+}
+
+// dockerAPIClear forgets the negotiated version, so the next call pings again.
+// Every non-200 and every transport error does this: both look the same from
+// here as "the path that was right a minute ago no longer is", and a daemon
+// restarted at a different version is exactly the case that must not need an
+// agent restart. The cost of being wrong is one /_ping.
+func dockerAPIClear() {
+	dockerAPIMu.Lock()
+	dockerAPINegotiated = ""
+	dockerAPIMu.Unlock()
+}
 
 // dockerContainer is the subset of /containers/json netra reads.
 type dockerContainer struct {
@@ -216,34 +339,62 @@ func SystemDockerInspect(ctx context.Context, id string) (ContainerStatus, error
 // A non-200 carries the daemon's own message where it sent one: the status
 // line alone is what turned a raised API floor -- "client version 1.41 is too
 // old. Minimum supported API version is 1.44" -- into a bare 400 in a log.
+// Either way the negotiated version is forgotten, so the next call re-asks.
 //
 // The caller closes the body.
 func dockerGet(ctx context.Context, path string) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, dockerBaseURL+path, nil)
+	req, err := http.NewRequestWithContext(
+		ctx, http.MethodGet, dockerBaseURL+dockerAPIPrefix(ctx)+path, nil)
 	if err != nil {
 		return nil, fmt.Errorf("build docker request: %w", err)
 	}
 
 	resp, err := dockerClient.Do(req)
 	if err != nil {
+		dockerAPIClear()
 		return nil, fmt.Errorf("query docker: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		// Bounded, and only the error shape: a body is not this error's
-		// business, and one that is large or never ends must not stall a
-		// scrape. A daemon that sent no such body costs only the message,
-		// and the status line is still reported.
-		var e struct {
-			Message string `json:"message"`
-		}
-		_ = json.NewDecoder(io.LimitReader(resp.Body, 512)).Decode(&e)
+		msg := dockerErrorMessage(resp.Body)
 		_ = resp.Body.Close()
-		if e.Message != "" {
-			return nil, fmt.Errorf("docker returned %s: %s", resp.Status, e.Message)
+		dockerAPIClear()
+		if msg != "" {
+			return nil, fmt.Errorf("docker returned %s: %s", resp.Status, msg)
 		}
 		return nil, fmt.Errorf("docker returned %s", resp.Status)
 	}
 	return resp, nil
+}
+
+// dockerErrorMessage is the daemon's own explanation of a non-200, or "" when
+// it sent none worth printing.
+//
+// Two shapes arrive here, and either one is the diagnosis. The API's own is
+// {"message": "..."} -- the sentence that names a raised API floor is one of
+// these -- and a refusal from something in front of the daemon, a socket shim
+// or a proxy, is plain text. JSON is tried first and the raw body second,
+// because a message inside JSON is already prose while a body that is not JSON
+// is only prose once it is trimmed.
+//
+// Bounded at 4096 bytes: an error body is a sentence, and a huge one or one
+// that never ends must not stall a scrape. The fallback is then cut to 200
+// bytes with its newlines folded to spaces, so it stays one readable line in
+// a log rather than whatever the peer felt like sending.
+func dockerErrorMessage(body io.Reader) string {
+	raw, _ := io.ReadAll(io.LimitReader(body, 4096))
+
+	var e struct {
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(raw, &e); err == nil && e.Message != "" {
+		return e.Message
+	}
+
+	text := strings.Join(strings.Fields(string(raw)), " ")
+	if len(text) > 200 {
+		text = text[:200]
+	}
+	return text
 }
 
 // decodeInspect turns one /containers/{id}/json body into a ContainerStatus.
