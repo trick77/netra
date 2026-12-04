@@ -130,3 +130,32 @@ func TestDuration(t *testing.T) {
 		}
 	}
 }
+
+// A CPU temperature judged under load names the chip's line it crossed, never
+// the learned normal it was not judged against.
+func TestRenderSaysUnderLoadAndTheLineCrossed(t *testing.T) {
+	conds := []notify.Condition{
+		{Kind: "temperature", Subject: "coretemp/Package id 0", Severity: "warning", OpenedTS: t0,
+			What: notify.Opened, Detail: map[string]any{"value": 85.0, "normal": 31.0, "busy": true,
+				"warn": 80.0, "crit": 100.0, "source": "device"}},
+		{Kind: "temperature", Subject: "coretemp/Core 0", Severity: "critical", OpenedTS: t0,
+			What: notify.Opened, Detail: map[string]any{"value": 101.0, "busy": true,
+				"warn": 99.0, "crit": 100.0, "source": "device"}},
+		{Kind: "temperature", Subject: "k10temp/Tctl", Severity: "critical", OpenedTS: t0,
+			What: notify.Opened, Detail: map[string]any{"value": 96.0, "busy": true,
+				"warn": 95.0, "crit": 95.0, "source": "baseline"}},
+	}
+	_, body := notify.Render("build1", 7, conds, nil, "", t0)
+	for _, want := range []string{
+		"Package id 0 (85, under load, above its 80 max)",
+		"Core 0 (101, under load, past its 100 limit)",
+		"Tctl (96, under load, past the 95 ceiling)",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("body lacks %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "normal under") {
+		t.Errorf("a busy finding printed a normal:\n%s", body)
+	}
+}

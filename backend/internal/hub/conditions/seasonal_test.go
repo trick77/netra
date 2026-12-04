@@ -58,7 +58,7 @@ func firingMinutes(t *testing.T, kind, chip string, at func(int) float64, days i
 	firing := 0
 	for min := range days * 24 * 60 {
 		ts := base.Add(time.Duration(min) * time.Minute)
-		e = e.Update(at(min), ts, rule, Limits{})
+		e = e.Update(at(min), ts, rule, Limits{}, time.Time{})
 		if e.Span() < rule.MinSpan {
 			continue
 		}
@@ -140,7 +140,7 @@ func TestANewRecurringPatternIsLearnedWithinDays(t *testing.T) {
 	perDay := map[int]int{}
 	for min := range 30 * 24 * 60 {
 		ts := base.Add(time.Duration(min) * time.Minute)
-		e = e.Update(newJob(min), ts, rule, Limits{})
+		e = e.Update(newJob(min), ts, rule, Limits{}, time.Time{})
 		if e.Span() < rule.MinSpan {
 			continue
 		}
@@ -201,7 +201,7 @@ func TestASustainedFaultIsStillCaughtAcrossEveryHour(t *testing.T) {
 	e := EWMA{}
 	// Ten days flat, so every bucket knows 44 C.
 	for min := range 10 * 24 * 60 {
-		e = e.Update(44, base.Add(time.Duration(min)*time.Minute), rule, Limits{})
+		e = e.Update(44, base.Add(time.Duration(min)*time.Minute), rule, Limits{}, time.Time{})
 	}
 
 	// Then five days at 58 -- under the 60 C ceiling, so only the baseline tier
@@ -210,7 +210,7 @@ func TestASustainedFaultIsStillCaughtAcrossEveryHour(t *testing.T) {
 	caught, total := 0, 0
 	for min := start; min < start+5*24*60; min++ {
 		ts := base.Add(time.Duration(min) * time.Minute)
-		e = e.Update(58, ts, rule, Limits{})
+		e = e.Update(58, ts, rule, Limits{}, time.Time{})
 		b := e.Bucket(HourOf(ts))
 		w, c := b.Band(rule.Floor)
 		total++

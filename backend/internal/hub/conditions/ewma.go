@@ -67,6 +67,31 @@ import (
 //     buckets keyed on weekday as well, which is the same change again and is
 //     not made here: 24 removes the dominant cycle, and the residue is a wider
 //     band rather than a false condition.
+//
+// THE BUCKETS DO NOT COVER LOAD THAT KEEPS NO HOURS, and that is why a busy
+// host's CPU readings are gated (FamilyRule.LoadGated). A host idling at 30 C
+// that runs builds or backups whenever someone starts one sits at 46-57 C for
+// the length of the job, at whatever hour it lands in, so no bucket ever sees
+// it often enough to call it a mode and every job raised "above normal". Heat
+// under load is load, not drift. So while the host is busy, and through the
+// cooling tail after (BusyCore, BusyHold, BusyTail), such a reading is judged
+// only against the chip's own limits, and it never reaches the bucket: a
+// baseline that learned the jobs would be wide enough to miss the fault it
+// exists for. What is kept and what is given up:
+//
+//   - A hot IDLE host still trips the learned band -- a dead fan shows at
+//     idle, where the band is tight. Up to BusyTail late when it follows a
+//     job.
+//   - Cooling lost UNDER load surfaces only at the device's own limit, which is
+//     the price of not alarming on every job.
+//   - A chip with no limits (k10temp) falls back to the family's crit ceiling
+//     under load, and gets no warning at all there.
+//   - Only the CPU's own chips are gated. Busy is a fact about the CPU, and
+//     board, acpitz and GPU sensors follow their own work as much as its, so
+//     they are judged against their band as before.
+//
+// Disks are not gated: their heat follows their own I/O, which the CPU's load
+// says nothing about.
 
 // Time constants.
 const (
@@ -215,10 +240,20 @@ func HourOf(ts time.Time) int { return ts.UTC().Hour() }
 // (AGENT_BUFFER_WINDOW) and posts sixty samples at once when it reconnects. A
 // per-call decay would weight those sixty as one tick, and the average would
 // then track how often the hub looked rather than what the host did.
-func (e EWMA) Update(x float64, ts time.Time, rule FamilyRule, lim Limits) EWMA {
+//
+// lastBusy is the newest instant at or before ts the host was busy, zero for
+// none in BusyTail. A reading gated by it (see gated) moves Fast and may stamp
+// the excursion clock, and never touches the hour's bucket; see the header of
+// this file.
+func (e EWMA) Update(x float64, ts time.Time, rule FamilyRule, lim Limits, lastBusy time.Time) EWMA {
 	hour := HourOf(ts)
 
 	if !e.Seeded() {
+		if gated(rule, x, math.Inf(-1), ts, lastBusy) {
+			// The subject is seeded, its hour is not: the first idle reading
+			// of that hour does that.
+			return EWMA{Fast: x, FirstTS: ts, UpdatedTS: ts}.stampBusy(ts, rule, lim)
+		}
 		// The first reading seeds the subject and its own hour, and no other:
 		// nothing is yet known about the twenty-three hours not seen. Var stays
 		// zero, so Scale falls back to the floor, and the bucket's own warm-up
@@ -242,6 +277,13 @@ func (e EWMA) Update(x float64, ts time.Time, rule FamilyRule, lim Limits) EWMA 
 	next.Fast += alpha(ts.Sub(e.UpdatedTS), TauFast) * (x - e.Fast)
 
 	b := e.Hour[hour]
+
+	// Gated on the Fast just computed: the tail lets go on the reading that
+	// brings Fast back inside the idle band, and that reading is then learned.
+	if gated(rule, next.Fast, idleWarn(b, rule, lim), ts, lastBusy) {
+		return next.stampBusy(ts, rule, lim)
+	}
+
 	if !b.Seeded() {
 		// An hour this subject has not been awake for yet. Seeded from the
 		// reading rather than from a neighbouring bucket: borrowing would import
@@ -283,15 +325,8 @@ func (e EWMA) Update(x float64, ts time.Time, rule FamilyRule, lim Limits) EWMA 
 	// reading of 61 was critical to the judge and unremarkable here. No
 	// excursion was recorded, and every condition the ceilings and the published
 	// limits exist to raise could not be raised at all.
-	w, c := b.Band(rule.Floor)
-	outside := next.Fast > DeviationThresholds(w, c, lim, rule.Ceilings).Warn
-	if outside {
-		if next.ExcursionSince.IsZero() {
-			next.ExcursionSince = ts
-		}
-	} else {
-		next.ExcursionSince = time.Time{}
-	}
+	outside := next.Fast > idleBounds(b, rule, lim).Warn
+	next.ExcursionSince = excursionAt(next.ExcursionSince, outside, ts)
 
 	// WHEN THE BUCKET LEARNS, and it is four conditions rather than one
 	// because four different things have to be allowed through the freeze.
@@ -356,6 +391,37 @@ func (e EWMA) Update(x float64, ts time.Time, rule FamilyRule, lim Limits) EWMA 
 	nb.Weight += BucketAlpha * (1 - b.Weight)
 	next.Hour[hour] = nb
 	return next
+}
+
+// stampBusy is the excursion clock after a gated reading, whose Fast and
+// UpdatedTS the caller has already advanced. The hour's bucket is NOT touched:
+// no learning, no Exc, no Weight, no seeding. A busy reading is not evidence of
+// what this hour normally looks like at idle, which is all the bucket is.
+//
+// IT STAMPS AND NEVER CLEARS. A crossing of the busy warning line starts the
+// clock, so a gated reading the judge finds severe has its OpenFor measured
+// from it. But a clock already running -- an idle fault that was outside its
+// band before the job started -- is left alone: a job does not cure a dead
+// fan, and clearing the clock would restart OpenFor on every job. The idle fold
+// after the job decides it against the band again, and clears it there if
+// the reading is back inside.
+func (e EWMA) stampBusy(ts time.Time, rule FamilyRule, lim Limits) EWMA {
+	if e.ExcursionSince.IsZero() && e.Fast > BusyThresholds(lim, rule.Ceilings).Warn {
+		e.ExcursionSince = ts
+	}
+	return e
+}
+
+// excursionAt is the excursion clock after one reading: kept while still
+// outside, stamped on the crossing, cleared on the way back in.
+func excursionAt(since time.Time, outside bool, ts time.Time) time.Time {
+	if !outside {
+		return time.Time{}
+	}
+	if since.IsZero() {
+		return ts
+	}
+	return since
 }
 
 // alpha is the weight one reading carries, given the gap since the last.

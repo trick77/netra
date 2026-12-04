@@ -462,3 +462,218 @@ func TestIntegrationABusyNVMeIsNotRaisedAgainstItsOwnNormal(t *testing.T) {
 		t.Error("a watched, healthy sensor was not recorded as seen")
 	}
 }
+
+// seedCoreSeries writes n per-core samples for two cores, one scrape apart
+// ENDING at `end`. Core 0 reads busy(i) for the i-th sample, core 1 a quarter
+// of it, so the hottest core decides.
+func seedCoreSeries(ctx context.Context, t *testing.T, s *store.Store,
+	host int32, end time.Time, n int, busy func(i int) float64) {
+	t.Helper()
+	rows := make([][]any, 0, 2*n)
+	for i := range n {
+		ts := end.Add(-time.Duration(n-1-i) * conditions.ScrapeInterval)
+		rows = append(rows, []any{host, ts, int32(0), busy(i)}, []any{host, ts, int32(1), busy(i) / 4})
+	}
+	if _, err := s.Pool().CopyFrom(ctx,
+		[]string{"cpu_core_samples"},
+		[]string{"host_id", "ts", "core", "busy"},
+		pgx.CopyFromRows(rows)); err != nil {
+		t.Fatalf("cpu_core_samples: %v", err)
+	}
+}
+
+// seedCPUTotalSeries writes n host samples carrying only cpu_total, one scrape
+// apart ENDING at `end`: an agent that sends no per-core rows.
+func seedCPUTotalSeries(ctx context.Context, t *testing.T, s *store.Store,
+	host int32, end time.Time, n int, total float64) {
+	t.Helper()
+	rows := make([][]any, 0, n)
+	for i := range n {
+		ts := end.Add(-time.Duration(n-1-i) * conditions.ScrapeInterval)
+		rows = append(rows, []any{host, ts, total})
+	}
+	if _, err := s.Pool().CopyFrom(ctx,
+		[]string{"host_samples"},
+		[]string{"host_id", "ts", "cpu_total"},
+		pgx.CopyFromRows(rows)); err != nil {
+		t.Fatalf("host_samples: %v", err)
+	}
+}
+
+// flatBusy is a core series at one percentage throughout.
+func flatBusy(pct float64) func(int) float64 { return func(int) float64 { return pct } }
+
+// spike is a sensor that idled at 30 C for three days and has read `temp` for
+// the last `minutes`, with what the host's CPU reported over those minutes.
+type spike struct {
+	chip    string
+	temp    float64
+	minutes int
+	// cores is core 0's busy percentage for the i-th spike minute; nil for an
+	// agent that sends no per-core rows.
+	cores func(i int) float64
+	// cpuTotal is host_samples.cpu_total over the spike; negative for none.
+	cpuTotal   float64
+	high, crit *float64
+}
+
+// run seeds the spike, folds it and scans, and returns the scan, the sensor's
+// key and the store for any follow-up reads.
+func (sp spike) run(t *testing.T, name string) (conditions.Scan, conditions.Key, *store.Store) {
+	t.Helper()
+	ctx, s := condCtx(t)
+	host := newHost(ctx, t, s, name)
+	now := time.Now().UTC().Truncate(time.Minute)
+	seedHostCurrent(ctx, t, s, host, now)
+
+	sensorID := seedSensorLimits(ctx, t, s, host, sp.chip, "temp1", "", sp.high, sp.crit)
+	start := now.Add(-time.Duration(sp.minutes) * time.Minute)
+	seedSensorSeries(ctx, t, s, host, sensorID, start, 3*24*60, 30)
+	seedSensorSeries(ctx, t, s, host, sensorID, now, sp.minutes, sp.temp)
+	if sp.cores != nil {
+		seedCoreSeries(ctx, t, s, host, now, sp.minutes, sp.cores)
+	}
+	if sp.cpuTotal >= 0 {
+		seedCPUTotalSeries(ctx, t, s, host, now, sp.minutes, sp.cpuTotal)
+	}
+
+	if err := s.FoldSamples(ctx); err != nil {
+		t.Fatalf("FoldSamples: %v", err)
+	}
+	scan, err := s.ScanConditions(ctx, now, nil, hubUp)
+	if err != nil {
+		t.Fatalf("ScanConditions: %v", err)
+	}
+	return scan, conditions.Key{
+		HostID: host, Kind: conditions.KindTemperature, Subject: sp.chip + "/temp1",
+	}, s
+}
+
+func limits(high, crit float64) (*float64, *float64) { return &high, &crit }
+
+// THE BUG: a host idling at 30 C that runs a job at 57 C was raised as
+// "above normal" every time. Under load the package answers to its own limits,
+// and the job does not reach the baseline.
+func TestIntegrationABusyCPUSpikeIsNotRaised(t *testing.T) {
+	high, crit := limits(100, 100)
+	scan, key, s := spike{chip: conditions.ChipCoreTemp, temp: 57, minutes: 15,
+		cores: flatBusy(95), cpuTotal: -1, high: high, crit: crit}.run(t, "busy-cpu")
+
+	if f, bad := scan.Bad[key]; bad {
+		t.Fatalf("a 57 C job on a 100 C package was raised: %+v", f.Detail)
+	}
+	if !scan.Seen[key] {
+		t.Errorf("a busy package inside its limits was not judged healthy; unjudged=%v",
+			scan.Unjudged[key])
+	}
+	slow, fast, _, ok := ewmaRow(context.Background(), t, s, key.HostID, key.Kind, key.Subject)
+	if !ok || slow > 30.1 || fast < 55 {
+		t.Errorf("slow=%v fast=%v: the job must move fast and leave the normal at 30", slow, fast)
+	}
+}
+
+// The same spike on idle cores is heat with no work behind it: raised.
+func TestIntegrationAnIdleCPUSpikeIsRaised(t *testing.T) {
+	high, crit := limits(100, 100)
+	scan, key, _ := spike{chip: conditions.ChipCoreTemp, temp: 57, minutes: 15,
+		cores: flatBusy(5), cpuTotal: -1, high: high, crit: crit}.run(t, "idle-cpu")
+
+	f, bad := scan.Bad[key]
+	if !bad {
+		t.Fatalf("57 C on idle cores that normally sit at 30 was not raised; unjudged=%v seen=%v",
+			scan.Unjudged[key], scan.Seen[key])
+	}
+	if _, busy := f.Detail["busy"]; busy {
+		t.Error("an idle finding carries busy")
+	}
+}
+
+// Past the chip's own tempN_max under load is still raised, as a warning.
+func TestIntegrationABusyCPUPastItsLimitIsRaised(t *testing.T) {
+	high, crit := limits(80, 100)
+	scan, key, _ := spike{chip: conditions.ChipCoreTemp, temp: 85, minutes: 15,
+		cores: flatBusy(95), cpuTotal: -1, high: high, crit: crit}.run(t, "busy-cpu-hot")
+
+	f, bad := scan.Bad[key]
+	if !bad {
+		t.Fatalf("85 C past an 80 C limit under load was not raised; unjudged=%v seen=%v",
+			scan.Unjudged[key], scan.Seen[key])
+	}
+	if f.Severity != conditions.SeverityWarning {
+		t.Errorf("severity = %q, want warning", f.Severity)
+	}
+	if f.Detail["busy"] != true {
+		t.Errorf("detail busy = %v, want true", f.Detail["busy"])
+	}
+	if f.Detail["source"] != conditions.SourceDevice {
+		t.Errorf("detail source = %v, want %q", f.Detail["source"], conditions.SourceDevice)
+	}
+}
+
+// An agent without per-core rows is judged on cpu_total instead.
+func TestIntegrationBusyFallsBackToCPUTotalWithoutCoreRows(t *testing.T) {
+	high, crit := limits(100, 100)
+	scan, key, _ := spike{chip: conditions.ChipCoreTemp, temp: 57, minutes: 15,
+		cpuTotal: 95, high: high, crit: crit}.run(t, "busy-cpu-total")
+
+	if f, bad := scan.Bad[key]; bad {
+		t.Fatalf("a 57 C job at 95%% cpu_total was raised: %+v", f.Detail)
+	}
+	if !scan.Seen[key] {
+		t.Errorf("not judged; unjudged=%v", scan.Unjudged[key])
+	}
+}
+
+// cpu_total is only the fallback: a host that sends per-core rows is judged on
+// them, even where its cpu_total would say busy.
+func TestIntegrationCoreRowsOutrankCPUTotal(t *testing.T) {
+	high, crit := limits(100, 100)
+	scan, key, _ := spike{chip: conditions.ChipCoreTemp, temp: 57, minutes: 15,
+		cores: flatBusy(5), cpuTotal: 95, high: high, crit: crit}.run(t, "busy-cores-win")
+
+	if _, bad := scan.Bad[key]; !bad {
+		t.Fatalf("idle cores with a busy cpu_total were taken as busy; unjudged=%v seen=%v",
+			scan.Unjudged[key], scan.Seen[key])
+	}
+}
+
+// The last busy sample is looked for no further back than BusyTail: a package
+// still at 57 C forty minutes after its cores went quiet is the dead fan.
+func TestIntegrationAHotPackageLongAfterItsJobIsRaised(t *testing.T) {
+	high, crit := limits(100, 100)
+	const minutes = 45
+	busyFor := minutes - 40
+	scan, key, _ := spike{chip: conditions.ChipCoreTemp, temp: 57, minutes: minutes,
+		cores: func(i int) float64 {
+			if i < busyFor {
+				return 95
+			}
+			return 5
+		}, cpuTotal: -1, high: high, crit: crit}.run(t, "busy-cpu-long-ago")
+
+	f, bad := scan.Bad[key]
+	if !bad {
+		t.Fatalf("57 C forty minutes after the job was not raised; unjudged=%v seen=%v",
+			scan.Unjudged[key], scan.Seen[key])
+	}
+	if _, busy := f.Detail["busy"]; busy {
+		t.Error("a finding past the tail carries busy")
+	}
+}
+
+// Only the CPU is gated: a board sensor's spike on a busy host is raised
+// against its band as before.
+func TestIntegrationABoardSensorIgnoresLoad(t *testing.T) {
+	high, crit := limits(100, 100)
+	scan, key, _ := spike{chip: "nct6775", temp: 57, minutes: 15,
+		cores: flatBusy(95), cpuTotal: -1, high: high, crit: crit}.run(t, "busy-board")
+
+	f, bad := scan.Bad[key]
+	if !bad {
+		t.Fatalf("a board sensor's spike on a busy host was not raised; unjudged=%v seen=%v",
+			scan.Unjudged[key], scan.Seen[key])
+	}
+	if _, busy := f.Detail["busy"]; busy {
+		t.Error("a board finding carries busy")
+	}
+}

@@ -64,7 +64,7 @@ func conditionLine(c Condition, now time.Time) string {
 	if c.Subject != "" {
 		what += " " + c.Subject
 	}
-	if note := detailNote(c.Kind, c.Detail); note != "" {
+	if note := detailNote(c.Kind, c.Severity, c.Detail); note != "" {
 		what += " (" + note + ")"
 	}
 
@@ -120,7 +120,7 @@ func eventLine(e Event) string {
 
 // detailNote is the one number a reader wants beside each kind, when the
 // condition carries it.
-func detailNote(kind string, d map[string]any) string {
+func detailNote(kind, severity string, d map[string]any) string {
 	switch kind {
 	case conditions.KindDisk:
 		if pct, ok := number(d["pct"]); ok {
@@ -147,7 +147,9 @@ func detailNote(kind string, d map[string]any) string {
 		note := ""
 		if v, ok := number(d["value"]); ok {
 			note = trim(v)
-			if normal, ok := number(d["normal"]); ok {
+			if busy, _ := d["busy"].(bool); busy {
+				note = busyNote(v, severity, d)
+			} else if normal, ok := number(d["normal"]); ok {
 				note = fmt.Sprintf("%s, normal under %s", trim(v), trim(normal))
 			}
 		}
@@ -162,6 +164,30 @@ func detailNote(kind string, d map[string]any) string {
 		return note
 	}
 	return ""
+}
+
+// busyNote is a CPU temperature judged under load (conditions.BusyThresholds):
+// against the chip's own limits, never the learned normal, so it names the
+// line actually crossed. "57, under load, above its 80 max" for a warning;
+// "101, under load, past its 100 limit" for the chip's critical, or "past the
+// 95 ceiling" where the chip published none and the family's ceiling spoke.
+func busyNote(v float64, severity string, d map[string]any) string {
+	note := trim(v) + ", under load"
+	if severity == conditions.SeverityCritical {
+		crit, ok := number(d["crit"])
+		switch {
+		case !ok:
+		case d["source"] == conditions.SourceDevice:
+			note += fmt.Sprintf(", past its %s limit", trim(crit))
+		default:
+			note += fmt.Sprintf(", past the %s ceiling", trim(crit))
+		}
+		return note
+	}
+	if warn, ok := number(d["warn"]); ok {
+		note += fmt.Sprintf(", above its %s max", trim(warn))
+	}
+	return note
 }
 
 // mdSync is a detail's md_sync list as one phrase, "md1 check, md2 check", or

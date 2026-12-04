@@ -28,7 +28,11 @@ type DeviationInput struct {
 	IsOpen bool
 	Rule   FamilyRule
 	Limits Limits
-	Detail map[string]any
+	// LastBusy is the newest instant at or before the reading the host was
+	// busy, zero for none within BusyTail. Only a LoadGated rule reads it;
+	// see gated.
+	LastBusy time.Time
+	Detail   map[string]any
 }
 
 // JudgeDeviation applies the rule to one subject and files it under Seen,
@@ -79,7 +83,14 @@ func JudgeDeviation(scan *Scan, key Key, in DeviationInput) {
 	// afternoon knows nothing about this morning, and judging against an empty
 	// bucket would compare the reading against zero.
 	bucket := in.State.Bucket(HourOf(*in.ReadingTS))
-	if !bucket.Ready() {
+
+	// A gated reading is judged against the hardware alone, the same pair the
+	// fold stamped ExcursionSince against, and so needs no bucket at all. That
+	// is what lets a host busy every day at the same hours -- whose buckets
+	// for those hours never fill -- still be raised past its device limit.
+	busy := gated(in.Rule, in.State.Fast, idleWarn(bucket, in.Rule, in.Limits),
+		*in.ReadingTS, in.LastBusy)
+	if !busy && !bucket.Ready() {
 		// Unseeded, or seeded on too little. An hour the subject has not been
 		// observed through enough is not one it can be judged in -- and this is
 		// also what keeps a bucket that was seeded ON a fault from clearing the
@@ -91,17 +102,28 @@ func JudgeDeviation(scan *Scan, key Key, in DeviationInput) {
 		return
 	}
 
-	scan.Seen[key] = true
-
-	warn, crit := bucket.Band(in.Rule.Floor)
-	bounds := DeviationThresholds(warn, crit, in.Limits, in.Rule.Ceilings)
+	bounds := idleBounds(bucket, in.Rule, in.Limits)
+	if busy {
+		bounds = BusyThresholds(in.Limits, in.Rule.Ceilings)
+	}
 
 	// Fast, not the raw reading: the smoothing keeps sensor jitter and a single
 	// odd sample out of the judgement.
 	severity := DeviationSeverity(in.State.Fast, bounds)
 	if severity == "" {
+		// A busy reading inside the chip's limits says nothing about an idle
+		// fault already open on this subject: a dead fan is not cured by a
+		// job. Seen would count a miss against it and two jobs would close
+		// it, so an open subject is UNJUDGED; only a busy reading that is
+		// itself severe speaks for it.
+		if busy && in.IsOpen {
+			scan.Unjudged[key] = true
+			return
+		}
+		scan.Seen[key] = true
 		return
 	}
+	scan.Seen[key] = true
 
 	// Outside the band, but not for long enough to mean anything yet.
 	//
@@ -140,7 +162,6 @@ func JudgeDeviation(scan *Scan, key Key, in DeviationInput) {
 		"smoothed":  in.State.Fast,
 		"warn":      bounds.Warn,
 		"crit":      bounds.Crit,
-		"normal":    bucket.Slow,
 		"hour":      HourOf(*in.ReadingTS),
 		"source":    bounds.Source,
 		"span_days": int(in.State.Span() / (24 * time.Hour)),
@@ -156,6 +177,15 @@ func JudgeDeviation(scan *Scan, key Key, in DeviationInput) {
 	}
 	if in.Rule.Unit != "" {
 		detail["unit"] = in.Rule.Unit
+	}
+	// The hour's normal only when there is one: a busy reading may be judged
+	// in an hour that has never filled, and its Slow is then 0, a number no
+	// renderer must print as the normal.
+	if bucket.Ready() {
+		detail["normal"] = bucket.Slow
+	}
+	if busy {
+		detail["busy"] = true
 	}
 	for k, v := range in.Detail {
 		detail[k] = v
