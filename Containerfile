@@ -19,7 +19,7 @@ RUN npm run build
 # --- Go sources: the module and the code, shared by both binaries ---------------
 # $BUILDPLATFORM, not the target: Go cross-compiles natively and the sources are
 # arch-independent, while the arm64 compile under QEMU takes minutes. Only the
-# runtime stage's apk add is emulated.
+# runtime stage's apk upgrade/add is emulated.
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS gosrc
 WORKDIR /src
 COPY backend/go.mod backend/go.sum ./
@@ -38,21 +38,25 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
       -o /out/netra-agent ./cmd/netra-agent
 
 # --- Agent: runtime -------------------------------------------------------------
-# Digest-pinned so the runtime contents are reproducible across rebuilds; the tag
-# alone moves.
+# Digest-pinned so the base layer is reproducible across rebuilds; the tag alone
+# moves. Package revisions are not: apk upgrade below follows the live v3.24 repo.
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS netra-agent
 ARG VERSION=dev
 LABEL org.opencontainers.image.source="https://github.com/trick77/netra" \
       org.opencontainers.image.version="$VERSION"
-# smartmontools is deliberately unversioned: the base digest pins what it
-# resolves to (smartmontools-7.5-r0, smartctl 7.5 2025-04-30 r5714), and Alpine
-# keeps only the current revision, so an `=7.5-r0` pin would break the day it
-# rolls. ca-certificates: the agent POSTs to the hub over HTTPS.
+# smartmontools is deliberately unversioned: Alpine keeps only the current
+# revision, so an `=7.5-r0` pin would break the day it rolls. ca-certificates: the agent POSTs to the hub over HTTPS.
 #
 # Nothing for the systemd collector, and nothing would work: systemd is not
 # packaged for Alpine, and a host's glibc systemctl will not run against musl.
 # The collector speaks D-Bus directly; it needs only the system bus socket.
-RUN apk add --no-cache ca-certificates smartmontools
+#
+# apk upgrade: the release's trivy gate fails on any HIGH/CRITICAL with a fix,
+# and Alpine ships those fixes (openssl, busybox) as package revisions long
+# before the pinned base digest moves. It stays fresh under `-cache gha` only
+# because ARG VERSION above changes every release and busts this layer: keep
+# that ARG above this RUN.
+RUN apk upgrade --no-cache && apk add --no-cache ca-certificates smartmontools
 COPY --from=agent-build /out/netra-agent /usr/local/bin/netra-agent
 # Root by design: smartctl's ATA/NVMe passthrough ioctls need SYS_RAWIO, and a
 # dropped-privilege user gets EACCES on every SMART reading. No EXPOSE: the agent
