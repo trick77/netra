@@ -25,6 +25,40 @@ import (
 // below does not rely on it, because a window is not a judgement about whether
 // a subject is still there.
 
+// lastBusySQL is the newest instant in (ts - tail, ts] at which host `host` was
+// busy, as a timestamptz SQL expression, NULL for none: a sample where some
+// core was at or over conditions.BusyCore. conditions.gated decides from it
+// whether a reading is judged as a busy one.
+//
+// A host with no per-core rows in that window -- an agent that does not send
+// them -- is judged on host_samples.cpu_total against the same threshold
+// instead. That is coarser: a host-wide average, so one pegged core on a
+// many-core host does not count. A host with neither is never busy, and keeps
+// the learned band.
+//
+// `tail` and `threshold` are the placeholders the caller binds to BusyTail and
+// BusyCore. Every lookup is a range scan on the (host_id, ts, ...) primary
+// keys. Kept in the SELECT list rather than a LATERAL join so that, under the
+// fold's ORDER BY ... LIMIT, it is evaluated for the rows returned only.
+func lastBusySQL(host, ts, tail, threshold string) string {
+	return fmt.Sprintf(`CASE WHEN EXISTS (
+		           SELECT 1 FROM cpu_core_samples c
+		            WHERE c.host_id = %[1]s
+		              AND c.ts >  %[2]s - %[3]s::interval
+		              AND c.ts <= %[2]s)
+		       THEN (SELECT max(c.ts) FROM cpu_core_samples c
+		              WHERE c.host_id = %[1]s
+		                AND c.ts >  %[2]s - %[3]s::interval
+		                AND c.ts <= %[2]s
+		                AND c.busy >= %[4]s)
+		       ELSE (SELECT max(hs.ts) FROM host_samples hs
+		              WHERE hs.host_id = %[1]s
+		                AND hs.ts >  %[2]s - %[3]s::interval
+		                AND hs.ts <= %[2]s
+		                AND hs.cpu_total >= %[4]s)
+		       END`, host, ts, tail, threshold)
+}
+
 // scanSensors raises the temperature condition.
 //
 // EVERY KNOWN SENSOR IS ENUMERATED, not only the ones with a current reading,
@@ -54,7 +88,8 @@ func (s *Store) scanSensors(ctx context.Context, scan *conditions.Scan,
 		       sen.limit_high, sen.limit_high_crit,
 		       l.temp, l.ts,
 		       eh.slow, e.fast, eh.var, e.first_ts, e.updated_ts,
-		       eh.weight, eh.exc, e.excursion_since
+		       eh.weight, eh.exc, e.excursion_since,
+		       `+lastBusySQL("l.host_id", "l.ts", "$3", "$4")+`
 		  FROM sensors sen
 		  LEFT JOIN latest l
 		         ON l.sensor_id = sen.id AND l.host_id = sen.host_id
@@ -74,7 +109,8 @@ func (s *Store) scanSensors(ctx context.Context, scan *conditions.Scan,
 		        AND eh.subject = e.subject
 		        AND eh.hour    = EXTRACT(HOUR FROM l.ts AT TIME ZONE 'UTC')::smallint
 		 WHERE sen.kind = 'temperature'`,
-		conditions.CurrentWindow, conditions.KindTemperature)
+		conditions.CurrentWindow, conditions.KindTemperature,
+		conditions.BusyTail, conditions.BusyCore)
 	if err != nil {
 		return fmt.Errorf("query sensors: %w", err)
 	}
@@ -85,10 +121,11 @@ func (s *Store) scanSensors(ctx context.Context, scan *conditions.Scan,
 		var subject, chip string
 		var limitHigh, limitCrit, temp, slow, fast, variance, weight, exc *float64
 		var readingTS, firstTS, updatedTS, excursion *time.Time
+		var lastBusy *time.Time
 
 		if err := rows.Scan(&hostID, &subject, &chip, &limitHigh, &limitCrit,
 			&temp, &readingTS, &slow, &fast, &variance, &firstTS, &updatedTS,
-			&weight, &exc, &excursion); err != nil {
+			&weight, &exc, &excursion, &lastBusy); err != nil {
 			return fmt.Errorf("scan sensor: %w", err)
 		}
 
@@ -101,6 +138,7 @@ func (s *Store) scanSensors(ctx context.Context, scan *conditions.Scan,
 			IsOpen:    open[key],
 			Rule:      conditions.RuleFor(conditions.KindTemperature, chip),
 			Limits:    conditions.Limits{High: limitHigh, HighCrit: limitCrit},
+			LastBusy:  deref(lastBusy),
 			Detail:    map[string]any{"chip": chip},
 		})
 	}
@@ -234,16 +272,22 @@ func ewmaOf(hour int, slow, fast, variance, weight, exc *float64,
 	if fast == nil || firstTS == nil || updatedTS == nil {
 		return conditions.EWMA{}
 	}
+	e := conditions.EWMA{
+		Fast: *fast, FirstTS: *firstTS, UpdatedTS: *updatedTS,
+	}
+	// The excursion is per subject, so it is carried even when the hour's
+	// bucket is not: a CPU judged under load needs no bucket, and without its
+	// clock it could never pass OpenFor.
+	if excursion != nil {
+		e.ExcursionSince = *excursion
+	}
 	if slow == nil || variance == nil || weight == nil || exc == nil {
 		// The subject is watched but this HOUR is not: a state seeded less than
 		// a day ago has most of its buckets empty. Returned with the
 		// per-subject half intact so the span gate still sees the real history,
 		// and with the bucket unseeded so conditions.JudgeDeviation files it unjudged --
 		// not healthy, because nothing is known about this hour yet.
-		return conditions.EWMA{Fast: *fast, FirstTS: *firstTS, UpdatedTS: *updatedTS}
-	}
-	e := conditions.EWMA{
-		Fast: *fast, FirstTS: *firstTS, UpdatedTS: *updatedTS,
+		return e
 	}
 	// Only the bucket for the reading's own hour is read back, because only
 	// that one is judged against. Its index is not stored on the bucket, so the
@@ -251,10 +295,15 @@ func ewmaOf(hour int, slow, fast, variance, weight, exc *float64,
 	if hour >= 0 && hour < conditions.Buckets {
 		e.Hour[hour] = conditions.Bucket{Slow: *slow, Var: *variance, Weight: *weight, Exc: *exc}
 	}
-	if excursion != nil {
-		e.ExcursionSince = *excursion
-	}
 	return e
+}
+
+// deref is a nullable timestamp as the zero time for NULL.
+func deref(ts *time.Time) time.Time {
+	if ts == nil {
+		return time.Time{}
+	}
+	return *ts
 }
 
 // hourOf is the bucket index for a reading, or -1 when there is no reading.

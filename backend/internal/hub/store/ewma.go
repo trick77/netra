@@ -44,9 +44,13 @@ const foldLimit = 20000
 // moving to a primitive any metric can share.
 type foldSource struct {
 	kind string
-	// query returns (host_id, subject, value, ts) for every sample newer than
-	// the subject's own high-water mark, oldest first. $1 is the row limit.
+	// query returns (host_id, subject, chip, limit_high, limit_high_crit,
+	// value, ts, last_busy) for every sample newer than the subject's own
+	// high-water mark, oldest first. $1 is the row limit, $2 the floor.
 	query string
+	// busy is whether the query also takes $3 and $4, BusyTail and BusyCore,
+	// for its last_busy column. The host kinds return NULL there.
+	busy bool
 }
 
 func foldSources() []foldSource {
@@ -56,10 +60,16 @@ func foldSources() []foldSource {
 			// Joined to sensors for the identity, and LEFT JOINed to the state
 			// so a sensor with no row yet still yields its samples -- that is
 			// how a new subject gets seeded.
+			//
+			// last_busy is per reading, at the reading's own instant: a
+			// buffered hour replayed after a reconnect is gated by the load it
+			// was taken under, not by the load at the time of the fold.
+			busy: true,
 			query: `
 				SELECT s.host_id,
 				       netra_sensor_subject(sen.chip, sen.label, sen.instance) AS subject,
-				       sen.chip, sen.limit_high, sen.limit_high_crit, s.temp, s.ts
+				       sen.chip, sen.limit_high, sen.limit_high_crit, s.temp, s.ts,
+				       ` + lastBusySQL("s.host_id", "s.ts", "$3", "$4") + `
 				  FROM sensor_samples s
 				  JOIN sensors sen
 				    ON sen.id = s.sensor_id AND sen.host_id = s.host_id
@@ -78,7 +88,7 @@ func foldSources() []foldSource {
 			kind: conditions.KindProcesses,
 			query: `
 				SELECT h.host_id, '', '', NULL::double precision, NULL::double precision,
-				       h.processes_total::double precision, h.ts
+				       h.processes_total::double precision, h.ts, NULL::timestamptz
 				  FROM host_samples h
 				  LEFT JOIN metric_ewma e
 				    ON e.host_id = h.host_id AND e.kind = 'processes' AND e.subject = ''
@@ -92,7 +102,7 @@ func foldSources() []foldSource {
 			kind: conditions.KindLoad,
 			query: `
 				SELECT h.host_id, '', '', NULL::double precision, NULL::double precision,
-				       h.load5, h.ts
+				       h.load5, h.ts, NULL::timestamptz
 				  FROM host_samples h
 				  LEFT JOIN metric_ewma e
 				    ON e.host_id = h.host_id AND e.kind = 'load' AND e.subject = ''
@@ -167,7 +177,11 @@ func (s *Store) foldFamily(ctx context.Context, src foldSource) error {
 		return err
 	}
 
-	rows, err := s.pool.Query(ctx, src.query, foldLimit, since)
+	args := []any{foldLimit, since}
+	if src.busy {
+		args = append(args, conditions.BusyTail, conditions.BusyCore)
+	}
+	rows, err := s.pool.Query(ctx, src.query, args...)
 	if err != nil {
 		return fmt.Errorf("query samples: %w", err)
 	}
@@ -179,8 +193,9 @@ func (s *Store) foldFamily(ctx context.Context, src foldSource) error {
 		var subject, chip string
 		var limitHigh, limitCrit, value *float64
 		var ts time.Time
+		var lastBusy *time.Time
 		if err := rows.Scan(&hostID, &subject, &chip,
-			&limitHigh, &limitCrit, &value, &ts); err != nil {
+			&limitHigh, &limitCrit, &value, &ts, &lastBusy); err != nil {
 			return fmt.Errorf("scan sample: %w", err)
 		}
 		key := ewmaKey{hostID: hostID, subject: subject}
@@ -200,13 +215,21 @@ func (s *Store) foldFamily(ctx context.Context, src foldSource) error {
 		// ceiling is judged against a warn of 59 where the uncapped band says
 		// 62. The host kinds pass no chip and no limits because they have
 		// neither.
-		state[key] = state[key].Update(*value, ts,
-			conditions.RuleFor(src.kind, chip),
-			conditions.Limits{High: limitHigh, HighCrit: limitCrit})
+		hour := conditions.HourOf(ts)
+		before := state[key].Bucket(hour)
+		state[key] = state[key].Update(*value, ts, conditions.RuleFor(src.kind, chip),
+			conditions.Limits{High: limitHigh, HighCrit: limitCrit}, deref(lastBusy))
 		if touched[key] == nil {
 			touched[key] = make(map[int]bool)
 		}
-		touched[key][conditions.HourOf(ts)] = true
+		// Only an hour whose bucket the reading actually moved. Whether a
+		// reading is gated is decided inside Update (conditions.gated), from
+		// the Fast it computes, so this asks the result rather than deciding
+		// again: a gated reading leaves its bucket as it was, and marking the
+		// hour would write it back -- for an hour not yet seeded, an empty one.
+		if state[key].Bucket(hour) != before {
+			touched[key][hour] = true
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return err

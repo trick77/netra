@@ -203,3 +203,61 @@ describe("the deviation conditions", () => {
     );
   });
 });
+
+// A CPU temperature judged under load names the chip's line it crossed, never
+// the learned normal it was not judged against.
+describe("a CPU temperature judged under load", () => {
+  function busyRow(
+    severity: "warning" | "critical",
+    detail: Record<string, unknown>,
+  ): ConditionRow {
+    return {
+      ...deviationRow(
+        "temperature",
+        { unit: "C", chip: "coretemp", busy: true, ...detail },
+        "coretemp/Package id 0",
+      ),
+      severity,
+    };
+  }
+
+  it("names the max it is above, for a warning", () => {
+    expect(
+      sentence([
+        busyRow("warning", {
+          value: 85,
+          warn: 80,
+          crit: 100,
+          normal: 31,
+          source: "device",
+        }),
+      ]),
+    ).toBe("coretemp/Package id 0 is 85 C — under load, above its 80 C max");
+  });
+
+  it("names the chip's own limit, for a critical", () => {
+    expect(
+      sentence([
+        busyRow("critical", {
+          value: 101,
+          warn: 99,
+          crit: 100,
+          source: "device",
+        }),
+      ]),
+    ).toBe("coretemp/Package id 0 is 101 C — under load, past its 100 C limit");
+  });
+
+  it("names the ceiling when the chip published no limit", () => {
+    expect(
+      sentence([
+        busyRow("critical", {
+          value: 96,
+          warn: 95,
+          crit: 95,
+          source: "baseline",
+        }),
+      ]),
+    ).toBe("coretemp/Package id 0 is 96 C — under load, past the 95 C ceiling");
+  });
+});

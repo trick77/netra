@@ -196,7 +196,7 @@ func TestTheSpanGateIgnoresMissedScrapes(t *testing.T) {
 	// sample-count gate would ever have passed.
 	state := EWMA{}
 	for i := range 40 {
-		state = state.Update(1.5, start.Add(time.Duration(i)*5*time.Hour), rule, Limits{})
+		state = state.Update(1.5, start.Add(time.Duration(i)*5*time.Hour), rule, Limits{}, time.Time{})
 	}
 
 	if state.Span() < rule.MinSpan {
@@ -220,5 +220,408 @@ func TestDeviationSeverityBoundaries(t *testing.T) {
 		if got := DeviationSeverity(tc.value, bounds); got != tc.want {
 			t.Errorf("severity(%v) = %q, want %q", tc.value, got, tc.want)
 		}
+	}
+}
+
+// busyHost is a sensor on `chip` that idles at 30 C, warmed for four days so
+// its buckets are ready, with coretemp's limits: max == crit == 100.
+func busyHost(t *testing.T, chip string) (EWMA, FamilyRule, Limits, time.Time) {
+	t.Helper()
+	rule := RuleFor(KindTemperature, chip)
+	lim := Limits{High: ptr(100), HighCrit: ptr(100)}
+	start := time.Date(2026, 9, 12, 0, 0, 0, 0, time.UTC)
+	e := EWMA{}
+	const n = 4 * 24 * 60
+	for i := range n {
+		e = e.Update(30, start.Add(time.Duration(i)*time.Minute), rule, lim, time.Time{})
+	}
+	return e, rule, lim, start.Add(n * time.Minute)
+}
+
+// lastBusyAt is what the store reports for a reading at ts on a host busy up
+// to and including busyUntil: the reading's own instant while busy, busyUntil
+// for BusyTail after, then nothing.
+func lastBusyAt(ts, busyUntil time.Time) time.Time {
+	switch {
+	case busyUntil.IsZero(), ts.Sub(busyUntil) > BusyTail:
+		return time.Time{}
+	case ts.Before(busyUntil):
+		return ts
+	}
+	return busyUntil
+}
+
+// fold folds `minutes` readings of x one minute apart from `from` on a host
+// busy up to busyUntil (zero: never), and returns the state and the last
+// reading's timestamp.
+func fold(e EWMA, x float64, from time.Time, minutes int,
+	rule FamilyRule, lim Limits, busyUntil time.Time) (EWMA, time.Time) {
+	ts := from
+	for i := range minutes {
+		ts = from.Add(time.Duration(i) * time.Minute)
+		e = e.Update(x, ts, rule, lim, lastBusyAt(ts, busyUntil))
+	}
+	return e, ts
+}
+
+var cpuKey = Key{HostID: 1, Kind: KindTemperature, Subject: "cpu"}
+
+func judgeOne(e EWMA, x float64, ts time.Time, rule FamilyRule, lim Limits,
+	lastBusy time.Time, open bool) Scan {
+	scan := Scan{
+		Evaluated: map[string]bool{},
+		Seen:      map[Key]bool{},
+		Unjudged:  map[Key]bool{},
+		Bad:       map[Key]Finding{},
+		Reporting: map[int32]bool{},
+	}
+	JudgeDeviation(&scan, cpuKey, DeviationInput{
+		Value: &x, ReadingTS: &ts, State: e, Rule: rule, Limits: lim,
+		LastBusy: lastBusy, IsOpen: open,
+	})
+	return scan
+}
+
+// Only the CPU's own chips are gated. The board, acpitz and a GPU follow their
+// own work; the disks follow their I/O.
+func TestOnlyCPUChipsAreLoadGated(t *testing.T) {
+	for _, chip := range []string{ChipCoreTemp, ChipK10Temp, ChipZenpower, ChipCPUThermal} {
+		if !RuleFor(KindTemperature, chip).LoadGated {
+			t.Errorf("%s is not load-gated", chip)
+		}
+	}
+	for _, chip := range []string{"nct6775", "acpitz", "amdgpu", ChipNVMe, ChipDriveTemp} {
+		if RuleFor(KindTemperature, chip).LoadGated {
+			t.Errorf("%s is load-gated", chip)
+		}
+	}
+	for _, kind := range []string{KindProcesses, KindLoad} {
+		if RuleFor(kind, "").LoadGated {
+			t.Errorf("%s is load-gated", kind)
+		}
+	}
+}
+
+// The gate itself: the hold is unconditional, the tail lasts while Fast is
+// above the idle line, and nothing reaches past BusyTail.
+func TestTheGateHoldsThenFollowsTheTail(t *testing.T) {
+	rule := RuleFor(KindTemperature, ChipCoreTemp)
+	ts := time.Date(2026, 9, 12, 12, 0, 0, 0, time.UTC)
+	const warn = 48.0
+	cases := []struct {
+		name  string
+		fast  float64
+		since time.Duration
+		want  bool
+	}{
+		{"busy now", 30, 0, true},
+		{"inside the hold, cool", 30, BusyHold, true},
+		{"8 min after, still hot", 55, 8 * time.Minute, true},
+		{"8 min after, back in the band", 35, 8 * time.Minute, false},
+		{"at the tail's end, hot", 55, BusyTail, true},
+		{"40 min after, hot", 55, 40 * time.Minute, false},
+	}
+	for _, c := range cases {
+		if got := gated(rule, c.fast, warn, ts, ts.Add(-c.since)); got != c.want {
+			t.Errorf("%s: gated = %v, want %v", c.name, got, c.want)
+		}
+	}
+	if gated(rule, 55, warn, ts, time.Time{}) {
+		t.Error("a host never busy was gated")
+	}
+	if gated(RuleFor(KindTemperature, "acpitz"), 55, warn, ts, ts) {
+		t.Error("an ungated rule was gated")
+	}
+}
+
+// A busy reading moves Fast and nothing in the hour's bucket.
+func TestBusyReadingsLeaveTheBucketUntouched(t *testing.T) {
+	e, rule, lim, at := busyHost(t, ChipCoreTemp)
+	before := e.Bucket(HourOf(at))
+
+	after, last := fold(e, 57, at, 15, rule, lim, at.Add(time.Hour))
+
+	if got := after.Bucket(HourOf(at)); got != before {
+		t.Errorf("bucket moved under load: %+v, was %+v", got, before)
+	}
+	if after.Fast < 55 {
+		t.Errorf("fast = %v, want it tracking the 57 C reading", after.Fast)
+	}
+	if !after.UpdatedTS.Equal(last) {
+		t.Errorf("updated_ts = %v, want %v", after.UpdatedTS, last)
+	}
+	if !after.ExcursionSince.IsZero() {
+		t.Errorf("excursion_since = %v for a spike under the device limit", after.ExcursionSince)
+	}
+
+	// An hour never seen is not seeded by a busy reading either.
+	empty := EWMA{}.Update(57, at, rule, lim, at)
+	if empty.Bucket(HourOf(at)).Seeded() {
+		t.Error("a busy first reading seeded its hour")
+	}
+	if !empty.Seeded() || empty.Fast != 57 {
+		t.Errorf("state = %+v, want the subject seeded at 57", empty)
+	}
+}
+
+// THE BUG: a host idling at 30 C that runs a job at 57 C is doing its job.
+func TestABusySpikeBelowTheDeviceLimitIsNotRaised(t *testing.T) {
+	e, rule, lim, at := busyHost(t, ChipCoreTemp)
+	e, last := fold(e, 57, at, 15, rule, lim, at.Add(time.Hour))
+
+	scan := judgeOne(e, 57, last, rule, lim, last, false)
+	if f, bad := scan.Bad[cpuKey]; bad {
+		t.Fatalf("a 57 C job on a 100 C chip was raised: %+v", f)
+	}
+	if !scan.Seen[cpuKey] {
+		t.Error("a busy reading inside the device limits was not judged healthy")
+	}
+}
+
+// The same spike at idle is the fault the band exists for: a dead fan.
+func TestAnIdleRiseAboveTheBandStillOpens(t *testing.T) {
+	e, rule, lim, at := busyHost(t, ChipCoreTemp)
+	e, last := fold(e, 57, at, 15, rule, lim, time.Time{})
+
+	f, bad := judgeOne(e, 57, last, rule, lim, time.Time{}, false).Bad[cpuKey]
+	if !bad {
+		t.Fatal("57 C on an idle host that normally sits at 30 was not raised")
+	}
+	if _, busy := f.Detail["busy"]; busy {
+		t.Error("an idle finding carries busy")
+	}
+	if _, ok := f.Detail["normal"]; !ok {
+		t.Error("an idle finding lost its normal")
+	}
+}
+
+// Above the chip's own tempN_max under load is a warning, said as the device's.
+func TestABusySpikeAboveTheDeviceLimitWarns(t *testing.T) {
+	e, rule, _, at := busyHost(t, ChipCoreTemp)
+	lim := Limits{High: ptr(80), HighCrit: ptr(100)}
+	e, last := fold(e, 85, at, 15, rule, lim, at.Add(time.Hour))
+
+	f, bad := judgeOne(e, 85, last, rule, lim, last, false).Bad[cpuKey]
+	if !bad {
+		t.Fatal("85 C past an 80 C device limit under load was not raised")
+	}
+	if f.Severity != SeverityWarning {
+		t.Errorf("severity = %q, want warning", f.Severity)
+	}
+	if f.Detail["busy"] != true {
+		t.Errorf("detail busy = %v, want true", f.Detail["busy"])
+	}
+	if f.Detail["warn"] != 80.0 || f.Detail["crit"] != 100.0 {
+		t.Errorf("detail warn/crit = %v/%v, want the device's 80/100", f.Detail["warn"], f.Detail["crit"])
+	}
+	if f.Detail["source"] != SourceDevice {
+		t.Errorf("source = %v, want %q", f.Detail["source"], SourceDevice)
+	}
+}
+
+// A chip with no limits under load has only the family ceiling, and only as
+// a critical.
+func TestABusyChipWithoutLimitsHasOnlyTheCeiling(t *testing.T) {
+	rule := RuleFor(KindTemperature, ChipK10Temp)
+	b := BusyThresholds(Limits{}, rule.Ceilings)
+	if b.Crit != 95 || b.Warn != b.Crit {
+		t.Fatalf("bounds = %+v, want crit 95 and no separate warning", b)
+	}
+	if b.Source != SourceBaseline {
+		t.Errorf("source = %q, the ceiling is not the device's", b.Source)
+	}
+	if got := DeviationSeverity(94.9, b); got != "" {
+		t.Errorf("94.9 C = %q, want nothing below the ceiling", got)
+	}
+	if got := DeviationSeverity(95, b); got != SeverityCritical {
+		t.Errorf("95 C = %q, want critical", got)
+	}
+
+	e, _, _, at := busyHost(t, ChipK10Temp)
+	busyUntil := at.Add(time.Hour)
+	e, last := fold(e, 90, at, 15, rule, Limits{}, busyUntil)
+	if _, bad := judgeOne(e, 90, last, rule, Limits{}, last, false).Bad[cpuKey]; bad {
+		t.Error("90 C under load on a chip with no limits was raised below the ceiling")
+	}
+	e, last = fold(e, 97, last.Add(time.Minute), 15, rule, Limits{}, busyUntil)
+	f, bad := judgeOne(e, 97, last, rule, Limits{}, last, false).Bad[cpuKey]
+	if !bad || f.Severity != SeverityCritical {
+		t.Errorf("97 C under load = %+v (bad %v), want critical at the ceiling", f, bad)
+	}
+}
+
+// coretemp publishes max == crit; the warning must stay reachable.
+func TestBusyEqualDeviceLimitsKeepWarnUnderCrit(t *testing.T) {
+	b := BusyThresholds(Limits{High: ptr(100), HighCrit: ptr(100)}, Ceilings{Crit: 95})
+	if b.Crit != 100 || b.Warn >= b.Crit {
+		t.Errorf("bounds = %+v, want crit 100 and a warning below it", b)
+	}
+}
+
+// Board, acpitz and disk sensors ignore load, in the fold and the judgement.
+func TestNonCPUChipsIgnoreLoad(t *testing.T) {
+	lim := Limits{High: ptr(80), HighCrit: ptr(85)}
+	start := time.Date(2026, 9, 12, 0, 0, 0, 0, time.UTC)
+	for _, chip := range []string{"nct6775", "acpitz", ChipNVMe} {
+		rule := RuleFor(KindTemperature, chip)
+		idle, busy := EWMA{}, EWMA{}
+		for i := range 4 * 24 * 60 {
+			ts := start.Add(time.Duration(i) * time.Minute)
+			x := 40.0
+			if i > 4*24*60-20 {
+				x = 60
+			}
+			idle = idle.Update(x, ts, rule, lim, time.Time{})
+			busy = busy.Update(x, ts, rule, lim, ts)
+		}
+		if idle != busy {
+			t.Errorf("%s: load changed the state:\n idle %+v\n busy %+v", chip, idle, busy)
+			continue
+		}
+
+		ts := idle.UpdatedTS
+		fa, badA := judgeOne(idle, 60, ts, rule, lim, time.Time{}, false).Bad[cpuKey]
+		fb, badB := judgeOne(idle, 60, ts, rule, lim, ts, false).Bad[cpuKey]
+		if !badA || !badB || fa.Severity != fb.Severity {
+			t.Errorf("%s: idle %v/%q, busy %v/%q: want the same finding either way",
+				chip, badA, fa.Severity, badB, fb.Severity)
+		}
+		if _, ok := fb.Detail["busy"]; ok {
+			t.Errorf("%s: finding carries busy", chip)
+		}
+	}
+}
+
+// A host busy every time it is read never fills a bucket, and must still be
+// raised past the chip's own critical limit -- with no "normal" to print.
+func TestAnAlwaysBusyHostIsRaisedPastItsDeviceLimit(t *testing.T) {
+	rule := RuleFor(KindTemperature, ChipCoreTemp)
+	lim := Limits{High: ptr(90), HighCrit: ptr(100)}
+	start := time.Date(2026, 9, 12, 0, 0, 0, 0, time.UTC)
+	busyUntil := start.Add(10 * 24 * time.Hour)
+	e, last := fold(EWMA{}, 70, start, 2*24*60, rule, lim, busyUntil)
+	for h := range Buckets {
+		if e.Bucket(h).Seeded() {
+			t.Fatalf("hour %d was seeded by busy readings", h)
+		}
+	}
+	e, last = fold(e, 105, last.Add(time.Minute), 15, rule, lim, busyUntil)
+
+	f, bad := judgeOne(e, 105, last, rule, lim, last, false).Bad[cpuKey]
+	if !bad {
+		t.Fatal("105 C past a 100 C limit on an always-busy host was not raised")
+	}
+	if f.Severity != SeverityCritical {
+		t.Errorf("severity = %q, want critical", f.Severity)
+	}
+	if _, ok := f.Detail["normal"]; ok {
+		t.Errorf("detail normal = %v for an hour with no band", f.Detail["normal"])
+	}
+
+	// And inside its limits it is judged healthy, not left unjudged forever.
+	e, last = fold(e, 70, last.Add(time.Minute), 30, rule, lim, busyUntil)
+	if scan := judgeOne(e, 70, last, rule, lim, last, false); !scan.Seen[cpuKey] {
+		t.Error("an always-busy host inside its limits was not judged")
+	}
+}
+
+// A dead fan found at idle stays open through a job: the busy readings inside
+// the chip's limits neither close the condition nor restart its clock.
+func TestAnOpenIdleFaultStaysOpenThroughAJob(t *testing.T) {
+	e, rule, lim, at := busyHost(t, ChipCoreTemp)
+	e, last := fold(e, 57, at, 30, rule, lim, time.Time{})
+	since := e.ExcursionSince
+	if since.IsZero() {
+		t.Fatal("precondition failed: the idle fault stamped no excursion")
+	}
+
+	jobStart := last.Add(time.Minute)
+	e, last = fold(e, 60, jobStart, 10, rule, lim, jobStart.Add(time.Hour))
+	if !e.ExcursionSince.Equal(since) {
+		t.Errorf("excursion_since = %v through a job, want it kept at %v", e.ExcursionSince, since)
+	}
+
+	scan := judgeOne(e, 60, last, rule, lim, last, true)
+	if _, bad := scan.Bad[cpuKey]; bad {
+		t.Error("a busy reading inside the limits was raised")
+	}
+	if scan.Seen[cpuKey] || !scan.Unjudged[cpuKey] {
+		t.Errorf("seen=%v unjudged=%v: an open fault must be left alone by a job",
+			scan.Seen[cpuKey], scan.Unjudged[cpuKey])
+	}
+
+	// Not open, the same reading is simply healthy.
+	if scan := judgeOne(e, 60, last, rule, lim, last, false); !scan.Seen[cpuKey] {
+		t.Error("a busy reading inside the limits on a subject with nothing open was not seen")
+	}
+}
+
+// The cooling tail: a heat-soaked package eight minutes after the job, still
+// above the idle line, is gated and not raised.
+func TestAHotTailAfterAJobIsNotRaised(t *testing.T) {
+	e, rule, lim, at := busyHost(t, ChipCoreTemp)
+	busyUntil := at.Add(29 * time.Minute)
+	e, last := fold(e, 57, at, 30, rule, lim, busyUntil)
+	e, last = fold(e, 55, last.Add(time.Minute), 8, rule, lim, busyUntil)
+	if got := last.Sub(busyUntil); got != 8*time.Minute {
+		t.Fatalf("precondition failed: last reading %v after the job, want 8m", got)
+	}
+
+	if !e.ExcursionSince.IsZero() {
+		t.Errorf("excursion_since = %v: the tail opened an excursion", e.ExcursionSince)
+	}
+	scan := judgeOne(e, 55, last, rule, lim, busyUntil, false)
+	if f, bad := scan.Bad[cpuKey]; bad {
+		t.Errorf("the cooling tail was raised: %+v", f.Detail)
+	}
+	if !scan.Seen[cpuKey] {
+		t.Error("the cooling tail was not judged")
+	}
+}
+
+// Back inside the band eight minutes after the job, the gate lets go and the
+// reading is learned again.
+func TestACooledTailIsJudgedAtIdle(t *testing.T) {
+	e, rule, lim, at := busyHost(t, ChipCoreTemp)
+	busyUntil := at.Add(14 * time.Minute)
+	e, last := fold(e, 57, at, 15, rule, lim, busyUntil)
+	e, last = fold(e, 30, last.Add(time.Minute), 7, rule, lim, busyUntil)
+
+	before := e.Bucket(HourOf(last))
+	ts := last.Add(time.Minute)
+	if ts.Sub(busyUntil) != 8*time.Minute {
+		t.Fatalf("precondition failed: reading %v after the job, want 8m", ts.Sub(busyUntil))
+	}
+	after := e.Update(30, ts, rule, lim, busyUntil)
+	if after.Bucket(HourOf(ts)).Weight <= before.Weight {
+		t.Error("a reading back inside the band after the hold was not learned")
+	}
+	scan := judgeOne(after, 30, ts, rule, lim, busyUntil, false)
+	if !scan.Seen[cpuKey] {
+		t.Error("a cooled host was not judged healthy")
+	}
+}
+
+// Forty minutes after the job the tail is over: a host still hot at idle is
+// the dead fan, and it is raised.
+func TestAHotHostLongAfterAJobIsRaised(t *testing.T) {
+	e, rule, lim, at := busyHost(t, ChipCoreTemp)
+	busyUntil := at.Add(14 * time.Minute)
+	e, last := fold(e, 57, at, 15, rule, lim, busyUntil)
+	e, last = fold(e, 57, last.Add(time.Minute), 40, rule, lim, busyUntil)
+	if got := last.Sub(busyUntil); got != 40*time.Minute {
+		t.Fatalf("precondition failed: last reading %v after the job, want 40m", got)
+	}
+
+	lb := lastBusyAt(last, busyUntil)
+	if !lb.IsZero() {
+		t.Fatalf("precondition failed: last busy %v reported past the tail", lb)
+	}
+	f, bad := judgeOne(e, 57, last, rule, lim, lb, false).Bad[cpuKey]
+	if !bad {
+		t.Fatal("a host still at 57 C forty minutes after its job was not raised")
+	}
+	if _, busy := f.Detail["busy"]; busy {
+		t.Error("an idle finding carries busy")
 	}
 }

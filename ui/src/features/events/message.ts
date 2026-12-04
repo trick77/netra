@@ -505,6 +505,7 @@ function conditionMessage(
   type: string,
   subject: string,
   f: Record<string, unknown>,
+  severity: string,
 ): string {
   const what = CONDITION_LABELS[type] ?? type;
   const base = subject ? `${what} — ${subject}` : what;
@@ -551,6 +552,13 @@ function conditionMessage(
   // the baseline it was measured against is rebuilt daily. If the log does not
   // carry the figures, nothing does.
   const value = reading(f, "value");
+  // A CPU temperature judged under load was judged against the chip's own
+  // limits and nothing learned (conditions.BusyThresholds), so it names the
+  // line it crossed and never a normal.
+  if (value !== "" && f["busy"] === true) {
+    const crossed = busyCrossed(f, text(f, "severity") || severity);
+    return `${named} — ${value} under load${crossed === "" ? "" : `, ${crossed}`}`;
+  }
   if (value !== "") {
     // `normal` first, then `p99`, because the event log is HISTORY and the key
     // was renamed when the threshold stopped being a percentile.
@@ -583,6 +591,22 @@ function conditionMessage(
   }
 
   return named;
+}
+
+/** The line a reading judged under load crossed: "above its 80 C max" for a
+ * warning, "past its 100 C limit" for the chip's critical, "past the 95 C
+ * ceiling" where the chip published none and the family's ceiling spoke. ""
+ * when the detail lost the figure. */
+function busyCrossed(f: Record<string, unknown>, severity: string): string {
+  if (severity === "critical") {
+    const crit = reading(f, "crit");
+    if (crit === "") return "";
+    return text(f, "source") === "device"
+      ? `past its ${crit} limit`
+      : `past the ${crit} ceiling`;
+  }
+  const warn = reading(f, "warn");
+  return warn === "" ? "" : `above its ${warn} max`;
 }
 
 /** "md1 check, md2 check running", from a condition's md_sync list, or "". */
@@ -706,7 +730,7 @@ export function messageOf(event: Event): string {
     case "temperature":
     case "processes":
     case "load":
-      return conditionMessage(event.type, subject, f);
+      return conditionMessage(event.type, subject, f, event.severity);
     default: {
       // Widened deliberately: the tuple is `as const` so the dropdown keeps
       // its order and its literal types, and `event.type` is a plain string

@@ -529,16 +529,43 @@ export function deviationReading(row: ConditionRow): string | null {
   // detail carries an hour: a row raised under the un-bucketed design has
   // no hour and its sentence must not claim one.
   const hourly = num(detail.hour) === null ? "" : " at this hour";
+  // A CPU temperature judged under load was judged against the chip's own
+  // limits and nothing learned (conditions.BusyThresholds): it names the line
+  // it crossed -- the max for a warning, the limit or the family's ceiling for
+  // a critical -- and never the normal.
   const because =
-    str(detail.source) === "device"
-      ? `past its ${deviationValue(num(detail.crit), unit)} limit`
-      : normally === null
-        ? ""
-        : `normally under ${deviationValue(normally, unit)}${hourly}`;
+    detail.busy === true
+      ? busyCrossed(detail, row.severity, unit)
+      : str(detail.source) === "device"
+        ? `past its ${deviationValue(num(detail.crit), unit)} limit`
+        : normally === null
+          ? ""
+          : `normally under ${deviationValue(normally, unit)}${hourly}`;
   // The md arrays at work while the load is high: the reason a quiet CPU can
   // carry a high load average, said where the number is.
   const md = mdSyncNote(detail);
   return `${deviationValue(value, unit)}${because === "" ? "" : ` — ${because}`}${md === "" ? "" : `; ${md}`}`;
+}
+
+/** "under load, above its 80 C max", "under load, past its 100 C limit" or
+ * "under load, past the 95 C ceiling"; just "under load" when the detail lost
+ * the figure. */
+function busyCrossed(
+  detail: Record<string, unknown>,
+  severity: string,
+  unit: string,
+): string {
+  const crossed =
+    severity === "critical"
+      ? num(detail.crit) === null
+        ? ""
+        : str(detail.source) === "device"
+          ? `past its ${deviationValue(num(detail.crit), unit)} limit`
+          : `past the ${deviationValue(num(detail.crit), unit)} ceiling`
+      : num(detail.warn) === null
+        ? ""
+        : `above its ${deviationValue(num(detail.warn), unit)} max`;
+  return crossed === "" ? "under load" : `under load, ${crossed}`;
 }
 
 function names(v: unknown): string[] {

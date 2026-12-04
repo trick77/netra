@@ -193,12 +193,128 @@ type FamilyRule struct {
 	// day, and a rule that pretends otherwise spends its first Monday crying
 	// wolf, which is how a fleet learns to ignore its own attention list.
 	MinSpan time.Duration
+
+	// LoadGated is whether a reading taken while the host is busy is judged
+	// against the hardware alone and kept out of the learned baseline.
+	//
+	// Only for the CPU's own sensors, whose heat IS the host's load. Board,
+	// acpitz, GPU, NIC, DIMM and PSU sensors follow their own work, which the
+	// CPU's busy percentage says little about, and disks heat with their own
+	// I/O: all of them are judged as before. See BusyThresholds and the header
+	// of ewma.go for the reasoning.
+	LoadGated bool
+}
+
+// When a host counts as busy, for a LoadGated rule.
+const (
+	// BusyCore is the per-core busy percentage at which the host is busy: the
+	// HOTTEST core, not the average, because one pegged core heats the package
+	// as surely as eight half-loaded ones.
+	//
+	// The store falls back to host_samples.cpu_total against the same number
+	// for an agent that sends no per-core rows. That is coarser: a host-wide
+	// average, so one pegged core on a sixteen-core host reads about 6% and
+	// does not count as busy. Only those agents pay for it.
+	BusyCore = 50.0
+
+	// BusyHold is how long after the last busy sample the host counts as busy
+	// unconditionally. It covers Fast decaying after a short workload ends:
+	// TauFast is two minutes, so five is about 2.5 tau, and a 27 C spike leaves
+	// about 2 C of itself behind when the hold lets go.
+	BusyHold = 5 * time.Minute
+
+	// BusyTail is how long after the last busy sample the host may still count
+	// as busy, for as long as Fast is above the idle band's warning line.
+	//
+	// The hold alone is not enough: a heat-soaked package, or a heatsink after
+	// an hour-long job, cools far slower than TauFast, and judging that tail
+	// against the idle band raises the job after it ended. So the gate lets go
+	// when the reading is back inside the band, or at BusyTail, whichever is
+	// first. The price is accepted: a host that runs hot at idle straight after
+	// a job -- the fan died during it -- is seen up to thirty minutes late.
+	BusyTail = 30 * time.Minute
+)
+
+// gated is whether a reading is judged as a busy one: the rule is LoadGated,
+// and the host was busy within BusyHold, or within BusyTail with Fast still
+// above the idle warning line. lastBusy is the newest busy instant at or before
+// ts, zero for none.
+//
+// THE ONE PLACE THIS IS DECIDED. The fold calls it with the Fast it has just
+// computed and the bucket before the reading; the judge with the Fast and the
+// bucket the fold left. A gated reading leaves the bucket alone, so for it the
+// two see the same band.
+func gated(rule FamilyRule, fast, idleWarn float64, ts, lastBusy time.Time) bool {
+	if !rule.LoadGated || lastBusy.IsZero() {
+		return false
+	}
+	since := ts.Sub(lastBusy)
+	switch {
+	case since <= BusyHold:
+		return true
+	case since <= BusyTail:
+		return fast > idleWarn
+	}
+	return false
+}
+
+// idleWarn is the warning line of the capped band a non-busy reading would be
+// judged against, or -Inf for an hour with no band at all: with nothing to say
+// the reading is back to normal, the tail is taken as still warm.
+func idleWarn(b Bucket, rule FamilyRule, lim Limits) float64 {
+	if !b.Seeded() {
+		return math.Inf(-1)
+	}
+	return idleBounds(b, rule, lim).Warn
+}
+
+// idleBounds is the learned band for one hour, capped by the hard limits.
+func idleBounds(b Bucket, rule FamilyRule, lim Limits) Bounds {
+	w, c := b.Band(rule.Floor)
+	return DeviationThresholds(w, c, lim, rule.Ceilings)
+}
+
+// BusyThresholds is the pair a LoadGated reading is judged against while the
+// host is busy: the device's own limits, and nothing learned.
+//
+// Heat under load is load, not drift, so the band has nothing to say about it.
+// What is left is the hardware's own answer -- tempN_max for the warning and
+// tempN_crit for the critical, or the family ceiling where the chip publishes
+// no critical limit. A chip with no tempN_max gets NO warning: Warn is set to
+// Crit, which DeviationSeverity reaches as critical first.
+//
+// The same step-back DeviationThresholds applies keeps a published max equal
+// to the crit (coretemp) a reachable warning; with no band to take a share of,
+// the step is its floor of one unit.
+func BusyThresholds(lim Limits, ceil Ceilings) Bounds {
+	// +Inf when neither the chip nor the family has a number. Never the case
+	// for a LoadGated rule, all of which carry a ceiling.
+	crit, source := math.Inf(1), SourceBaseline
+	switch {
+	case lim.HighCrit != nil && *lim.HighCrit > 0:
+		crit, source = *lim.HighCrit, SourceDevice
+	case ceil.Crit > 0:
+		crit = ceil.Crit
+	}
+
+	warn := crit
+	if lim.High != nil && *lim.High > 0 {
+		warn = math.Min(*lim.High, crit-1)
+	}
+	return Bounds{Warn: warn, Crit: crit, Source: source}
 }
 
 // Chip families, named by the hwmon driver that registers them.
 const (
 	ChipNVMe      = "nvme"
 	ChipDriveTemp = "drivetemp"
+
+	// The CPU's own sensors: Intel, AMD (in-tree and out-of-tree), and the
+	// SoC thermal zone on ARM boards.
+	ChipCoreTemp   = "coretemp"
+	ChipK10Temp    = "k10temp"
+	ChipZenpower   = "zenpower"
+	ChipCPUThermal = "cpu_thermal"
 )
 
 // temperatureRules are the per-chip scale floors and fallback ceilings.
@@ -210,13 +326,26 @@ const (
 var temperatureRules = map[string]FamilyRule{
 	ChipNVMe:      {Floor: 4, Ceilings: Ceilings{Crit: 80}, Unit: "C", MinSpan: 24 * time.Hour},
 	ChipDriveTemp: {Floor: 4, Ceilings: Ceilings{Crit: 60}, Unit: "C", MinSpan: 24 * time.Hour},
+
+	ChipCoreTemp:   cpuTemperatureRule,
+	ChipK10Temp:    cpuTemperatureRule,
+	ChipZenpower:   cpuTemperatureRule,
+	ChipCPUThermal: cpuTemperatureRule,
 }
 
-// defaultTemperatureRule covers every chip that is not a disk: packages, cores,
-// the board. 85/95 C is where a CPU throttles and where it shuts down, which is
-// the same pair the kernel itself acts on.
+// defaultTemperatureRule covers every chip that is neither a disk nor the CPU:
+// the board, acpitz, GPUs, NICs, DIMMs, PSUs. 85/95 C is where a CPU throttles
+// and where it shuts down, which is the same pair the kernel itself acts on.
 var defaultTemperatureRule = FamilyRule{
 	Floor: 6, Ceilings: Ceilings{Crit: 95}, Unit: "C", MinSpan: 24 * time.Hour,
+}
+
+// cpuTemperatureRule is the default rule, LoadGated: these are the chips the
+// host's own work heats, so a busy host's reading is judged against the chip's
+// limits alone.
+var cpuTemperatureRule = FamilyRule{
+	Floor: 6, Ceilings: Ceilings{Crit: 95}, Unit: "C", MinSpan: 24 * time.Hour,
+	LoadGated: true,
 }
 
 // RuleFor returns the family rule for one kind and, for temperatures, one chip.
