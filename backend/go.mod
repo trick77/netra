@@ -7,7 +7,7 @@ require (
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/jackc/pgx/v5 v5.13.0
-	github.com/trick77/ship/kit v0.23.1
+	github.com/trick77/ship/kit v0.24.1
 	github.com/trick77/ship/kit/auth v0.4.4
 	github.com/trick77/toolkit v0.15.0
 	google.golang.org/protobuf v1.36.12
