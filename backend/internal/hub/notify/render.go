@@ -149,6 +149,21 @@ func detailNote(kind, severity string, d map[string]any) string {
 			note = trim(v)
 			if busy, _ := d["busy"].(bool); busy {
 				note = busyNote(v, severity, d)
+			} else if load, ok := number(d["load"]); ok && kind == conditions.KindLoad {
+				// Judged on the part of load5 CPU in use does not explain
+				// (conditions.UnexplainedLoad): lead with the raw load5 the
+				// reader knows from `uptime`, then the part that was judged --
+				// smoothed, which severity is judged on, never past load5 --
+				// with the normal that part is held against.
+				judged := v
+				if s, ok := number(d["smoothed"]); ok {
+					judged = s
+				}
+				judged = math.Min(judged, load)
+				note = fmt.Sprintf("%s, %s not explained by CPU", trim(load), trim(judged))
+				if normal, ok := number(d["normal"]); ok {
+					note += fmt.Sprintf(", normally under %s", trim(normal))
+				}
 			} else if normal, ok := number(d["normal"]); ok {
 				note = fmt.Sprintf("%s, normal under %s", trim(v), trim(normal))
 			}

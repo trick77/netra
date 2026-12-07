@@ -51,6 +51,10 @@ type foldSource struct {
 	// busy is whether the query also takes $3 and $4, BusyTail and BusyCore,
 	// for its last_busy column. The host kinds return NULL there.
 	busy bool
+	// explain is whether the query also takes $3, LoadExplainWindow, and
+	// returns three more columns -- the host's threads and loadCPUSQL's two
+	// arrays -- from which loadReading makes the value folded. Load only.
+	explain bool
 }
 
 func foldSources() []foldSource {
@@ -100,10 +104,16 @@ func foldSources() []foldSource {
 		},
 		{
 			kind: conditions.KindLoad,
+			// The part of load5 CPU in use does not explain (conditions/load.go),
+			// computed from the same columns scanHostGauges reads.
+			explain: true,
 			query: `
 				SELECT h.host_id, '', '', NULL::double precision, NULL::double precision,
-				       h.load5, h.ts, NULL::timestamptz
+				       h.load5, h.ts, NULL::timestamptz,
+				       ho.threads,
+				       ` + loadCPUSQL("h.host_id", "h.ts", "$3") + `
 				  FROM host_samples h
+				  JOIN hosts ho ON ho.id = h.host_id
 				  LEFT JOIN metric_ewma e
 				    ON e.host_id = h.host_id AND e.kind = 'load' AND e.subject = ''
 				 WHERE h.load5 IS NOT NULL
@@ -181,6 +191,9 @@ func (s *Store) foldFamily(ctx context.Context, src foldSource) error {
 	if src.busy {
 		args = append(args, conditions.BusyTail, conditions.BusyCore)
 	}
+	if src.explain {
+		args = append(args, conditions.LoadExplainWindow)
+	}
 	rows, err := s.pool.Query(ctx, src.query, args...)
 	if err != nil {
 		return fmt.Errorf("query samples: %w", err)
@@ -194,13 +207,27 @@ func (s *Store) foldFamily(ctx context.Context, src foldSource) error {
 		var limitHigh, limitCrit, value *float64
 		var ts time.Time
 		var lastBusy *time.Time
-		if err := rows.Scan(&hostID, &subject, &chip,
-			&limitHigh, &limitCrit, &value, &ts, &lastBusy); err != nil {
+		dest := []any{&hostID, &subject, &chip,
+			&limitHigh, &limitCrit, &value, &ts, &lastBusy}
+		var threads *int32
+		var cpuAges, cpuTotal []float64
+		if src.explain {
+			dest = append(dest, &threads, &cpuAges, &cpuTotal)
+		}
+		if err := rows.Scan(dest...); err != nil {
 			return fmt.Errorf("scan sample: %w", err)
 		}
 		key := ewmaKey{hostID: hostID, subject: subject}
 		if value == nil {
 			continue
+		}
+		if src.explain {
+			v, _, ok := loadReading(*value, threads, cpuAges, cpuTotal)
+			if !ok {
+				skipReading(state, touched, key, ts)
+				continue
+			}
+			value = &v
 		}
 
 		// THE CHIP AND THE PUBLISHED LIMITS ARE CARRIED THROUGH SO THIS BAND
@@ -239,6 +266,29 @@ func (s *Store) foldFamily(ctx context.Context, src foldSource) error {
 	}
 
 	return s.saveEWMA(ctx, src.kind, state, touched)
+}
+
+// skipReading moves a subject's high-water mark past a reading it must not
+// fold (loadReading's !ok), leaving Fast and every bucket as they were.
+//
+// Without it the reading is read again on every pass until a later one folds,
+// and if none does -- a CPU collector that stopped reporting -- the rows pile
+// up behind the mark: foldFloor drags the scan back to it for every subject,
+// and past foldLimit of them the oldest-first LIMIT returns only skipped rows,
+// stalling the fold for every host. A subject with no state yet has no mark to
+// move; its skipped rows are read again until its first foldable reading
+// seeds it, which on an agent's first scrape is the next one.
+func skipReading(state map[ewmaKey]conditions.EWMA,
+	touched map[ewmaKey]map[int]bool, key ewmaKey, ts time.Time) {
+	e := state[key]
+	if !e.Seeded() || !ts.After(e.UpdatedTS) {
+		return
+	}
+	e.UpdatedTS = ts
+	state[key] = e
+	if touched[key] == nil {
+		touched[key] = make(map[int]bool)
+	}
 }
 
 // foldFloor is the oldest instant any subject of this kind still needs samples

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/trick77/netra/internal/hub/conditions"
@@ -57,6 +58,67 @@ func lastBusySQL(host, ts, tail, threshold string) string {
 		                AND hs.ts <= %[2]s
 		                AND hs.cpu_total >= %[4]s)
 		       END`, host, ts, tail, threshold)
+}
+
+// loadCPUSQL is the CPU side of one load reading, as two SQL expressions for a
+// SELECT list: the ages in seconds before `ts` and the cpu_total less
+// cpu_steal of host `host`'s samples in (ts - window, ts], oldest first, NULL
+// cpu_total skipped; NULL arrays for none. `window` is the placeholder bound
+// to conditions.LoadExplainWindow. loadReading turns them into the judged
+// value.
+//
+// Steal comes off because cpu_total is busy time over every jiffy, steal
+// included (collector/cpu.go), and cpu_steal is a share of the same jiffies: a
+// task waiting for a CPU the hypervisor gave elsewhere is waiting, and must
+// not be explained away as CPU in use.
+//
+// The fold and scanHostGauges both use it, so the bucket learns exactly what
+// the judge compares. In the SELECT list rather than a LATERAL join for the
+// reason lastBusySQL gives; two subqueries rather than one 2-D array so pgx
+// scans plain []float64. Each is a range scan on the (host_id, ts) key.
+func loadCPUSQL(host, ts, window string) string {
+	sub := func(col string) string {
+		return fmt.Sprintf(`(SELECT array_agg(%[1]s ORDER BY c.ts) FROM host_samples c
+		         WHERE c.host_id = %[2]s
+		           AND c.ts >  %[3]s - %[4]s::interval
+		           AND c.ts <= %[3]s
+		           AND c.cpu_total IS NOT NULL)`, col, host, ts, window)
+	}
+	return sub(fmt.Sprintf("extract(epoch FROM %s - c.ts)::double precision", ts)) +
+		",\n\t\t       " + sub("GREATEST(c.cpu_total - COALESCE(c.cpu_steal, 0), 0)")
+}
+
+// loadReading is the value the load condition folds and judges for one load5
+// reading, and the detail keys that say how it was reached. With a thread
+// count and a CPU sample it is the part CPU in use does not explain
+// (conditions.UnexplainedLoad), and the detail carries the raw load5 and the
+// cores that explained the rest. With no thread count (NULL or 0) it is
+// load5 itself and the detail is nil.
+//
+// ok is false for a thread count with no CPU sample in the window -- the first
+// scrape after an agent start, before the CPU collector has a baseline. Raw
+// load5 there is not the series the bucket learns: one raw 7 among unexplained
+// readings near 0 would open a condition and teach the bucket. The fold skips
+// such a reading and the judge leaves the subject unjudged.
+//
+// The one place both the fold and scanHostGauges compute it, from the columns
+// loadCPUSQL returns.
+func loadReading(load5 float64, threads *int32, agesS, cpuTotal []float64) (float64, map[string]any, bool) {
+	if threads == nil || *threads <= 0 {
+		return load5, nil, true
+	}
+	ages := make([]time.Duration, len(agesS))
+	for i, s := range agesS {
+		ages[i] = time.Duration(s * float64(time.Second))
+	}
+	cores, ok := conditions.ExplainedLoad(ages, cpuTotal, int(*threads))
+	if !ok {
+		return 0, nil, false
+	}
+	return conditions.UnexplainedLoad(load5, cores), map[string]any{
+		"load":      load5,
+		"explained": math.Round(cores*10) / 10,
+	}, true
 }
 
 // scanSensors raises the temperature condition.
@@ -168,7 +230,9 @@ func (s *Store) scanHostGauges(ctx context.Context, scan *conditions.Scan,
 		       ehp.weight, ehp.exc, ep.excursion_since,
 		       ehl.slow, el.fast, ehl.var, el.first_ts, el.updated_ts,
 		       ehl.weight, ehl.exc, el.excursion_since,
-		       md.syncing
+		       md.syncing,
+		       h.threads,
+		       `+loadCPUSQL("l.host_id", "l.ts", "$4")+`
 		  FROM hosts h
 		  LEFT JOIN latest l ON l.host_id = h.id
 		  -- The md arrays at work right now. A check or a rebuild parks
@@ -195,7 +259,8 @@ func (s *Store) scanHostGauges(ctx context.Context, scan *conditions.Scan,
 		  LEFT JOIN metric_ewma_hour ehl
 		         ON ehl.host_id = h.id AND ehl.kind = $3 AND ehl.subject = ''
 		        AND ehl.hour = EXTRACT(HOUR FROM l.ts AT TIME ZONE 'UTC')::smallint`,
-		conditions.CurrentWindow, conditions.KindProcesses, conditions.KindLoad)
+		conditions.CurrentWindow, conditions.KindProcesses, conditions.KindLoad,
+		conditions.LoadExplainWindow)
 	if err != nil {
 		return fmt.Errorf("query host gauges: %w", err)
 	}
@@ -210,11 +275,13 @@ func (s *Store) scanHostGauges(ctx context.Context, scan *conditions.Scan,
 		var pFirst, pUpdated, pExcursion *time.Time
 		var lFirst, lUpdated, lExcursion *time.Time
 		var mdSyncing []string
+		var threads *int32
+		var cpuAges, cpuTotal []float64
 
 		if err := rows.Scan(&hostID, &procs, &load, &readingTS,
 			&pSlow, &pFast, &pVar, &pFirst, &pUpdated, &pWeight, &pExc, &pExcursion,
 			&lSlow, &lFast, &lVar, &lFirst, &lUpdated, &lWeight, &lExc, &lExcursion,
-			&mdSyncing); err != nil {
+			&mdSyncing, &threads, &cpuAges, &cpuTotal); err != nil {
 			return fmt.Errorf("scan host gauge: %w", err)
 		}
 
@@ -233,14 +300,34 @@ func (s *Store) scanHostGauges(ctx context.Context, scan *conditions.Scan,
 			Rule:      conditions.RuleFor(conditions.KindProcesses, ""),
 		})
 
+		// Load is judged on the part CPU in use does not explain, computed
+		// exactly as the fold computed it (loadReading). A reading with no CPU
+		// side yet passes no value: unjudged, as the fold skipped it.
+		detail := mdSyncDetail(mdSyncing)
+		var loadValue *float64
+		if load != nil {
+			v, explained, ok := loadReading(*load, threads, cpuAges, cpuTotal)
+			if ok {
+				loadValue = &v
+			}
+			if explained != nil {
+				if detail == nil {
+					detail = map[string]any{}
+				}
+				for k, x := range explained {
+					detail[k] = x
+				}
+			}
+		}
+
 		loadKey := conditions.Key{HostID: hostID, Kind: conditions.KindLoad}
 		conditions.JudgeDeviation(scan, loadKey, conditions.DeviationInput{
-			Value:     load,
+			Value:     loadValue,
 			ReadingTS: readingTS,
 			State:     ewmaOf(hourOf(readingTS), lSlow, lFast, lVar, lWeight, lExc, lFirst, lUpdated, lExcursion),
 			IsOpen:    open[loadKey],
 			Rule:      conditions.RuleFor(conditions.KindLoad, ""),
-			Detail:    mdSyncDetail(mdSyncing),
+			Detail:    detail,
 		})
 	}
 	return rows.Err()
