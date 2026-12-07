@@ -62,7 +62,10 @@ func wedgedHwmon(t *testing.T) string {
 // attempts instead of 20.
 func TestSensorsBacksOffAWedgedPathInsteadOfRereadingIt(t *testing.T) {
 	root := wedgedHwmon(t)
-	testee := collector.NewSensors(root, 50*time.Millisecond)
+	// Long enough that a scrape which read nothing does not look like an
+	// attempt on a stalled machine.
+	const readTimeout = 250 * time.Millisecond
+	testee := collector.NewSensors(root, readTimeout)
 
 	const scrapes = 20
 	attempts := 0
@@ -78,7 +81,7 @@ func TestSensorsBacksOffAWedgedPathInsteadOfRereadingIt(t *testing.T) {
 			t.Errorf("scrape %d produced rows; the chip never identified itself", i)
 		}
 		// A scrape that waited out the deadline actually attempted the read.
-		if time.Since(start) >= 50*time.Millisecond {
+		if time.Since(start) >= readTimeout {
 			attempts++
 		}
 	}
@@ -148,7 +151,8 @@ func TestSensorsRecoversAfterATransientTimeout(t *testing.T) {
 		t.Skipf("mkfifo unavailable: %v", err)
 	}
 
-	testee := collector.NewSensors(root, 50*time.Millisecond)
+	// Waited out once; the reads after the recovery must not run into it.
+	testee := collector.NewSensors(root, 500*time.Millisecond)
 
 	res, err := testee.Collect(context.Background())
 	if err != nil {
@@ -245,7 +249,8 @@ func TestSensorsClearsTheBackoffWhenAWedgedPathDisappears(t *testing.T) {
 		t.Skipf("mkfifo unavailable: %v", err)
 	}
 
-	testee := collector.NewSensors(root, 50*time.Millisecond)
+	// Waited out once; the ENOENT read must not run into it.
+	testee := collector.NewSensors(root, 500*time.Millisecond)
 
 	if _, err := testee.Collect(context.Background()); err != nil {
 		t.Fatalf("first Collect: %v", err)

@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/trick77/netra/internal/agent/client"
@@ -259,6 +260,18 @@ func (w wideCollector) Collect(context.Context) (*collector.Result, error) {
 	return &collector.Result{Cores: rows}, nil
 }
 
+// countingWideCollector is a wideCollector that counts its scrapes, so a test
+// can tell which tick something happened in without reading a clock.
+type countingWideCollector struct {
+	wideCollector
+	scrapes *atomic.Int64
+}
+
+func (w countingWideCollector) Collect(ctx context.Context) (*collector.Result, error) {
+	w.scrapes.Add(1)
+	return w.wideCollector.Collect(ctx)
+}
+
 // newDeepBufferClient builds a client whose ring holds more than one
 // maxBatchRows batch.
 //
@@ -268,8 +281,10 @@ func (w wideCollector) Collect(context.Context) (*collector.Result, error) {
 // the multi-batch behaviours below (drop-the-batch vs drop-the-ring,
 // first-batch backfill vs whole-replay backfill) are reachable in principle
 // but awkward to provoke. A millisecond interval takes the ring to
-// maxBufferSlots, and the wide collector makes each entry carry 65 rows, so
-// the guards themselves can be tested without buffering 20,000 scrapes.
+// maxBufferSlots, and the wide collector makes each entry carry 641 rows, so
+// the guards themselves can be tested without buffering 20,000 scrapes. Few
+// wide scrapes rather than many narrow ones: each one's hub probe opens three
+// connections, and thousands in TIME_WAIT exhaust the machine's local ports.
 func newDeepBufferClient(t *testing.T, url string) *client.Client {
 	t.Helper()
 	cfg := config.Config{
@@ -281,7 +296,7 @@ func newDeepBufferClient(t *testing.T, url string) *client.Client {
 	collectors := []collector.Collector{
 		collector.NewMemory(cfg.ProcRoot),
 		collector.NewLoad(cfg.ProcRoot),
-		wideCollector{cores: 64},
+		wideCollector{cores: 640},
 	}
 	return client.NewWithInterval(cfg, collectors, time.Millisecond)
 }
@@ -302,9 +317,9 @@ func TestFlushOnUnauthorizedDropsTheEntireBufferNotJustTheBatch(t *testing.T) {
 	c := newDeepBufferClient(t, srv.URL)
 	ctx := context.Background()
 
-	// Comfortably more than one maxBatchRows worth: 400 scrapes from the wide
-	// collector is 400 host rows plus 25,600 core rows.
-	const buffered = 400
+	// Comfortably more than one maxBatchRows worth: 40 scrapes from the wide
+	// collector is 40 host rows plus 25,600 core rows.
+	const buffered = 40
 	for i := 0; i < buffered; i++ {
 		c.ScrapeOnce(ctx)
 	}
@@ -346,9 +361,9 @@ func TestFlushKeepsBackfillSetForEveryBatchOfAReplay(t *testing.T) {
 	c := newDeepBufferClient(t, srv.URL)
 	ctx := context.Background()
 
-	// Build up more than two batches of history while the hub is down: 700
-	// scrapes from the wide collector is ~45,500 rows, over two batches.
-	const buffered = 700
+	// Build up more than two batches of history while the hub is down: 70
+	// scrapes from the wide collector is ~45,000 rows, over two batches.
+	const buffered = 70
 	for i := 0; i < buffered; i++ {
 		c.ScrapeOnce(ctx)
 	}
@@ -447,28 +462,18 @@ func TestRunFlushesOnEveryTickAndStopsOnCancel(t *testing.T) {
 	c := client.NewWithInterval(cfg, collectors, 5*time.Millisecond)
 
 	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
 	errCh := make(chan error, 1)
 	go func() { errCh <- c.Run(ctx) }()
 
 	// Give the ticker a few chances to fire and successfully flush before
 	// tearing the loop down.
-	deadline := time.Now().Add(2 * time.Second)
-	for rec.count() < 2 && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
-	if rec.count() < 2 {
-		t.Fatalf("requests = %d, want at least 2 before cancel", rec.count())
-	}
+	waittest.For(t, "2 requests before cancel", func() bool { return rec.count() >= 2 })
 
 	cancel()
 
-	select {
-	case err := <-errCh:
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("Run() returned %v, want context.Canceled", err)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("Run() did not return within 2s of context cancellation")
+	if err := waittest.Recv(t, "Run returns after cancel", errCh); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Run() returned %v, want context.Canceled", err)
 	}
 }
 
@@ -501,28 +506,18 @@ func TestRunFlushesTheBufferOnShutdown(t *testing.T) {
 	c := client.NewWithInterval(cfg, collectors, 5*time.Millisecond)
 
 	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
 	errCh := make(chan error, 1)
 	go func() { errCh <- c.Run(ctx) }()
 
-	deadline := time.Now().Add(2 * time.Second)
-	for c.BufferDepth() < 2 && time.Now().Before(deadline) {
-		time.Sleep(2 * time.Millisecond)
-	}
-	if c.BufferDepth() < 2 {
-		t.Fatalf("BufferDepth() = %d, want a backlog before shutdown", c.BufferDepth())
-	}
+	waittest.For(t, "a backlog before shutdown", func() bool { return c.BufferDepth() >= 2 })
 
 	// When: the hub comes back an instant before SIGTERM arrives.
 	reachable = true
 	cancel()
 
-	select {
-	case err := <-errCh:
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("Run() returned %v, want context.Canceled", err)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("Run() did not return within 2s of context cancellation")
+	if err := waittest.Recv(t, "Run returns after cancel", errCh); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Run() returned %v, want context.Canceled", err)
 	}
 
 	// Then: the backlog was delivered on the way out, not discarded.
@@ -625,8 +620,15 @@ func TestShutdownStillFlushesWhenA401WasFollowedByATransientFailure(t *testing.T
 // batch rather than once per recovery -- for no reason, since the hub has
 // just demonstrated it is up by accepting one.
 func TestRunDrainsABacklogWithinOneTick(t *testing.T) {
+	var scrapes, posts, scrapesAtThirdPost atomic.Int64
 	rec := &recorder{}
-	srv := httptest.NewServer(rec.handler(t))
+	record := rec.handler(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if posts.Add(1) == 3 {
+			scrapesAtThirdPost.Store(scrapes.Load())
+		}
+		record.ServeHTTP(w, r)
+	}))
 	t.Cleanup(srv.Close)
 
 	// Given: a collector emitting just over half maxBatchRows per scrape, so no
@@ -640,8 +642,8 @@ func TestRunDrainsABacklogWithinOneTick(t *testing.T) {
 		BufferWindow: 6 * time.Hour,
 		ProcRoot:     "../collector/testdata/proc1",
 	}
-	c := client.NewWithInterval(cfg,
-		[]collector.Collector{wideCollector{cores: client.MaxBatchRowsForTest / 2}}, tick)
+	c := client.NewWithInterval(cfg, []collector.Collector{countingWideCollector{
+		wideCollector{cores: client.MaxBatchRowsForTest / 2}, &scrapes}}, tick)
 	ctx := context.Background()
 
 	// And: two scrapes waiting when the loop starts. The tick adds a third, so
@@ -654,31 +656,23 @@ func TestRunDrainsABacklogWithinOneTick(t *testing.T) {
 		t.Fatalf("BufferDepth() = %d, want 2", c.BufferDepth())
 	}
 
-	// When: Run gets ONE tick.
+	// When: Run drains it.
 	runCtx, cancel := context.WithCancel(ctx)
+	t.Cleanup(cancel)
 	errCh := make(chan error, 1)
 	go func() { errCh <- c.Run(runCtx) }()
 
-	// Waiting strictly less than two ticks, so a pass cannot come from the loop
-	// going round again -- that is the whole claim. The rest of the window is
-	// margin: the drain itself takes a fraction of a tick, so a loaded CI box
-	// has room without the assertion ever becoming true for the wrong reason.
-	deadline := time.Now().Add(2*tick - tick/5)
-	for c.BufferDepth() > 0 && time.Now().Before(deadline) {
-		time.Sleep(2 * time.Millisecond)
-	}
-	depth := c.BufferDepth()
-	requests := rec.count()
+	waittest.For(t, "3 posts and an empty buffer", func() bool {
+		return rec.count() >= 3 && c.BufferDepth() == 0
+	})
 	cancel()
-	<-errCh
+	waittest.Recv(t, "Run returns after cancel", errCh)
 
-	// Then: the backlog is gone, and it took one POST per scrape to do it.
-	if depth != 0 {
-		t.Errorf("BufferDepth() = %d within one tick, want 0 -- a partial drain must not wait for the next tick",
-			depth)
-	}
-	if requests < 3 {
-		t.Errorf("requests = %d, want at least 3 -- one per oversized scrape", requests)
+	// Then: the third POST went out before the loop scraped again. Every tick
+	// scrapes first, so more than three scrapes by then means the drain went
+	// round the loop.
+	if got := scrapesAtThirdPost.Load(); got != 3 {
+		t.Errorf("scrapes before the third POST = %d, want 3 -- a partial drain must not wait for the next tick", got)
 	}
 }
 
@@ -686,8 +680,18 @@ func TestRunDrainsABacklogWithinOneTick(t *testing.T) {
 // jitter and keeps retrying, and still exits promptly once the context is
 // cancelled mid-backoff rather than waiting out the full sleep.
 func TestRunBacksOffOnTransientFailureAndStopsOnCancel(t *testing.T) {
+	logs := captureLogs(t)
+	// A ten-minute retry_after, so a Run that sleeps the hold-off out outlasts
+	// waittest.HangGuard; its own first backoff of 1-2s would not.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		out, err := proto.Marshal(&netrav1.IngestResponse{RetryAfterS: 600})
+		if err != nil {
+			t.Errorf("Marshal: %v", err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/x-protobuf")
 		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write(out)
 	}))
 	t.Cleanup(srv.Close)
 
@@ -701,29 +705,28 @@ func TestRunBacksOffOnTransientFailureAndStopsOnCancel(t *testing.T) {
 	c := client.NewWithInterval(cfg, collectors, 5*time.Millisecond)
 
 	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
 	errCh := make(chan error, 1)
 	go func() { errCh <- c.Run(ctx) }()
 
-	// Let at least one tick fail and arm the flush backoff, which is far
-	// longer than the tick interval, before cancelling. Run keeps ticking
-	// through the backoff now rather than sleeping the loop, so what this
-	// proves is that cancellation is observed promptly in that state.
-	time.Sleep(50 * time.Millisecond)
+	// Let a tick fail and arm the flush hold-off before cancelling. Run keeps
+	// ticking through it rather than sleeping the loop, so what this proves is
+	// that cancellation is observed promptly in that state. The line is logged
+	// inside the failure branch, so a cancel after it cannot skip the branch.
+	waittest.For(t, "the flush-failure warning", func() bool {
+		return strings.Contains(logs.String(), "flush failed")
+	})
 	cancel()
 
-	select {
-	case err := <-errCh:
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("Run() returned %v, want context.Canceled", err)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("Run() did not return within 2s of context cancellation during backoff")
+	if err := waittest.Recv(t, "Run returns after cancel during backoff", errCh); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Run() returned %v, want context.Canceled", err)
 	}
 }
 
 // A 401 must switch Run into its slow-retry path rather than the normal
 // exponential backoff, and still honor context cancellation while sleeping.
 func TestRunRetriesSlowlyOnUnauthorizedAndStopsOnCancel(t *testing.T) {
+	logs := captureLogs(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 	}))
@@ -739,23 +742,21 @@ func TestRunRetriesSlowlyOnUnauthorizedAndStopsOnCancel(t *testing.T) {
 	c := client.NewWithInterval(cfg, collectors, 5*time.Millisecond)
 
 	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
 	errCh := make(chan error, 1)
 	go func() { errCh <- c.Run(ctx) }()
 
 	// The unauthorized path holds the next flush off for 5 minutes, far
-	// longer than this test can wait, so cancelling shortly after the first
-	// tick is the only way to prove Run still returns promptly in that
-	// branch rather than waiting the hold-off out.
-	time.Sleep(50 * time.Millisecond)
+	// longer than this test can wait, so cancelling once that branch has
+	// logged is the only way to prove Run still returns promptly in it rather
+	// than waiting the hold-off out.
+	waittest.For(t, "the slow-retry error", func() bool {
+		return strings.Contains(logs.String(), "retrying slowly")
+	})
 	cancel()
 
-	select {
-	case err := <-errCh:
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("Run() returned %v, want context.Canceled", err)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("Run() did not return within 2s of context cancellation during the slow retry sleep")
+	if err := waittest.Recv(t, "Run returns after cancel during the slow retry", errCh); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Run() returned %v, want context.Canceled", err)
 	}
 }
 
@@ -918,38 +919,26 @@ func TestRunHonoursHubRetryAfterInsteadOfOwnBackoff(t *testing.T) {
 		ProcRoot:     "../collector/testdata/proc1",
 	}
 	collectors := []collector.Collector{collector.NewMemory(cfg.ProcRoot)}
-	c := client.NewWithInterval(cfg, collectors, 5*time.Millisecond)
+	c := client.NewWithInterval(cfg, collectors, 50*time.Millisecond)
 
 	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
 	errCh := make(chan error, 1)
 	go func() { errCh <- c.Run(ctx) }()
 
-	deadline := time.Now().Add(6 * time.Second)
-	for {
+	waittest.For(t, "a retry", func() bool {
 		mu.Lock()
-		n := len(times)
-		mu.Unlock()
-		if n >= 2 || time.Now().After(deadline) {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+		defer mu.Unlock()
+		return len(times) >= 2
+	})
 
 	cancel()
-	select {
-	case err := <-errCh:
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("Run() returned %v, want context.Canceled", err)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("Run() did not return within 2s of context cancellation")
+	if err := waittest.Recv(t, "Run returns after cancel", errCh); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Run() returned %v, want context.Canceled", err)
 	}
 
 	mu.Lock()
 	defer mu.Unlock()
-	if len(times) < 2 {
-		t.Fatalf("requests = %d, want at least 2 within 6s", len(times))
-	}
 	gap := times[1].Sub(times[0])
 	if gap < 3*time.Second {
 		t.Fatalf("gap between retries = %v, want at least ~4s (the hub's retry_after); "+
@@ -996,7 +985,7 @@ func TestPrimeDoesNotEnqueueASample(t *testing.T) {
 // that window were simply never taken — a gap no replay can fill.
 //
 // This pins the invariant directly: against a hub that always 503s with a
-// multi-second retry_after, the buffer must keep growing between flush
+// ten-minute retry_after, the buffer must keep growing between flush
 // attempts. The assertion is "many samples, few requests", which is the whole
 // claim and is robust to how slow the runner is.
 func TestRunKeepsScrapingWhileBackingOffFlush(t *testing.T) {
@@ -1008,7 +997,7 @@ func TestRunKeepsScrapingWhileBackingOffFlush(t *testing.T) {
 		requests++
 		mu.Unlock()
 
-		out, err := proto.Marshal(&netrav1.IngestResponse{RetryAfterS: 3})
+		out, err := proto.Marshal(&netrav1.IngestResponse{RetryAfterS: 600})
 		if err != nil {
 			t.Errorf("Marshal: %v", err)
 			return
@@ -1029,37 +1018,30 @@ func TestRunKeepsScrapingWhileBackingOffFlush(t *testing.T) {
 	c := client.NewWithInterval(cfg, collectors, 10*time.Millisecond)
 
 	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
 	errCh := make(chan error, 1)
 	go func() { errCh <- c.Run(ctx) }()
 
-	// Well inside the 3s retry_after, so the flush is still held off.
-	time.Sleep(700 * time.Millisecond)
-
-	depth := c.BufferDepth()
+	// The retry_after outlasts the test, so the flush stays held off while the
+	// backlog grows. A loop that sleeps through the backoff stays at depth 1:
+	// the single tick that failed is the only one serviced.
+	waittest.For(t, "a 503 and a backlog of 10", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return requests >= 1 && c.BufferDepth() >= 10
+	})
 	mu.Lock()
 	n := requests
 	mu.Unlock()
 
 	cancel()
-	select {
-	case err := <-errCh:
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("Run() returned %v, want context.Canceled", err)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("Run() did not return within 2s of context cancellation")
+	if err := waittest.Recv(t, "Run returns after cancel", errCh); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Run() returned %v, want context.Canceled", err)
 	}
 
-	// One request, because the hub asked for a 3s wait and we looked at 700ms.
+	// One request, because the hub asked for a ten-minute wait.
 	if n != 1 {
 		t.Fatalf("requests = %d, want exactly 1 while the retry_after is still pending", n)
-	}
-	// ~70 ticks fit in 700ms at a 10ms interval. Anything well above 1 proves
-	// scraping continued; the old blocking-sleep implementation produced
-	// exactly 1, since the single tick that failed was the only one serviced.
-	if depth < 10 {
-		t.Fatalf("buffer depth = %d after 700ms of 10ms ticks, want >= 10; "+
-			"a depth this low means Run stopped scraping while backing off", depth)
 	}
 }
 
@@ -1122,7 +1104,7 @@ func TestFlushBoundsBatchByTotalRowsNotScrapeCount(t *testing.T) {
 
 	c := newDeepBufferClient(t, srv.URL)
 	ctx := context.Background()
-	for i := 0; i < 600; i++ {
+	for i := 0; i < 60; i++ {
 		c.ScrapeOnce(ctx)
 	}
 
@@ -1350,24 +1332,21 @@ func TestRunLogsEverySuccessfulReport(t *testing.T) {
 	c := client.NewWithInterval(cfg, collectors, 5*time.Millisecond)
 
 	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
 	errCh := make(chan error, 1)
 	go func() { errCh <- c.Run(ctx) }()
 
 	// When: the ticker fires and the flush succeeds.
-	deadline := time.Now().Add(2 * time.Second)
-	for !strings.Contains(logs.String(), "reported to hub") && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
+	waittest.For(t, "a line per successful report", func() bool {
+		return strings.Contains(logs.String(), "reported to hub")
+	})
 	cancel()
-	<-errCh
+	waittest.Recv(t, "Run returns after cancel", errCh)
 
 	// Then: the cycle is logged, and the line carries what an operator needs to
 	// see at a glance -- how much went out, whether anything is still buffered
 	// behind it, and how the hub is responding.
 	logged := logs.String()
-	if !strings.Contains(logged, "reported to hub") {
-		t.Fatalf("log output = %q, want a line per successful report", logged)
-	}
 	for _, want := range []string{"samples=1", "buffer_depth=0", "latency_ms="} {
 		if !strings.Contains(logged, want) {
 			t.Errorf("log output = %q, want it to carry %s", logged, want)
@@ -1396,22 +1375,19 @@ func TestRunDoesNotLogAReportWhenTheFlushFails(t *testing.T) {
 	c := client.NewWithInterval(cfg, collectors, 5*time.Millisecond)
 
 	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
 	errCh := make(chan error, 1)
 	go func() { errCh <- c.Run(ctx) }()
 
 	// When: a tick goes by and the flush fails.
-	deadline := time.Now().Add(2 * time.Second)
-	for !strings.Contains(logs.String(), "flush failed") && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
+	waittest.For(t, "the flush-failure warning", func() bool {
+		return strings.Contains(logs.String(), "flush failed")
+	})
 	cancel()
-	<-errCh
+	waittest.Recv(t, "Run returns after cancel", errCh)
 
-	// Then: the warning is there and the success line is not.
+	// Then: the success line is not there.
 	logged := logs.String()
-	if !strings.Contains(logged, "flush failed") {
-		t.Fatalf("log output = %q, want the existing flush-failure warning", logged)
-	}
 	if strings.Contains(logged, "reported to hub") {
 		t.Errorf("log output = %q, want no success line when nothing was delivered", logged)
 	}
@@ -1439,8 +1415,9 @@ func TestRunLogsOneLinePerCycleWhileDrainingABacklog(t *testing.T) {
 		BufferWindow: 6 * time.Hour,
 		ProcRoot:     "../collector/testdata/proc1",
 	}
-	c := client.NewWithInterval(cfg,
-		[]collector.Collector{wideCollector{cores: client.MaxBatchRowsForTest / 2}}, tick)
+	var scrapes atomic.Int64
+	c := client.NewWithInterval(cfg, []collector.Collector{countingWideCollector{
+		wideCollector{cores: client.MaxBatchRowsForTest / 2}, &scrapes}}, tick)
 	ctx := context.Background()
 
 	for range 2 {
@@ -1450,9 +1427,9 @@ func TestRunLogsOneLinePerCycleWhileDrainingABacklog(t *testing.T) {
 		t.Fatalf("BufferDepth() = %d, want 2", c.BufferDepth())
 	}
 
-	// When: Run gets ONE tick. The window stops short of two ticks so a second
-	// cycle cannot contribute a line of its own.
+	// When: Run drains it.
 	runCtx, cancel := context.WithCancel(ctx)
+	t.Cleanup(cancel)
 	errCh := make(chan error, 1)
 	go func() { errCh <- c.Run(runCtx) }()
 
@@ -1460,24 +1437,31 @@ func TestRunLogsOneLinePerCycleWhileDrainingABacklog(t *testing.T) {
 	// Flush and the line is written after drain returns, so a poll that stops
 	// at BufferDepth() == 0 can read the log in the gap between the two and
 	// see no line at all.
-	deadline := time.Now().Add(2*tick - tick/5)
-	for !strings.Contains(logs.String(), "reported to hub") && time.Now().Before(deadline) {
-		time.Sleep(2 * time.Millisecond)
-	}
-	logged := logs.String()
+	waittest.For(t, "a report line", func() bool {
+		return strings.Contains(logs.String(), "reported to hub")
+	})
 	requests := rec.count()
 	cancel()
-	<-errCh
+	waittest.Recv(t, "Run returns after cancel", errCh)
+	logged := logs.String()
 
-	// Then: three POSTs, one line, and the line counts all three scrapes.
+	// Then: three POSTs, one line, and the line counts all three scrapes. A
+	// stall before the cancel may let further cycles log, so the bound is one
+	// line per tick -- each tick scraped once, after the two scrapes above.
 	if requests < 3 {
 		t.Fatalf("requests = %d, want at least 3 -- one per oversized scrape", requests)
 	}
-	if got := strings.Count(logged, "reported to hub"); got != 1 {
-		t.Errorf("reported lines = %d, want exactly 1 for a backlog drained in one cycle: %q",
-			got, logged)
+	var lines []string
+	for line := range strings.Lines(logged) {
+		if strings.Contains(line, "reported to hub") {
+			lines = append(lines, line)
+		}
 	}
-	if !strings.Contains(logged, "samples=3") {
-		t.Errorf("log output = %q, want samples=3 -- the whole drain, not one batch of it", logged)
+	if ticks := int(scrapes.Load()) - 2; len(lines) > ticks {
+		t.Errorf("reported lines = %d over %d ticks, want at most one per tick: %q",
+			len(lines), ticks, logged)
+	}
+	if !strings.Contains(lines[0], "samples=3") {
+		t.Errorf("first line = %q, want samples=3 -- the whole drain, not one batch of it", lines[0])
 	}
 }

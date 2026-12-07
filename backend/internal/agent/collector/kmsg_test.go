@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/netra/internal/agent/collector"
 	netrav1 "github.com/trick77/netra/internal/shared/gen/netra/v1"
 )
@@ -643,11 +645,7 @@ func TestKmsgDrainEndsWhenEveryReadIsAGap(t *testing.T) {
 		}
 	}()
 
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatalf("Collect did not return after %d gap reads: the drain is spinning", src.reads)
-	}
+	waittest.Done(t, "the drain ends although every read is a gap", done)
 }
 
 // Past the per-scrape cap, records are HELD, not dropped.

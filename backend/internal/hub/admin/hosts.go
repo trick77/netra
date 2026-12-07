@@ -315,6 +315,9 @@ const deleteAttempts = 3
 // land inside the same lock window that produced the deadlock.
 const deleteRetryBackoff = 50 * time.Millisecond
 
+// retrySleep is a seam so a test can count the backoffs without timing them.
+var retrySleep = run.Sleep
+
 // retryOnDeadlock runs fn, re-attempting it while Postgres reports a deadlock.
 //
 // ONLY SQLSTATE 40P01. A deadlock is the one failure the database itself
@@ -342,7 +345,7 @@ func retryOnDeadlock(ctx context.Context, fn func() error) error {
 		slog.Warn("retrying a statement Postgres deadlocked",
 			"attempt", attempt+1, "of", deleteAttempts, "err", err)
 
-		if !run.Sleep(ctx, deleteRetryBackoff) {
+		if !retrySleep(ctx, deleteRetryBackoff) {
 			return ctx.Err()
 		}
 	}

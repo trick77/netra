@@ -30,6 +30,10 @@ export default defineConfig({
     // Dates render in the operator's zone; the expectations are written for
     // Zurich, so the suite pins it rather than following the machine's.
     env: { TZ: "Europe/Zurich" },
+    // Above asyncUtilTimeout (src/test/setup.ts), so a wait that hangs fails
+    // with its own message.
+    testTimeout: 60_000,
+    hookTimeout: 60_000,
     coverage: {
       provider: "v8",
       // lcov feeds ship's coverage gates (ship.yaml ui.lcov); text-summary is

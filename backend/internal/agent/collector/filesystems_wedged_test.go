@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/netra/internal/agent/collector"
 )
 
@@ -49,7 +51,7 @@ func TestFilesystemsAbandonsAWedgedMountpoint(t *testing.T) {
 			"/run":         {Total: 500, Free: 250, Used: 250, DeviceID: 3},
 			"/mnt/my disk": {Total: 300, Free: 100, Used: 200, DeviceID: 4},
 		}, &calls))
-	testee.SetStatfsTimeoutForTest(50 * time.Millisecond)
+	testee.SetStatfsTimeoutForTest(500 * time.Millisecond)
 
 	done := make(chan struct{})
 	go func() {
@@ -70,11 +72,7 @@ func TestFilesystemsAbandonsAWedgedMountpoint(t *testing.T) {
 		}
 	}()
 
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("Collect never returned; a wedged statfs is still stalling the scrape")
-	}
+	waittest.Done(t, "Collect returns despite a wedged statfs", done)
 }
 
 // The abandoned goroutine must be paid for once, not once per scrape.

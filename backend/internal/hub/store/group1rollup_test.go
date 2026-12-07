@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/netra/internal/hub/store"
 )
@@ -419,21 +420,22 @@ func refreshAggregateRange(t *testing.T, s *store.Store, view, from, to string) 
 	sql := fmt.Sprintf(`CALL refresh_continuous_aggregate('%s',
 		(%s)::timestamptz, (%s)::timestamptz)`, view, from, to)
 
-	var lastErr error
-	for attempt := 1; attempt <= 5; attempt++ {
+	deadline := time.Now().Add(waittest.HangGuard)
+	for {
 		_, err := s.Pool().Exec(context.Background(), sql)
 		if err == nil {
 			return
 		}
-		lastErr = err
 
 		var pgErr *pgconn.PgError
 		if !errors.As(err, &pgErr) || pgErr.Code != concurrentRefreshSQLState {
 			t.Fatalf("refresh %s: %v", view, err)
 		}
-		time.Sleep(time.Duration(attempt) * 100 * time.Millisecond)
+		if time.Now().After(deadline) {
+			t.Fatalf("refresh %s: still colliding after %s: %v", view, waittest.HangGuard, err)
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
-	t.Fatalf("refresh %s: still colliding after 5 attempts: %v", view, lastErr)
 }
 
 // assertTier reads one aggregated column for one series across every bucket

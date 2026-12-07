@@ -3,8 +3,13 @@ package collector_test
 import (
 	"context"
 	"os/exec"
+	"strconv"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
+
+	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/netra/internal/agent/collector"
 )
@@ -26,39 +31,34 @@ func TestCommandWithWaitDelayReturnsWhileAPipeIsStillHeld(t *testing.T) {
 		t.Skip("sh is unavailable")
 	}
 
-	const script = "sleep 10 & echo scanned"
+	// The sleep outlasts waittest.HangGuard, so a call that waits it out fails
+	// the wait below. Its PID is printed so the test can end it.
+	const script = "sleep 60 & echo $!"
 
-	run := func(delay time.Duration) time.Duration {
-		t.Helper()
+	// The guard itself: the call returns while a grandchild still holds the
+	// pipe, rather than waiting out the sleep.
+	done := make(chan []byte, 1)
+	go func() {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 
 		cmd := exec.CommandContext(ctx, "sh", "-c", script)
-		cmd.WaitDelay = delay
-
-		start := time.Now()
+		cmd.WaitDelay = 500 * time.Millisecond
 		out, _ := cmd.Output()
-		elapsed := time.Since(start)
+		done <- out
+	}()
 
-		if delay > 0 && len(out) == 0 {
-			t.Error("output was lost; WaitDelay must still deliver what the child wrote")
-		}
-		return elapsed
+	out := waittest.Recv(t, "Output returns while the pipe is held", done)
+	pid, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil {
+		t.Fatalf("output = %q, want the sleep's PID; WaitDelay must still deliver what the child wrote", out)
 	}
-
-	// The guard itself: the call returns while a grandchild still holds the
-	// pipe, rather than waiting the full ten seconds.
-	done := make(chan time.Duration, 1)
-	go func() { done <- run(500 * time.Millisecond) }()
-
-	select {
-	case elapsed := <-done:
-		if elapsed > 5*time.Second {
-			t.Errorf("Output took %s; WaitDelay did not bound the wait", elapsed)
+	t.Cleanup(func() {
+		// A sleep already gone held no pipe, and the test proved nothing.
+		if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+			t.Errorf("kill sleep %d: %v", pid, err)
 		}
-	case <-time.After(8 * time.Second):
-		t.Fatal("Output never returned; the child's held pipe is still unbounded")
-	}
+	})
 }
 
 // SystemSmartctl must carry the delay, not merely be capable of it.
@@ -76,9 +76,5 @@ func TestSystemSmartctlReturnsOnACancelledContext(t *testing.T) {
 		_, _ = collector.SystemSmartctl(ctx, "--json", "--scan")
 	}()
 
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("SystemSmartctl did not return on a cancelled context")
-	}
+	waittest.Done(t, "SystemSmartctl returns on a cancelled context", done)
 }

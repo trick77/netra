@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
 	tknotify "github.com/trick77/toolkit/notify"
 
 	"github.com/trick77/netra/internal/hub/notify"
@@ -578,9 +579,5 @@ func TestRunStopsWithContext(t *testing.T) {
 	cancel()
 	done := make(chan struct{})
 	go func() { n.Run(ctx); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("Run did not return after cancel")
-	}
+	waittest.Done(t, "Run returns after cancel", done)
 }

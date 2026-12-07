@@ -1,4 +1,9 @@
 import "@testing-library/jest-dom/vitest";
+import { configure } from "@testing-library/react";
+
+// A hang guard, not a performance limit: a wait ends as soon as its condition
+// holds. Must stay below testTimeout (vite.config.ts).
+configure({ asyncUtilTimeout: 30_000 });
 
 // Node >= 24 ships a global Web Storage implementation that jsdom's own
 // window.localStorage gets shadowed by before this file even runs (both

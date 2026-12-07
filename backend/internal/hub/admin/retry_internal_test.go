@@ -15,6 +15,20 @@ func deadlockErr() error {
 	return &pgconn.PgError{Code: pgDeadlockDetected, Message: "deadlock detected"}
 }
 
+// fakeRetrySleep replaces the backoff with one that never waits, and returns
+// the context each backoff was given.
+func fakeRetrySleep(t *testing.T) *[]context.Context {
+	t.Helper()
+	var sleeps []context.Context
+	prev := retrySleep
+	retrySleep = func(ctx context.Context, _ time.Duration) bool {
+		sleeps = append(sleeps, ctx)
+		return ctx.Err() == nil
+	}
+	t.Cleanup(func() { retrySleep = prev })
+	return &sleeps
+}
+
 // A deadlocked statement must be retried, because the database has already
 // rolled it back and says so.
 //
@@ -97,6 +111,7 @@ func TestRetryOnDeadlockGivesUpAndReportsTheDeadlock(t *testing.T) {
 func TestRetryOnDeadlockStopsWhenTheContextIsCancelled(t *testing.T) {
 	// Given a request that is cancelled while the statement is deadlocking.
 	ctx, cancel := context.WithCancel(context.Background())
+	sleeps := fakeRetrySleep(t)
 	calls := 0
 	fn := func() error {
 		calls++
@@ -105,18 +120,19 @@ func TestRetryOnDeadlockStopsWhenTheContextIsCancelled(t *testing.T) {
 	}
 
 	// When it is run under the retry.
-	start := time.Now()
 	err := retryOnDeadlock(ctx, fn)
 
-	// Then it returned the cancellation without waiting out the backoff.
+	// Then it returned the cancellation: the one backoff it entered was handed
+	// the request's context, which ends it at once.
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("err = %v, want context.Canceled", err)
 	}
 	if calls != 1 {
 		t.Errorf("calls = %d, want 1", calls)
 	}
-	if elapsed := time.Since(start); elapsed >= deleteRetryBackoff {
-		t.Errorf("waited %v; a cancelled request must not sleep out the backoff", elapsed)
+	if len(*sleeps) != 1 || (*sleeps)[0] != ctx {
+		t.Errorf("backed off %d times, want once on the request's context; "+
+			"a cancelled request must not sleep out the backoff", len(*sleeps))
 	}
 }
 
@@ -156,16 +172,15 @@ func TestRetryOnDeadlockReportsTheDeadlockEvenIfCancelledAfterTheLastAttempt(t *
 // there is nothing left to retry, so the call returns immediately.
 func TestRetryOnDeadlockDoesNotBackOffAfterTheLastAttempt(t *testing.T) {
 	// Given a statement that always deadlocks.
+	sleeps := fakeRetrySleep(t)
 	fn := func() error { return deadlockErr() }
 
 	// When it is run under the retry.
-	start := time.Now()
 	_ = retryOnDeadlock(context.Background(), fn)
 
 	// Then it slept between attempts, but not after the final one.
-	elapsed := time.Since(start)
-	if max := time.Duration(deleteAttempts-1) * deleteRetryBackoff; elapsed >= max+deleteRetryBackoff {
-		t.Errorf("took %v, want under %v -- the last attempt must not be followed by a backoff",
-			elapsed, max+deleteRetryBackoff)
+	if got := len(*sleeps); got != deleteAttempts-1 {
+		t.Errorf("backed off %d times, want %d -- the last attempt must not be followed by a backoff",
+			got, deleteAttempts-1)
 	}
 }
