@@ -261,3 +261,85 @@ describe("a CPU temperature judged under load", () => {
     ).toBe("coretemp/Package id 0 is 96 C — under load, past the 95 C ceiling");
   });
 });
+
+// A load judged on the part CPU in use does not explain leads with the raw
+// load5, then the judged part with its own normal in brackets, as the notifier
+// words it. Without `load` the detail is a raw-load5 reading and reads as it
+// always did.
+describe("a load judged on its unexplained part", () => {
+  it("names the raw load, the unexplained part and the normal", () => {
+    expect(
+      sentence([
+        deviationRow("load", {
+          value: 19,
+          load: 20,
+          explained: 1,
+          normal: 2,
+          hour: 13,
+          source: "baseline",
+        }),
+      ]),
+    ).toBe("is 20 — 19 not explained by CPU (normally under 2 at this hour)");
+  });
+
+  // Severity is judged on the smoothed value; the instantaneous one can sit
+  // far below it on a row that is still open.
+  it("prints the smoothed part severity was judged on", () => {
+    expect(
+      sentence([
+        deviationRow("load", {
+          value: 18,
+          smoothed: 19,
+          load: 20,
+          explained: 2,
+          normal: 2,
+          hour: 13,
+        }),
+      ]),
+    ).toBe("is 20 — 19 not explained by CPU (normally under 2 at this hour)");
+  });
+
+  it("never prints more unexplained than the load itself", () => {
+    expect(
+      sentence([
+        deviationRow("load", {
+          value: 0,
+          smoothed: 9,
+          load: 7,
+          explained: 7,
+          normal: 2,
+        }),
+      ]),
+    ).toBe("is 7 — 7 not explained by CPU (normally under 2)");
+  });
+
+  it("drops the normal clause when the detail has none", () => {
+    expect(
+      sentence([
+        deviationRow("load", { value: 18.6, load: 20, explained: 1.4 }),
+      ]),
+    ).toBe("is 20 — 18.6 not explained by CPU");
+  });
+
+  it("keeps the md arrays at work", () => {
+    expect(
+      sentence([
+        deviationRow("load", {
+          value: 19,
+          load: 20,
+          explained: 1,
+          normal: 2,
+          md_sync: ["md1 check"],
+        }),
+      ]),
+    ).toBe(
+      "is 20 — 19 not explained by CPU (normally under 2); md1 check running",
+    );
+  });
+
+  it("reads a raw-load5 detail as before", () => {
+    expect(sentence([deviationRow("load", { value: 6, normal: 2 })])).toBe(
+      "is 6 — normally under 2",
+    );
+  });
+});

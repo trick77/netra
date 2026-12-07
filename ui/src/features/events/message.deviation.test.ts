@@ -1,10 +1,11 @@
 // The deviation kinds in the event log.
 //
-// The detail shapes here are the real ones: judgeDeviation builds them in
-// internal/hub/store/deviationscan.go and insertConditionEvent carries them
-// into the events table verbatim. A fixture that invented its own keys would
-// pass while the page rendered blanks -- which is the failure the note at the
-// top of message.test.ts records.
+// The detail shapes here are the real ones: JudgeDeviation builds them from
+// what internal/hub/store/deviationscan.go reads, and withReading
+// (store/conditions.go) copies the keys rendered here into the opened and
+// escalated events. A fixture that invented its own keys would pass while the
+// page rendered blanks -- which is the failure the note at the top of
+// message.test.ts records.
 import { describe, expect, it } from "vitest";
 import type { Event } from "../../lib/api";
 import { CONDITION_EVENT_TYPES, KNOWN_EVENT_TYPES, messageOf } from "./message";
@@ -193,5 +194,157 @@ describe("messageOf, a CPU temperature judged under load", () => {
     ).toBe(
       "Temperature above normal — coretemp/Package id 0 — 96 C under load, past the 95 C ceiling",
     );
+  });
+});
+
+// A load judged on the part CPU in use does not explain leads with the raw
+// load5, then the judged part with its own normal in brackets, as the notifier
+// words it. Without `load` the detail is a raw-load5 reading and reads as it
+// always did.
+describe("messageOf, a load judged on its unexplained part", () => {
+  it("names the raw load, the unexplained part and the normal", () => {
+    expect(
+      messageOf(
+        deviation("load", {
+          transition: "opened",
+          value: 19,
+          load: 20,
+          explained: 1,
+          normal: 2,
+          hour: 13,
+          source: "baseline",
+        }),
+      ),
+    ).toBe(
+      "Load above normal — 20, 19 not explained by CPU (normally under 2 for that hour)",
+    );
+  });
+
+  // Severity is judged on the smoothed value, which the event carries.
+  it("prints the smoothed part severity was judged on", () => {
+    expect(
+      messageOf(
+        deviation("load", {
+          transition: "opened",
+          value: 18,
+          smoothed: 19,
+          load: 20,
+          explained: 2,
+          normal: 2,
+          hour: 13,
+        }),
+      ),
+    ).toBe(
+      "Load above normal — 20, 19 not explained by CPU (normally under 2 for that hour)",
+    );
+  });
+
+  it("never prints more unexplained than the load itself", () => {
+    expect(
+      messageOf(
+        deviation("load", {
+          transition: "opened",
+          value: 0,
+          smoothed: 9,
+          load: 7,
+          explained: 7,
+          normal: 2,
+        }),
+      ),
+    ).toBe("Load above normal — 7, 7 not explained by CPU (normally under 2)");
+  });
+
+  it("drops the normal clause when the detail has none, and keeps md_sync", () => {
+    expect(
+      messageOf(
+        deviation("load", {
+          transition: "opened",
+          value: 18.6,
+          load: 20,
+          explained: 1.4,
+          md_sync: ["md1 check"],
+        }),
+      ),
+    ).toBe(
+      "Load above normal (md1 check running) — 20, 18.6 not explained by CPU",
+    );
+  });
+
+  it("reads a raw-load5 detail as before", () => {
+    expect(
+      messageOf(
+        deviation("load", {
+          transition: "opened",
+          value: 6,
+          normal: 2,
+          source: "baseline",
+        }),
+      ),
+    ).toBe("Load above normal — 6, against a normal under 2");
+  });
+});
+
+// An escalation says what it worsened to, when the event carries the reading
+// of that moment; without one the sentence is as it always was.
+describe("messageOf, an escalated deviation", () => {
+  it("appends the load reading", () => {
+    expect(
+      messageOf(
+        deviation("load", {
+          transition: "escalated",
+          from: "warning",
+          value: 30,
+          load: 34,
+          explained: 4,
+          normal: 2,
+          hour: 13,
+          source: "baseline",
+        }),
+      ),
+    ).toBe(
+      "Load above normal worsened from warning — 34, 30 not explained by CPU (normally under 2 for that hour)",
+    );
+  });
+
+  it("appends a busy temperature's line", () => {
+    expect(
+      messageOf({
+        ...deviation(
+          "temperature",
+          {
+            transition: "escalated",
+            from: "warning",
+            severity: "critical",
+            unit: "C",
+            busy: true,
+            value: 101,
+            warn: 80,
+            crit: 100,
+            source: "device",
+          },
+          "coretemp/Package id 0",
+        ),
+        severity: "critical",
+      }),
+    ).toBe(
+      "Temperature above normal — coretemp/Package id 0 worsened from warning — 101 C under load, past its 100 C limit",
+    );
+  });
+
+  it("is unchanged without a reading", () => {
+    expect(
+      messageOf(
+        deviation("load", { transition: "escalated", from: "warning" }),
+      ),
+    ).toBe("Load above normal worsened from warning");
+    expect(
+      messageOf(
+        deviation(
+          "temperature",
+          { transition: "escalated", from: "warning" },
+          "drivetemp/sda",
+        ),
+      ),
+    ).toBe("Temperature above normal — drivetemp/sda worsened from warning");
   });
 });

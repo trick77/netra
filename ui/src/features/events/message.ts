@@ -514,15 +514,19 @@ function conditionMessage(
   // On the name, so the opening and the worsening rows both carry it.
   const md = mdSyncNote(f);
   const named = md === "" ? base : `${base} (${md})`;
+  // The deviation reading of that moment, which opened and escalated events
+  // both carry (withReading in store/conditions.go); "" for the other kinds.
+  const clause = readingClause(type, f, severity);
 
   // Getting WORSE is its own transition, and it has to read as one. The hub
   // writes it when a condition's severity rises -- a disk that opened at 91%
   // and reached 97% -- and without a sentence of its own it would print
   // identically to the row that opened it hours earlier, which is the silence
-  // this event was added to end.
+  // this event was added to end. A deviation says what it worsened to.
   if (text(f, "transition") === "escalated") {
     const from = text(f, "from");
-    return from ? `${named} worsened from ${from}` : `${named} worsened`;
+    const head = from ? `${named} worsened from ${from}` : `${named} worsened`;
+    return clause === "" ? head : `${head} — ${clause}`;
   }
 
   if (text(f, "transition") === "cleared") {
@@ -540,6 +544,16 @@ function conditionMessage(
     return open ? `${named} ${how} after ${open}` : `${named} ${how}`;
   }
 
+  return clause === "" ? named : `${named} — ${clause}`;
+}
+
+/** A deviation event's reading and what it was judged against, "" when the
+ * detail carries no reading. */
+function readingClause(
+  type: string,
+  f: Record<string, unknown>,
+  severity: string,
+): string {
   // A deviation NAMES ITS NUMBERS, where the five older kinds do not, and the
   // difference is not inconsistency.
   //
@@ -557,7 +571,7 @@ function conditionMessage(
   // line it crossed and never a normal.
   if (value !== "" && f["busy"] === true) {
     const crossed = busyCrossed(f, text(f, "severity") || severity);
-    return `${named} — ${value} under load${crossed === "" ? "" : `, ${crossed}`}`;
+    return `${value} under load${crossed === "" ? "" : `, ${crossed}`}`;
   }
   if (value !== "") {
     // `normal` first, then `p99`, because the event log is HISTORY and the key
@@ -580,17 +594,46 @@ function conditionMessage(
     // needs to say why. Only when the detail carries an hour -- an event
     // written under the single-average design has none and must not claim one.
     const hourly = text(f, "hour") === "" ? "" : " for that hour";
+    // A load judged on the part CPU in use does not explain
+    // (conditions.UnexplainedLoad) leads with the raw load5 a reader knows
+    // from `uptime`, then the judged part with its own normal, as the
+    // notifier does.
+    const judged = type === "load" ? judgedLoad(f) : null;
+    if (judged !== null) {
+      const shown = `${judged.load}, ${judged.unexplained} not explained by CPU`;
+      return normal === ""
+        ? shown
+        : `${shown} (normally under ${normal}${hourly})`;
+    }
     const against =
       text(f, "source") === "device"
         ? `its own limit of ${reading(f, "crit")}`
         : normal === ""
           ? ""
           : `a normal under ${normal}${hourly}`;
-    if (against === "") return `${named} — ${value}`;
-    return `${named} — ${value}, against ${against}`;
+    if (against === "") return value;
+    return `${value}, against ${against}`;
   }
 
-  return named;
+  return "";
+}
+
+/** A load detail's raw load5 and its judged unexplained part, as printed:
+ * the judged part is `smoothed`, which severity is judged on, else `value`,
+ * and never more than load5 itself. null without a `load` or a reading. */
+function judgedLoad(
+  f: Record<string, unknown>,
+): { load: string; unexplained: string } | null {
+  const finite = (v: unknown): v is number =>
+    typeof v === "number" && Number.isFinite(v);
+  const load = f["load"];
+  if (!finite(load)) return null;
+  const part = finite(f["smoothed"]) ? f["smoothed"] : f["value"];
+  if (!finite(part)) return null;
+  return {
+    load: reading({ load }, "load"),
+    unexplained: reading({ part: Math.min(part, load) }, "part"),
+  };
 }
 
 /** The line a reading judged under load crossed: "above its 80 C max" for a
