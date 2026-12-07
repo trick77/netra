@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -1112,3 +1113,144 @@ func onsetOf(t *testing.T, detail []byte) (time.Time, bool) {
 }
 
 func ptrFinding(f conditions.Finding) *conditions.Finding { return &f }
+
+// eventDetail is the decoded detail of a host's one event of this type and
+// transition.
+func eventDetail(ctx context.Context, t *testing.T, s *store.Store,
+	host int32, typ, transition string) map[string]any {
+	t.Helper()
+	var raw []byte
+	if err := s.Pool().QueryRow(ctx, `
+		SELECT detail FROM events
+		 WHERE host_id = $1 AND type = $2 AND detail ->> 'transition' = $3`,
+		host, typ, transition).Scan(&raw); err != nil {
+		t.Fatalf("read %s %s event: %v", typ, transition, err)
+	}
+	var d map[string]any
+	if err := json.Unmarshal(raw, &d); err != nil {
+		t.Fatalf("%s event detail: %v", transition, err)
+	}
+	return d
+}
+
+// A load's opening and worsening events carry the reading of that moment --
+// the unexplained part, the smoothed value severity was judged on, the raw
+// load5 and the cores that explained the rest -- so the log can say "20, 19
+// not explained by CPU (normally under 2 for that hour)" after the row has
+// moved on. The escalation carries its own pass's reading.
+func TestIntegrationALoadEventCarriesItsReading(t *testing.T) {
+	ctx, s := condCtx(t)
+	host := newHost(ctx, t, s, "cond-load-reading")
+	at := time.Now().UTC().Truncate(time.Second)
+	k := conditions.Key{HostID: host, Kind: conditions.KindLoad}
+
+	f := conditions.Finding{
+		Key: k, Severity: conditions.SeverityWarning, OpenedTS: at.Add(-10 * time.Minute),
+		Detail: map[string]any{"value": 19.0, "smoothed": 18.8, "normal": 2.0,
+			"warn": 3.0, "crit": 4.0, "source": conditions.SourceBaseline, "hour": 12,
+			"span_days": 9, "measured_ts": at.Format(time.RFC3339),
+			"load": 20.0, "explained": 1.0, "md_sync": []string{"md1 check"}},
+	}
+	if err := s.ApplyConditions(ctx, []conditions.Action{{Open: &f}}, at); err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	open, err := s.OpenConditions(ctx)
+	if err != nil || len(open) != 1 {
+		t.Fatalf("open conditions = %+v, %v", open, err)
+	}
+	worse := at.Add(time.Minute)
+	if err := s.ApplyConditions(ctx, []conditions.Action{{Update: &conditions.Update{
+		ID: open[0].ID, Key: k,
+		Severity: conditions.SeverityCritical, PrevSeverity: conditions.SeverityWarning,
+		Detail: map[string]any{"value": 28.6, "smoothed": 28.4, "normal": 2.0,
+			"warn": 3.0, "crit": 4.0, "source": conditions.SourceBaseline, "hour": 12,
+			"load": 30.0, "explained": 1.4},
+	}}}, worse); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+
+	opened := eventDetail(ctx, t, s, host, conditions.KindLoad, "opened")
+	for key, want := range map[string]any{
+		"transition": "opened", "severity": conditions.SeverityWarning,
+		"value": 19.0, "smoothed": 18.8, "normal": 2.0, "warn": 3.0, "crit": 4.0,
+		"source": conditions.SourceBaseline, "hour": 12.0,
+		"load": 20.0, "explained": 1.0,
+	} {
+		if opened[key] != want {
+			t.Errorf("opened event %s = %v, want %v", key, opened[key], want)
+		}
+	}
+	if md, _ := opened["md_sync"].([]any); len(md) != 1 || md[0] != "md1 check" {
+		t.Errorf("opened event md_sync = %v, want [md1 check]", opened["md_sync"])
+	}
+	for _, key := range []string{"span_days", "measured_ts", "busy", "threads"} {
+		if _, ok := opened[key]; ok {
+			t.Errorf("opened event carries %s", key)
+		}
+	}
+
+	escalated := eventDetail(ctx, t, s, host, conditions.KindLoad, "escalated")
+	for key, want := range map[string]any{
+		"transition": "escalated", "severity": conditions.SeverityCritical,
+		"from": conditions.SeverityWarning, "value": 28.6, "smoothed": 28.4, "load": 30.0,
+		"explained": 1.4, "crit": 4.0,
+	} {
+		if escalated[key] != want {
+			t.Errorf("escalated event %s = %v, want %v", key, escalated[key], want)
+		}
+	}
+}
+
+// A load judged on raw load5 -- no thread count or no CPU sample -- opens with
+// the reading and the hour's normal, and no load or explained.
+func TestIntegrationAnIdleLoadEventCarriesItsNormal(t *testing.T) {
+	ctx, s := condCtx(t)
+	host := newHost(ctx, t, s, "cond-load-raw")
+	at := time.Now().UTC().Truncate(time.Second)
+	f := conditions.Finding{
+		Key:      conditions.Key{HostID: host, Kind: conditions.KindLoad},
+		Severity: conditions.SeverityWarning, OpenedTS: at.Add(-10 * time.Minute),
+		Detail: map[string]any{"value": 6.0, "normal": 2.0, "warn": 3.0, "crit": 4.0,
+			"source": conditions.SourceBaseline, "hour": 12},
+	}
+	if err := s.ApplyConditions(ctx, []conditions.Action{{Open: &f}}, at); err != nil {
+		t.Fatalf("open: %v", err)
+	}
+
+	d := eventDetail(ctx, t, s, host, conditions.KindLoad, "opened")
+	if d["value"] != 6.0 || d["normal"] != 2.0 || d["hour"] != 12.0 ||
+		d["source"] != conditions.SourceBaseline {
+		t.Errorf("opened event = %v, want value 6, normal 2, hour 12, source baseline", d)
+	}
+	for _, key := range []string{"busy", "load", "explained"} {
+		if _, ok := d[key]; ok {
+			t.Errorf("a raw-load5 opening carries %s: %v", key, d)
+		}
+	}
+}
+
+// The other kinds render from their own event keys: a disk finding's detail,
+// even one carrying keys a deviation reading uses, stays off its event.
+func TestIntegrationADiskEventCarriesNoFindingDetail(t *testing.T) {
+	ctx, s := condCtx(t)
+	host := newHost(ctx, t, s, "cond-disk-plain")
+	at := time.Now().UTC().Truncate(time.Second)
+	onset := at.Add(-time.Hour)
+	f := openFinding(diskKey(host, "root"), conditions.SeverityWarning, onset)
+	f.Detail["value"] = 97.0
+	f.Detail["unit"] = "%"
+	if err := s.ApplyConditions(ctx, []conditions.Action{{Open: &f}}, at); err != nil {
+		t.Fatalf("open: %v", err)
+	}
+
+	got := eventDetail(ctx, t, s, host, conditions.KindDisk, "opened")
+	want := map[string]any{
+		"transition":      "opened",
+		"severity":        conditions.SeverityWarning,
+		"opened_ts":       onset.Format(time.RFC3339),
+		"opened_at_least": false,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("disk opened event = %v, want exactly %v", got, want)
+	}
+}
