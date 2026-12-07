@@ -39,7 +39,9 @@ describe("usePoll", () => {
     const fn = vi.fn().mockResolvedValue("ok");
     render(<Probe fn={fn} />);
 
-    await waitFor(() => expect(fn).toHaveBeenCalledTimes(1));
+    // Not waitFor: it outlasts the interval, so the first tick would pass for
+    // the immediate fetch.
+    expect(fn).toHaveBeenCalledTimes(1);
     await act(async () => {
       vi.advanceTimersByTime(2000);
     });
@@ -73,7 +75,8 @@ describe("usePoll", () => {
 
     await act(async () => setHidden(false));
 
-    await waitFor(() => expect(fn).toHaveBeenCalledTimes(2));
+    // Not waitFor: the next tick would pass for the immediate refresh.
+    expect(fn).toHaveBeenCalledTimes(2);
   });
 
   // A chart that empties itself because one poll timed out says the host

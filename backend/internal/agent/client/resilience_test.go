@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/netra/internal/agent/client"
 	"github.com/trick77/netra/internal/agent/collector"
 	"github.com/trick77/netra/internal/agent/config"
@@ -94,24 +96,16 @@ func TestWedgedCollectorTimesOutRatherThanStallingTheScrape(t *testing.T) {
 		collector.NewMemory("../collector/testdata/proc1"),
 		blocker,
 	})
-	c.SetScrapeTimeoutForTest(150 * time.Millisecond)
+	// Long enough that a stalled machine does not cut the memory collector too.
+	c.SetScrapeTimeoutForTest(2 * time.Second)
 
 	done := make(chan *netrav1.HostSample, 1)
 	go func() { done <- c.ScrapeOnce(context.Background()) }()
 
-	var host *netrav1.HostSample
-	select {
-	case host = <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("ScrapeOnce did not return; the scrape deadline is not bounding the loop")
-	}
+	host := waittest.Recv(t, "ScrapeOnce returns at the scrape deadline", done)
 
 	// The blocked call is released by the deadline, not left holding the loop.
-	select {
-	case <-blocker.released:
-	case <-time.After(2 * time.Second):
-		t.Fatal("the blocking collector was never cancelled")
-	}
+	waittest.Done(t, "the blocking collector is cancelled", blocker.released)
 
 	// The rest of the scrape still happened: a wedged collector costs its own
 	// subsystem and nothing else.
@@ -313,11 +307,7 @@ func TestWedgedCollectorDoesNotStallPrime(t *testing.T) {
 		close(done)
 	}()
 
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("Prime did not return; a wedged collector blocks agent startup")
-	}
+	waittest.Done(t, "Prime returns despite a wedged collector", done)
 }
 
 // A 503 is the opposite case and must keep its retry semantics -- the hub is

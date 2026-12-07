@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
 	"github.com/trick77/toolkit/notify"
 
 	"github.com/trick77/netra/internal/hub/httpapi"
@@ -147,7 +148,7 @@ func TestNotifyTestOneAtATime(t *testing.T) {
 		body, err := io.ReadAll(resp.Body)
 		first <- answer{resp.StatusCode, body, err}
 	}()
-	<-arrived
+	waittest.Done(t, "the first send reaches the channel", arrived)
 
 	code, body := postEmpty(t, srv.URL+"/api/v1/notify/test")
 	if code != http.StatusConflict || !strings.Contains(string(body), "still being sent") {
@@ -155,11 +156,11 @@ func TestNotifyTestOneAtATime(t *testing.T) {
 	}
 
 	release <- struct{}{}
-	if a := <-first; a.err != nil || a.code != http.StatusOK || !strings.Contains(string(a.body), `"ok":true`) {
+	if a := waittest.Recv(t, "the first test is answered", first); a.err != nil || a.code != http.StatusOK || !strings.Contains(string(a.body), `"ok":true`) {
 		t.Fatalf("first test: %d %s %v, want 200 ok", a.code, a.body, a.err)
 	}
 	go func() { <-arrived; release <- struct{}{} }()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(waittest.HangGuard)
 	for {
 		code, body = postEmpty(t, srv.URL+"/api/v1/notify/test")
 		if code == http.StatusOK {
@@ -182,7 +183,7 @@ func TestNotifyTestTimeoutCancelsTheSend(t *testing.T) {
 		select {
 		case <-r.Context().Done():
 			cancelled <- struct{}{}
-		case <-time.After(10 * time.Second):
+		case <-time.After(waittest.HangGuard):
 		}
 	}))
 	defer hang.Close()
@@ -191,19 +192,17 @@ func TestNotifyTestTimeoutCancelsTheSend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	channels.SetTimeout(100 * time.Millisecond)
+	// The send has to reach the server before this fires, or there is no
+	// request for the server to see cancelled.
+	channels.SetTimeout(time.Second)
 	srv := notifyAPI(t, channels)
 
 	code, body := postEmpty(t, srv.URL+"/api/v1/notify/test")
-	if code != http.StatusOK || !strings.Contains(string(body), "timed out after 100ms") {
+	if code != http.StatusOK || !strings.Contains(string(body), "timed out after 1s") {
 		t.Fatalf("first test: %d %s, want 200 reporting the timeout", code, body)
 	}
-	select {
-	case <-cancelled:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the timed-out send was never cancelled")
-	}
-	deadline := time.Now().Add(5 * time.Second)
+	waittest.Done(t, "the timed-out send is cancelled", cancelled)
+	deadline := time.Now().Add(waittest.HangGuard)
 	for {
 		code, body := postEmpty(t, srv.URL+"/api/v1/notify/test")
 		if code == http.StatusOK {
@@ -232,7 +231,7 @@ func TestNotifyTestClientGoneCancelsTheSend(t *testing.T) {
 		select {
 		case <-r.Context().Done():
 			cancelled <- struct{}{}
-		case <-time.After(10 * time.Second):
+		case <-time.After(waittest.HangGuard):
 		}
 	}))
 	defer hook.Close()
@@ -244,6 +243,7 @@ func TestNotifyTestClientGoneCancelsTheSend(t *testing.T) {
 	srv := notifyAPI(t, channels)
 
 	ctx, leave := context.WithCancel(context.Background())
+	defer leave()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+"/api/v1/notify/test", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -256,18 +256,14 @@ func TestNotifyTestClientGoneCancelsTheSend(t *testing.T) {
 		}
 		gone <- err
 	}()
-	<-arrived
+	waittest.Done(t, "the send reaches the channel", arrived)
 	leave()
-	if err := <-gone; err == nil {
+	if err := waittest.Recv(t, "the client's request ends", gone); err == nil {
 		t.Fatal("the request answered although the client left")
 	}
-	select {
-	case <-cancelled:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the send outlived the client")
-	}
+	waittest.Done(t, "the send ends with the client", cancelled)
 
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(waittest.HangGuard)
 	for {
 		code, body := postEmpty(t, srv.URL+"/api/v1/notify/test")
 		if code == http.StatusOK {
@@ -287,8 +283,10 @@ func TestNotifyTestClientGoneCancelsTheSend(t *testing.T) {
 // service that ignores its cancellation.
 type stuckChannels struct{}
 
-func (stuckChannels) Labels() []string       { return []string{"channel 1 (stuck)"} }
-func (stuckChannels) Timeout() time.Duration { return 250 * time.Millisecond }
+func (stuckChannels) Labels() []string { return []string{"channel 1 (stuck)"} }
+
+// Timeout makes the cap 2s: the second test has to land inside it.
+func (stuckChannels) Timeout() time.Duration { return 500 * time.Millisecond }
 func (stuckChannels) Deliver(context.Context, string, string) ([]notify.Delivery, <-chan struct{}) {
 	return []notify.Delivery{{Channel: "channel 1 (stuck)"}}, make(chan struct{})
 }
@@ -303,7 +301,7 @@ func TestNotifyTestStuckSendReleasesAtCap(t *testing.T) {
 	if code, _ := postEmpty(t, srv.URL+"/api/v1/notify/test"); code != http.StatusConflict {
 		t.Errorf("second test before the cap: %d, want 409", code)
 	}
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(waittest.HangGuard)
 	for {
 		code, body := postEmpty(t, srv.URL+"/api/v1/notify/test")
 		if code == http.StatusOK {

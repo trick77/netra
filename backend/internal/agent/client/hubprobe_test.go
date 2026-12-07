@@ -8,9 +8,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/netra/internal/agent/client"
 	"github.com/trick77/netra/internal/agent/collector"
 	"github.com/trick77/netra/internal/agent/config"
+	netrav1 "github.com/trick77/netra/internal/shared/gen/netra/v1"
 )
 
 func probeClient(t *testing.T, hubURL string) *client.Client {
@@ -245,12 +248,8 @@ func TestHubProbeClosesEveryConnectionItOpens(t *testing.T) {
 	c := probeClient(t, "http://"+ln.Addr().String())
 	c.ScrapeOnce(context.Background())
 
-	// Three handshakes, so at least one peer close must be observed promptly.
-	select {
-	case <-closed:
-	case <-time.After(5 * time.Second):
-		t.Fatal("no connection was closed by the probe; they would accumulate for the life of the agent")
-	}
+	// Three handshakes, so at least one peer close must be observed.
+	waittest.Done(t, "the probe closes a connection", closed)
 }
 
 // The probe spends the scrape's budget, not its own on top of it. With the
@@ -267,9 +266,20 @@ func TestHubProbeStaysInsideTheScrapeDeadline(t *testing.T) {
 	})
 
 	start := time.Now()
-	c.ScrapeOnce(context.Background())
-	if elapsed := time.Since(start); elapsed > time.Second {
-		t.Errorf("scrape took %s with a 100ms scrape timeout; the probe ran outside it", elapsed)
+	done := make(chan *netrav1.HostSample, 1)
+	go func() { done <- c.ScrapeOnce(context.Background()) }()
+	host := waittest.Recv(t, "the scrape returns", done)
+
+	// A lookup without the scrape deadline runs to its own 2s timeout
+	// (hubResolveTimeout), never less. Timed, because net.Resolver does not
+	// pass the caller's deadline on to Dial.
+	if elapsed := time.Since(start); elapsed >= 2*time.Second {
+		t.Errorf("scrape took %s with a 100ms scrape timeout; the lookup ran past it", elapsed)
+	}
+	// A probe outside the scrape deadline still has budget left when the
+	// lookup gives up, and that counts as a hub failure.
+	if got := host.GetAgent().GetHubConnectFailuresTotal(); got != 0 {
+		t.Errorf("hub_connect_failures_total = %d, want 0; the probe ran outside the scrape deadline", got)
 	}
 }
 

@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/netra/internal/hub/conditions"
 )
 
@@ -239,29 +241,17 @@ func TestRunKeepsTickingAfterAFailedPass(t *testing.T) {
 	e.SetIntervalForTest(time.Millisecond)
 
 	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
 	done := make(chan struct{})
 	go func() {
 		e.Run(ctx)
 		close(done)
 	}()
 
-	deadline := time.After(2 * time.Second)
-	for store.passCount() < 3 {
-		select {
-		case <-deadline:
-			cancel()
-			<-done
-			t.Fatalf("the loop stopped after %d passes", store.passCount())
-		case <-time.After(time.Millisecond):
-		}
-	}
+	waittest.For(t, "3 passes", func() bool { return store.passCount() >= 3 })
 
 	cancel()
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("Run did not return when its context ended")
-	}
+	waittest.Done(t, "Run returns when its context ends", done)
 }
 
 // Nothing to do means no transaction at all, which is what a healthy fleet
