@@ -159,3 +159,36 @@ func TestRenderSaysUnderLoadAndTheLineCrossed(t *testing.T) {
 		t.Errorf("a busy finding printed a normal:\n%s", body)
 	}
 }
+
+// A load judged on its unexplained part says so beside the raw load5 the
+// operator will see in `uptime`, whether the detail came straight from the
+// scan or back from JSON; without `load` it reads as it always did. The
+// unexplained number is the judged one -- smoothed when the detail has it,
+// never past load5 -- and the normal is that part's.
+func TestRenderSaysTheLoadCPUDoesNotExplain(t *testing.T) {
+	conds := []notify.Condition{
+		{Kind: "load", Subject: "a", Severity: "warning", OpenedTS: t0, What: notify.Opened,
+			Detail: map[string]any{"value": 18.0, "smoothed": 19.0, "normal": 2.0,
+				"load": 20.0, "explained": 1.0}},
+		{Kind: "load", Subject: "b", Severity: "critical", OpenedTS: t0, What: notify.Opened,
+			Detail: map[string]any{"value": 18.6, "load": 20.0, "explained": 1.4,
+				"md_sync": []any{"md1 check"}}},
+		{Kind: "load", Subject: "c", Severity: "warning", OpenedTS: t0, What: notify.Opened,
+			Detail: map[string]any{"value": 20.0, "normal": 2.0,
+				"md_sync": []string{"md1 check"}}},
+		{Kind: "load", Subject: "d", Severity: "warning", OpenedTS: t0, What: notify.Opened,
+			Detail: map[string]any{"value": 0.0, "smoothed": 9.0, "normal": 2.0,
+				"load": 7.0, "explained": 7.0, "md_sync": []any{"md1 check"}}},
+	}
+	_, body := notify.Render("nas", 7, conds, nil, "", t0)
+	for _, want := range []string{
+		"Load above normal a (20, 19 not explained by CPU, normally under 2)",
+		"Load above normal b (20, 18.6 not explained by CPU; md1 check running)",
+		"Load above normal c (20, normal under 2; md1 check running)",
+		"Load above normal d (7, 7 not explained by CPU, normally under 2; md1 check running)",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("body lacks %q:\n%s", want, body)
+		}
+	}
+}

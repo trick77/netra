@@ -92,6 +92,14 @@ import (
 //
 // Disks are not gated: their heat follows their own I/O, which the CPU's load
 // says nothing about.
+//
+// LOAD IS NOT GATED; it is judged on the part of load5 that CPU in use does not
+// explain (load.go), so a job raises the CPU side as much as the load and
+// leaves nothing to judge. Hour buckets learned on raw load5 before that
+// change do not simply narrow: Var is fed (x - Slow)^2 while Slow still sits at
+// the old raw level, so the band first widens and takes several TauSlow
+// (weeks) to settle. Until then an hour that had learned a recurring job stays
+// less sensitive than the unexplained series needs.
 
 // Time constants.
 const (

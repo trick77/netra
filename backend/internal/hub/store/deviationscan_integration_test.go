@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"math"
 	"testing"
 	"time"
 
@@ -675,5 +676,216 @@ func TestIntegrationABoardSensorIgnoresLoad(t *testing.T) {
 	}
 	if _, busy := f.Detail["busy"]; busy {
 		t.Error("a board finding carries busy")
+	}
+}
+
+// loadSpike is a host with `threads` hardware threads (0: unknown) whose load5
+// idled at 0.5 on 3 % CPU for eight days, then climbed toward `load` the way
+// the kernel's 5-minute average does, on `cpu` percent, for the last forty
+// minutes -- long enough that the CPU window (LoadExplainWindow) lies inside
+// the climb and load5 has all but reached `load`. steal is cpu_steal over the
+// climb, a share of the same jiffies as cpu.
+type loadSpike struct {
+	load    float64
+	cpu     float64
+	steal   float64
+	threads int
+}
+
+// seedHostLoadSeries writes n host samples one scrape apart ENDING at `end`,
+// with load5 at load(i), cpu_total at cpu and cpu_steal at steal.
+func seedHostLoadSeries(ctx context.Context, t *testing.T, s *store.Store,
+	host int32, end time.Time, n int, load func(i int) float64, cpu, steal float64) {
+	t.Helper()
+	rows := make([][]any, 0, n)
+	for i := range n {
+		ts := end.Add(-time.Duration(n-1-i) * conditions.ScrapeInterval)
+		rows = append(rows, []any{host, ts, int32(300), load(i), cpu, steal})
+	}
+	if _, err := s.Pool().CopyFrom(ctx,
+		[]string{"host_samples"},
+		[]string{"host_id", "ts", "processes_total", "load5", "cpu_total", "cpu_steal"},
+		pgx.CopyFromRows(rows)); err != nil {
+		t.Fatalf("host_samples: %v", err)
+	}
+}
+
+// run seeds the spike, folds it, backdates the state as a host watched for a
+// month would have it (the fold reads a week back at most, and load wants more
+// than a week of watching), and scans.
+func (sp loadSpike) run(t *testing.T, name string) (conditions.Scan, conditions.Key) {
+	t.Helper()
+	ctx, s := condCtx(t)
+	host := newHost(ctx, t, s, name)
+	now := time.Now().UTC().Truncate(time.Minute)
+	seedHostCurrent(ctx, t, s, host, now)
+	if sp.threads > 0 {
+		if _, err := s.Pool().Exec(ctx,
+			`UPDATE hosts SET threads = $2 WHERE id = $1`, host, sp.threads); err != nil {
+			t.Fatalf("set threads: %v", err)
+		}
+	}
+
+	const minutes = 40
+	const idle = 0.5
+	seedHostLoadSeries(ctx, t, s, host, now.Add(-minutes*time.Minute), 8*24*60,
+		func(int) float64 { return idle }, 3, 0)
+	seedHostLoadSeries(ctx, t, s, host, now, minutes, func(i int) float64 {
+		return sp.load + (idle-sp.load)*math.Exp(-float64(i+1)/5)
+	}, sp.cpu, sp.steal)
+
+	if err := s.FoldSamples(ctx); err != nil {
+		t.Fatalf("FoldSamples: %v", err)
+	}
+	if _, err := s.Pool().Exec(ctx,
+		`UPDATE metric_ewma SET first_ts = first_ts - interval '30 days'
+		  WHERE host_id = $1 AND kind = $2`, host, conditions.KindLoad); err != nil {
+		t.Fatalf("backdate ewma: %v", err)
+	}
+	scan, err := s.ScanConditions(ctx, now, nil, hubUp)
+	if err != nil {
+		t.Fatalf("ScanConditions: %v", err)
+	}
+	return scan, conditions.Key{HostID: host, Kind: conditions.KindLoad}
+}
+
+// 7 of 16 threads busy explains a load of 7: a job, nothing left to judge.
+func TestIntegrationALoadTheCPUExplainsIsNotRaised(t *testing.T) {
+	scan, key := loadSpike{load: 7, cpu: 7.0 / 16 * 100, threads: 16}.run(t, "explained-load")
+
+	if f, bad := scan.Bad[key]; bad {
+		t.Fatalf("a load of 7 on 7 busy threads was raised: %+v", f.Detail)
+	}
+	if !scan.Seen[key] {
+		t.Errorf("not judged; unjudged=%v", scan.Unjudged[key])
+	}
+}
+
+// About one core in use does not explain a load of 20 on 16 threads: threads
+// waiting on a hung mount, raised on the 19 the CPU leaves unexplained.
+func TestIntegrationALoadTheCPUCannotExplainIsRaised(t *testing.T) {
+	scan, key := loadSpike{load: 20, cpu: 6, threads: 16}.run(t, "unexplained-load")
+
+	f, bad := scan.Bad[key]
+	if !bad {
+		t.Fatalf("a load of 20 on one busy core was not raised; unjudged=%v seen=%v",
+			scan.Unjudged[key], scan.Seen[key])
+	}
+	load, _ := f.Detail["load"].(float64)
+	explained, _ := f.Detail["explained"].(float64)
+	value, _ := f.Detail["value"].(float64)
+	if math.Abs(load-20) > 0.1 {
+		t.Errorf("detail load = %v, want about 20", f.Detail["load"])
+	}
+	if math.Abs(explained-1) > 0.1 {
+		t.Errorf("detail explained = %v, want about 1", f.Detail["explained"])
+	}
+	if math.Abs(value-19) > 0.2 {
+		t.Errorf("detail value = %v, want about 19", f.Detail["value"])
+	}
+	if _, busy := f.Detail["busy"]; busy {
+		t.Error("a load finding carries busy")
+	}
+}
+
+// With no thread count nothing explains the load: raw load5 is judged against
+// its band, as before, and the detail carries no load or explained.
+func TestIntegrationALoadWithoutAThreadCountIsJudgedRaw(t *testing.T) {
+	scan, key := loadSpike{load: 20, cpu: 95}.run(t, "raw-load")
+
+	f, bad := scan.Bad[key]
+	if !bad {
+		t.Fatalf("a load of 20 against a normal of 0.5 was not raised; unjudged=%v seen=%v",
+			scan.Unjudged[key], scan.Seen[key])
+	}
+	if value, _ := f.Detail["value"].(float64); math.Abs(value-20) > 0.1 {
+		t.Errorf("detail value = %v, want the raw load5 of about 20", f.Detail["value"])
+	}
+	for _, k := range []string{"load", "explained", "busy"} {
+		if _, ok := f.Detail[k]; ok {
+			t.Errorf("detail carries %s = %v for a host with no thread count", k, f.Detail[k])
+		}
+	}
+}
+
+// Steal is CPU the hypervisor gave elsewhere: a task waiting for it is
+// waiting, not running. 100 % cpu_total with half of it stolen explains 2 of
+// 4 threads, and the other 2 of a load of 4 are judged.
+func TestIntegrationStolenCPUDoesNotExplainLoad(t *testing.T) {
+	scan, key := loadSpike{load: 4, cpu: 100, steal: 50, threads: 4}.run(t, "stolen-load")
+
+	f, bad := scan.Bad[key]
+	if !bad {
+		t.Fatalf("a load of 4 on half-stolen CPUs was not raised; unjudged=%v seen=%v",
+			scan.Unjudged[key], scan.Seen[key])
+	}
+	if explained, _ := f.Detail["explained"].(float64); math.Abs(explained-2) > 0.1 {
+		t.Errorf("detail explained = %v, want about 2", f.Detail["explained"])
+	}
+	if value, _ := f.Detail["value"].(float64); math.Abs(value-2) > 0.2 {
+		t.Errorf("detail value = %v, want about 2 unexplained", f.Detail["value"])
+	}
+}
+
+// A host with a thread count whose newest reading has no CPU sample in the
+// window -- the first scrape after an agent start -- is neither folded nor
+// judged on raw load5: a raw 7 among unexplained readings near 0 would open a
+// condition and teach the bucket. The fold still moves past it.
+func TestIntegrationALoadWithNoCPUSideIsSkipped(t *testing.T) {
+	ctx, s := condCtx(t)
+	host := newHost(ctx, t, s, "no-cpu-load")
+	now := time.Now().UTC().Truncate(time.Minute)
+	seedHostCurrent(ctx, t, s, host, now)
+	if _, err := s.Pool().Exec(ctx,
+		`UPDATE hosts SET threads = 16 WHERE id = $1`, host); err != nil {
+		t.Fatalf("set threads: %v", err)
+	}
+
+	// A week idle, ending an hour ago: the last CPU sample lies outside the
+	// newest reading's window.
+	seedHostLoadSeries(ctx, t, s, host, now.Add(-time.Hour), 8*24*60,
+		func(int) float64 { return 0.5 }, 3, 0)
+	if err := s.FoldSamples(ctx); err != nil {
+		t.Fatalf("FoldSamples: %v", err)
+	}
+	if _, err := s.Pool().Exec(ctx,
+		`UPDATE metric_ewma SET first_ts = first_ts - interval '30 days'
+		  WHERE host_id = $1 AND kind = $2`, host, conditions.KindLoad); err != nil {
+		t.Fatalf("backdate ewma: %v", err)
+	}
+	_, before, _, ok := ewmaRow(ctx, t, s, host, conditions.KindLoad, "")
+	if !ok {
+		t.Fatal("precondition failed: the idle week left no load state")
+	}
+
+	seedHostSeries(ctx, t, s, host, now, 1, 300, 7)
+	if err := s.FoldSamples(ctx); err != nil {
+		t.Fatalf("FoldSamples: %v", err)
+	}
+	_, after, _, _ := ewmaRow(ctx, t, s, host, conditions.KindLoad, "")
+	if after != before {
+		t.Errorf("fast moved from %v to %v on a reading with no CPU side", before, after)
+	}
+	var updated time.Time
+	if err := s.Pool().QueryRow(ctx,
+		`SELECT updated_ts FROM metric_ewma WHERE host_id = $1 AND kind = $2 AND subject = ''`,
+		host, conditions.KindLoad).Scan(&updated); err != nil {
+		t.Fatalf("read updated_ts: %v", err)
+	}
+	if !updated.Equal(now) {
+		t.Errorf("updated_ts = %v, want the skipped reading's %v: the fold must move past it",
+			updated, now)
+	}
+
+	scan, err := s.ScanConditions(ctx, now, nil, hubUp)
+	if err != nil {
+		t.Fatalf("ScanConditions: %v", err)
+	}
+	key := conditions.Key{HostID: host, Kind: conditions.KindLoad}
+	if f, bad := scan.Bad[key]; bad {
+		t.Fatalf("a raw load5 of 7 with no CPU side was raised: %+v", f.Detail)
+	}
+	if scan.Seen[key] || !scan.Unjudged[key] {
+		t.Errorf("seen=%v unjudged=%v, want unjudged only", scan.Seen[key], scan.Unjudged[key])
 	}
 }
