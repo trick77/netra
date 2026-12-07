@@ -133,7 +133,7 @@ func openCondition(ctx context.Context, tx pgx.Tx, f conditions.Finding, recorde
 	//
 	// The row's opened_ts is the onset and always was. This event answers
 	// "when did netra conclude it", which is a different and also true fact.
-	return insertConditionEvent(ctx, tx, f.Key, recordedAt, f.Severity, withMdSync(map[string]any{
+	return insertConditionEvent(ctx, tx, f.Key, recordedAt, f.Severity, withReading(f.Key.Kind, map[string]any{
 		"transition": "opened",
 		"severity":   f.Severity,
 		"opened_ts":  f.OpenedTS.UTC().Format(time.RFC3339),
@@ -143,13 +143,35 @@ func openCondition(ctx context.Context, tx pgx.Tx, f conditions.Finding, recorde
 	}, f.Detail))
 }
 
-// withMdSync carries a load finding's md_sync (deviationscan.go) into the
-// transition event, so the log says which arrays were at work when the load
-// opened or worsened. The condition row keeps the live list; the event keeps
-// the one at that moment.
-func withMdSync(event, finding map[string]any) map[string]any {
-	if v, ok := finding["md_sync"]; ok {
-		event["md_sync"] = v
+// readingKeys are the deviation finding's detail keys the event log renders
+// (conditionMessage in ui/src/features/events/message.ts): the reading, the
+// line it was judged against and why, the smoothed value severity is judged
+// on, and the load's md_sync and the raw load5 and explaining cores its judged
+// value came from. span_days and measured_ts stay on the condition row.
+var readingKeys = []string{
+	"value", "smoothed", "busy", "warn", "crit", "normal", "p99", "hour",
+	"source", "unit", "md_sync", "load", "explained",
+}
+
+// withReading carries a deviation finding's reading of that moment into its
+// opened or escalated event. The condition row is refreshed on every pass, so
+// without this the log could only print the bare label once the row moved on
+// or closed. Only for the deviation kinds: the others render from their own
+// event keys, and a disk finding's detail must not leak into its log row. The
+// event's own keys win over a finding key of the same name.
+func withReading(kind string, event, finding map[string]any) map[string]any {
+	switch kind {
+	case conditions.KindTemperature, conditions.KindProcesses, conditions.KindLoad:
+	default:
+		return event
+	}
+	for _, k := range readingKeys {
+		if _, own := event[k]; own {
+			continue
+		}
+		if v, ok := finding[k]; ok {
+			event[k] = v
+		}
 	}
 	return event
 }
@@ -232,7 +254,7 @@ func updateCondition(ctx context.Context, tx pgx.Tx, u conditions.Update, now ti
 	if !severityRose(u.PrevSeverity, u.Severity) {
 		return nil
 	}
-	return insertConditionEvent(ctx, tx, u.Key, now, u.Severity, withMdSync(map[string]any{
+	return insertConditionEvent(ctx, tx, u.Key, now, u.Severity, withReading(u.Key.Kind, map[string]any{
 		"transition": "escalated",
 		"severity":   u.Severity,
 		// What it was, so a reader does not have to find the opening event to
