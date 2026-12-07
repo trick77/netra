@@ -544,7 +544,20 @@ export function deviationReading(row: ConditionRow): string | null {
   // The md arrays at work while the load is high: the reason a quiet CPU can
   // carry a high load average, said where the number is.
   const md = mdSyncNote(detail);
-  return `${deviationValue(value, unit)}${because === "" ? "" : ` — ${because}`}${md === "" ? "" : `; ${md}`}`;
+  const tail = md === "" ? "" : `; ${md}`;
+  // A load judged on the part CPU in use does not explain
+  // (conditions.UnexplainedLoad) leads with the raw load5 a reader knows from
+  // `uptime`, then the judged part with its own normal, as the notifier does.
+  // The judged part is `smoothed`, which severity is judged on -- the
+  // instantaneous value can sit far below it on an open row -- and never more
+  // than load5 itself.
+  const load = row.kind === "load" ? num(detail.load) : null;
+  if (load !== null) {
+    const part = Math.min(num(detail.smoothed) ?? value, load);
+    const judged = `${deviationValue(part, unit)} not explained by CPU`;
+    return `${deviationValue(load, unit)} — ${judged}${because === "" ? "" : ` (${because})`}${tail}`;
+  }
+  return `${deviationValue(value, unit)}${because === "" ? "" : ` — ${because}`}${tail}`;
 }
 
 /** "under load, above its 80 C max", "under load, past its 100 C limit" or
