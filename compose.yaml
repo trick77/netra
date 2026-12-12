@@ -130,6 +130,8 @@ services:
       traefik.http.middlewares.netra-compress.compress: "true"
       traefik.http.routers.netra.middlewares: netra-compress
       traefik.http.services.netra.loadbalancer.server.port: "8080"
+      com.centurylinklabs.watchtower.enable: "false"
+      ship.deploy: "true"
 
   timescaledb:
     # Pinned, deliberately not `latest-pg17`. That tag is right for the CI
