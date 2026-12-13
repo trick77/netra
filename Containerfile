@@ -40,7 +40,7 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
 # --- Agent: runtime -------------------------------------------------------------
 # Digest-pinned so the base layer is reproducible across rebuilds; the tag alone
 # moves. Package revisions are not: apk upgrade below follows the live v3.24 repo.
-FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS netra-agent
+FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS netra-agent
 ARG VERSION=dev
 LABEL org.opencontainers.image.source="https://github.com/trick77/netra" \
       org.opencontainers.image.version="$VERSION"
