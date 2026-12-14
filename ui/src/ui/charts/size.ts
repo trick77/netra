@@ -54,6 +54,15 @@ export const DETAIL_WIDTH = 1000;
  * lives.
  */
 export const READING_SPARK_WIDTH = 112;
+/**
+ * The longest a fluid trend (TrendReading's `fluid`) is drawn. Grown to the
+ * full column, a fleet trend ran ~200px at the page's width: longer than a
+ * history-only mark needs. Capped, all four trends in a row share one length
+ * and so one time scale; the column's spare width becomes space between
+ * columns. Under the ~147px a fleet column leaves at --page-max, so the cap
+ * is what sets the length on a wide window, not the column.
+ */
+export const READING_SPARK_MAX = 128;
 export const READING_SPARK_HEIGHT = 30;
 /** The trend under a host card's reading, drawn at the card's own width. */
 export const READING_CARD_HEIGHT = 36;

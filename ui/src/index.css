@@ -100,9 +100,10 @@
   --measure: 68ch;
   /* The page's content width, every page. Not the old 1180px cap, which
      squeezed six chart-plus-figure columns; wide enough for the fleet table
-     and four host cards in a row, narrow enough that an 1800px window does
-     not open gaps between a table's columns. */
-  --page-max: 1600px;
+     and four host cards in a row. 1392 is ovh-restock's content width (1440
+     with its 24px padding), so the operator's dashboards read at one width;
+     1600 stretched the fleet trends and opened gaps between columns. */
+  --page-max: 1392px;
 
   /* status palette — FIXED, never themed, never reused as a series colour
      (spec §3.5). */
@@ -1230,11 +1231,16 @@ tbody tr:hover .host-cell-name {
   column-gap: var(--space-3);
   row-gap: 2px;
 }
-/* A cell a table hands its spare width to: the trend takes the rest
-   of the column. Its track is minmax(READING_SPARK_WIDTH, 1fr), set inline
-   by TrendReading, so the trend's own measured width never feeds back into
-   the column's min-content, and a column narrower than the fixed trend
-   makes the table scroll instead of clipping the newest data. */
+/* A cell a table hands its spare width to: the trend takes the column up to
+   a cap. Its track is minmax(READING_SPARK_WIDTH, READING_SPARK_MAX), set
+   inline by TrendReading, so the trend's own measured width never feeds back
+   into the column's min-content, and a column narrower than the fixed trend
+   makes the table scroll instead of clipping the newest data. `start`: the
+   trend stays beside its figure and what the cap leaves over is gap after
+   it, between columns, not a hole between a figure and its own trend. */
+.treading.tr-cell.tr-fluid {
+  justify-content: start;
+}
 .treading.tr-cell.tr-fluid .treading-trend {
   display: block;
   min-width: 0;

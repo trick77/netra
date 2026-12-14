@@ -7,8 +7,9 @@
 // across every column, and on a wide page that opened gaps between each
 // figure and the next -- the main reason the list looked loose. The host
 // column gets a fixed width, Last seen its content, and the four readings
-// share what is left with their trends growing into it (READING_WIDTH), so
-// the spare width becomes chart rather than gap.
+// share what is left with their trends growing into it up to a cap
+// (READING_WIDTH, READING_SPARK_MAX), and the rest is even space between
+// the columns.
 import { CONTENT_WIDTH, type Column } from "../../ui/Table";
 import { SeverityMark, type MarkKind } from "../../ui/SeverityMark";
 import { AttentionLine } from "../../ui/AttentionBand";
@@ -1234,9 +1235,10 @@ export function LastSeenCell({ row, now }: { row: HostRow; now?: Date }) {
 // about one machine can act on it.
 
 // CPU, Memory, Filesystem and Traffic share the row in these shares, and each
-// trend grows into its column (TrendReading's `fluid`), so the four trends in
-// a row stay close to one time scale. Only Traffic used to grow, and it drew
-// the same 24 hours at nearly four times the CPU trend's width.
+// trend grows into its column up to READING_SPARK_MAX (TrendReading's
+// `fluid`), so the four trends in a row share one time scale. Only Traffic
+// used to grow, and it drew the same 24 hours at nearly four times the CPU
+// trend's width.
 //
 // The shares fill the row on purpose: 3 x 24 + 27 + Last seen's 1%
 // (CONTENT_WIDTH) is exactly 100. Under 100%, the auto layout handed the

@@ -9,6 +9,7 @@ import { render, screen } from "@testing-library/react";
 import { areaPath, linePath } from "../../ui/charts/geometry";
 import {
   READING_SPARK_HEIGHT,
+  READING_SPARK_MAX,
   READING_SPARK_WIDTH,
 } from "../../ui/charts/size";
 import { hostColumns, type HostRow } from "./hostColumns";
@@ -16,11 +17,12 @@ import { ABSENT, absolute } from "../../lib/format";
 import { SEVERITY_COLOR, STALE_TREND_COLOR } from "../../ui/Meter";
 
 // The table's reading cells are fluid: their trend is as wide as the column
-// gives it, never narrower than READING_SPARK_WIDTH. A path is checked
-// against the width the chart was actually drawn at.
+// gives it, between READING_SPARK_WIDTH and READING_SPARK_MAX. A path is
+// checked against the width the chart was actually drawn at.
 function drawnWidth(container: HTMLElement): number {
   const width = Number(container.querySelector("svg")!.getAttribute("width"));
   expect(width).toBeGreaterThanOrEqual(READING_SPARK_WIDTH);
+  expect(width).toBeLessThanOrEqual(READING_SPARK_MAX);
   return width;
 }
 
@@ -1074,13 +1076,15 @@ describe("hostColumns", () => {
         const { container } = render(
           <>{trafficCol.cell(makeRow({ rx: raw, tx: raw }))}</>,
         );
-        expect(drawnWidth(container)).toBe(300);
+        // A 300px column draws at the cap, and folds to the cap: the fold
+        // follows the drawn width, not the column's.
+        expect(drawnWidth(container)).toBe(READING_SPARK_MAX);
         const up = container.querySelector("path[data-up]")!.getAttribute("d")!;
         const vertices = (up.match(/[ML]/g) ?? []).length;
-        // reduceToColumns(1000 -> 300) is 250 points: more than the old
-        // fixed 175-point fold, never one per raw bucket.
-        expect(vertices).toBeGreaterThan(175);
-        expect(vertices).toBeLessThanOrEqual(300 + 4);
+        // reduceToColumns(1000 -> 128) is 125 points: more than a fold to
+        // the fixed READING_SPARK_WIDTH, never one per raw bucket.
+        expect(vertices).toBeGreaterThan(READING_SPARK_WIDTH);
+        expect(vertices).toBeLessThanOrEqual(READING_SPARK_MAX + 4);
       } finally {
         vi.unstubAllGlobals();
       }
