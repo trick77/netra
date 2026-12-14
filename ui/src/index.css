@@ -1232,15 +1232,12 @@ tbody tr:hover .host-cell-name {
   row-gap: 2px;
 }
 /* A cell a table hands its spare width to: the trend takes the column up to
-   a cap. Its track is minmax(READING_SPARK_WIDTH, READING_SPARK_MAX), set
-   inline by TrendReading, so the trend's own measured width never feeds back
+   a cap. Its track is minmax(READING_SPARK_WIDTH, READING_SPARK_MAX) plus a
+   trailing 1fr for the rest, set inline by TrendReading, so the trend's own measured width never feeds back
    into the column's min-content, and a column narrower than the fixed trend
-   makes the table scroll instead of clipping the newest data. `start`: the
-   trend stays beside its figure and what the cap leaves over is gap after
-   it, between columns, not a hole between a figure and its own trend. */
-.treading.tr-cell.tr-fluid {
-  justify-content: start;
-}
+   makes the table scroll instead of clipping the newest data. The 1fr keeps
+   the trend beside its figure: what the cap leaves over is gap after it,
+   between columns, not a hole between a figure and its own trend. */
 .treading.tr-cell.tr-fluid .treading-trend {
   display: block;
   min-width: 0;
@@ -1727,9 +1724,11 @@ tbody tr:hover .host-cell-name {
   border-bottom-color: var(--accent);
   font-weight: 500;
 }
+/* 268: five charts plus four 12px gaps fit --page-max (5 x 268 + 48 =
+   1388), the five a row the 1600px page had. */
 .sm {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(292px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(268px, 1fr));
   gap: var(--space-3);
 }
 /* A tab's lead charts: two a row and taller, the few the tab is opened for.
@@ -1938,7 +1937,7 @@ tbody tr:hover .host-cell-name {
 }
 /* The two Docker panels above the host's Containers list.
 
-   NOT `.sm`. That grid is auto-fill minmax(292px) because it carries twenty
+   NOT `.sm`. That grid is auto-fill minmax(268px) because it carries twenty
    small multiples; two panels in it come out as thumbnails at the top of the
    page whose subject they are. auto-fit at 420px puts these side by side from
    about 880px and drops them to one column below it, so each is half the tab
@@ -2848,11 +2847,12 @@ tbody tr:hover .host-cell-name {
 
 /* ── Host cards (HostCards.tsx), the fleet's second view ─────────────
    One card per host, filling the page's width without holes: as many
-   columns as fit at 22rem or more. Each card is the table's own cells in
-   their card layout, so the two views say the same thing. */
+   columns as fit at 21rem or more: four of them plus three --space-4 gaps
+   are exactly --page-max (4 x 336 + 48 = 1392). Each card is the table's
+   own cells in their card layout, so the two views say the same thing. */
 .hcards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 21rem), 1fr));
   gap: var(--space-4);
 }
 .hcard {
