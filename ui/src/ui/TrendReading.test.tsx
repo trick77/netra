@@ -84,7 +84,9 @@ describe("TrendReading", () => {
       );
       expect(
         (container.firstElementChild as HTMLElement).style.gridTemplateColumns,
-      ).toBe(`auto minmax(${READING_SPARK_WIDTH}px, ${READING_SPARK_MAX}px)`);
+      ).toBe(
+        `auto minmax(${READING_SPARK_WIDTH}px, ${READING_SPARK_MAX}px) 1fr`,
+      );
     } finally {
       spy.mockRestore();
     }

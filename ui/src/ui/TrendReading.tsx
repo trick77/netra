@@ -88,13 +88,15 @@ export function TrendReading({
       // A fluid trend's track never goes under the fixed width: narrower
       // than that, the column holds and the table scrolls (.tablewrap)
       // rather than cutting off the newest data at the right edge. Nor over
-      // READING_SPARK_MAX: past that the column's spare width is gap.
+      // READING_SPARK_MAX: past that the column's spare width is gap, held
+      // by a trailing 1fr track so the line under both (.u, which spans
+      // every track) still gets the whole cell for a long mount path.
       // Inline, so floor and cap are the constants themselves and not CSS
       // copies of them.
       style={
         fluid
           ? {
-              gridTemplateColumns: `auto minmax(${READING_SPARK_WIDTH}px, ${READING_SPARK_MAX}px)`,
+              gridTemplateColumns: `auto minmax(${READING_SPARK_WIDTH}px, ${READING_SPARK_MAX}px) 1fr`,
             }
           : undefined
       }
