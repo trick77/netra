@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { render } from "@testing-library/react";
 import { Figure, TrendReading } from "./TrendReading";
 import {
   READING_CARD_HEIGHT,
   READING_SPARK_HEIGHT,
+  READING_SPARK_MAX,
   READING_SPARK_WIDTH,
 } from "./charts/size";
 
@@ -63,6 +64,31 @@ describe("TrendReading", () => {
     );
 
     expect(Math.min(...widths)).toBeGreaterThanOrEqual(READING_SPARK_WIDTH);
+  });
+
+  it("never draws a fluid trend longer than the cap, however wide its column", () => {
+    const widths: number[] = [];
+    const spy = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockReturnValue({ width: 900, height: 30 } as DOMRect);
+    try {
+      const { container } = render(
+        <TrendReading
+          fluid
+          figure={null}
+          trend={(w) => {
+            widths.push(w);
+            return null;
+          }}
+        />,
+      );
+      expect(
+        (container.firstElementChild as HTMLElement).style.gridTemplateColumns,
+      ).toBe(`auto minmax(${READING_SPARK_WIDTH}px, ${READING_SPARK_MAX}px)`);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(Math.max(...widths)).toBeLessThanOrEqual(READING_SPARK_MAX);
   });
 
   // A fluid trend starts where the figure ends, so the figure sits in a

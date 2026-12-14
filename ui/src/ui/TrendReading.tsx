@@ -4,6 +4,7 @@ import { useMeasuredWidth } from "./charts/useMeasuredWidth";
 import {
   READING_CARD_HEIGHT,
   READING_SPARK_HEIGHT,
+  READING_SPARK_MAX,
   READING_SPARK_WIDTH,
 } from "./charts/size";
 
@@ -50,9 +51,9 @@ export function TrendReading({
   under?: ReactNode;
   trend: TrendAt;
   layout?: ReadingLayout;
-  /** In a cell, let the trend take whatever width the column gives it
-   * instead of READING_SPARK_WIDTH -- for columns a table hands its spare
-   * width to. Never narrower than READING_SPARK_WIDTH. */
+  /** In a cell, let the trend take the width the column gives it instead of
+   * READING_SPARK_WIDTH -- for columns a table hands its spare width to.
+   * Between READING_SPARK_WIDTH and READING_SPARK_MAX. */
   fluid?: boolean;
   /** The quantity's name. Only a card prints it: a table cell has its
    * column header. */
@@ -86,12 +87,14 @@ export function TrendReading({
       className={fluid ? "treading tr-cell tr-fluid" : "treading tr-cell"}
       // A fluid trend's track never goes under the fixed width: narrower
       // than that, the column holds and the table scrolls (.tablewrap)
-      // rather than cutting off the newest data at the right edge. Inline,
-      // so the floor is READING_SPARK_WIDTH itself and not a CSS copy of it.
+      // rather than cutting off the newest data at the right edge. Nor over
+      // READING_SPARK_MAX: past that the column's spare width is gap.
+      // Inline, so floor and cap are the constants themselves and not CSS
+      // copies of them.
       style={
         fluid
           ? {
-              gridTemplateColumns: `auto minmax(${READING_SPARK_WIDTH}px, 1fr)`,
+              gridTemplateColumns: `auto minmax(${READING_SPARK_WIDTH}px, ${READING_SPARK_MAX}px)`,
             }
           : undefined
       }
@@ -107,7 +110,9 @@ export function TrendReading({
       </span>
       <span className="treading-trend" ref={fluid ? ref : undefined}>
         {trend(
-          fluid ? Math.max(READING_SPARK_WIDTH, width) : READING_SPARK_WIDTH,
+          fluid
+            ? Math.min(READING_SPARK_MAX, Math.max(READING_SPARK_WIDTH, width))
+            : READING_SPARK_WIDTH,
           READING_SPARK_HEIGHT,
         )}
       </span>
