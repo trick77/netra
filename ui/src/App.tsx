@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ApiError,
   getContainers,
@@ -13,14 +13,20 @@ import {
   type Host,
   type MetricsResponse,
 } from "./lib/api";
-import { POLL_MS, usePoll } from "./lib/poll";
+import { POLL_MS, seriesWhenDue, usePoll, type HeldSeries } from "./lib/poll";
 import {
   rangeFromSearch,
   useLocation,
   withParam,
   type Route,
 } from "./lib/router";
-import { clampRange, rangeWindow, EVENT_LIMITS, type Range } from "./lib/range";
+import {
+  clampRange,
+  rangeStepMs,
+  rangeWindow,
+  EVENT_LIMITS,
+  type Range,
+} from "./lib/range";
 import { RANGE_KEY, writePref } from "./lib/prefs";
 import { EmptyState } from "./ui/EmptyState";
 import { BarSearch } from "./ui/CommandPalette";
@@ -514,6 +520,22 @@ function FleetScreen({
   const setParam = paramSetter(base, search, go);
   const range = FLEET_RANGE;
 
+  // The trends follow their bucket width; the host list, the listings and
+  // the conditions are claims about right now and keep the minute. Keyed on
+  // every host and its thread count, which decides whether its per-core
+  // stack is asked for: a host that appears is never served an answer that
+  // predates it.
+  const heldTrends =
+    useRef<
+      HeldSeries<
+        [
+          Awaited<ReturnType<typeof fetchFleetTrends>>,
+          Awaited<ReturnType<typeof fetchFleetContainerTrends>>,
+        ]
+      >["current"]
+    >(null);
+  const listedAtTrends = useRef<Set<string> | null>(null);
+
   const poll = usePoll(
     async () => {
       // No /sites, and no /providers either. Both were fetched whole on
@@ -536,31 +558,64 @@ function FleetScreen({
       // only fetches when nothing was injected -- and this page always
       // injects its rows, so the Containers tab sat empty claiming no host in
       // the fleet had ever reported one.
-      const [trends, containerTrends, listings, conditions] = await Promise.all(
-        [
-          // threads, not cores: the per-core samples are one per logical CPU
-          // (the N in /proc/stat's cpuN), and on an SMT host the two differ by
-          // a factor of two. fetchFleetTrends reads it off each host.
-          fetchFleetTrends(hosts, range),
-          fetchFleetContainerTrends(hosts, range),
-          // Caught rather than thrown, for the reason the per-host fan-out used
-          // allSettled: a container listing that fails must not take the host
-          // list down with it. The rows the fleet already has are the point of
-          // the page, and the counts chip says what is missing.
-          getFleetContainers(hosts.map((host) => host.id)).catch(() => null),
-          // What is WRONG with the fleet, decided by the hub. This replaced a
-          // fleet-wide drives listing that existed for one reason -- no cell
-          // drew it, the drive condition was derived from it here -- and the
-          // request is smaller for it: open conditions are bounded by what is
-          // actually broken rather than by how many disks the fleet has.
-          //
-          // Caught on its own, like the container listing: a failing call must
-          // not take down the host list that already rendered. Null leaves the
-          // page with no conditions AND no catalogue, which every reader
-          // degrades honestly on -- see EMPTY_CATALOGUE.
-          getConditions().catch(() => null),
-        ],
-      );
+      const trendsKey = `${range}:${hosts.map((h) => `${h.id}/${h.threads ?? ""}`).join(",")}`;
+      const askTrends = () =>
+        seriesWhenDue(heldTrends, trendsKey, rangeStepMs(range), () =>
+          Promise.all([
+            // threads, not cores: the per-core samples are one per logical
+            // CPU (the N in /proc/stat's cpuN), and on an SMT host the two
+            // differ by a factor of two. fetchFleetTrends reads it off each
+            // host.
+            fetchFleetTrends(hosts, range),
+            fetchFleetContainerTrends(hosts, range),
+          ]),
+        );
+      const heldBefore = heldTrends.current;
+      const [answered, listings, conditions] = await Promise.all([
+        askTrends(),
+        // Caught rather than thrown, for the reason the per-host fan-out used
+        // allSettled: a container listing that fails must not take the host
+        // list down with it. The rows the fleet already has are the point of
+        // the page, and the counts chip says what is missing.
+        getFleetContainers(hosts.map((host) => host.id)).catch(() => null),
+        // What is WRONG with the fleet, decided by the hub. This replaced a
+        // fleet-wide drives listing that existed for one reason -- no cell
+        // drew it, the drive condition was derived from it here -- and the
+        // request is smaller for it: open conditions are bounded by what is
+        // actually broken rather than by how many disks the fleet has.
+        //
+        // Caught on its own, like the container listing: a failing call must
+        // not take down the host list that already rendered. Null leaves the
+        // page with no conditions AND no catalogue, which every reader
+        // degrades honestly on -- see EMPTY_CATALOGUE.
+        getConditions().catch(() => null),
+      ]);
+
+      // A container started after the held trends were fetched would sit in
+      // the list without a sparkline until they are due again, five minutes
+      // on, where it used to fill in on the next minute. So the previous
+      // poll's listing is remembered, and a container it did not carry has
+      // the trends asked for again now. Only a NEW key: one listed before and
+      // still without a trend (gone, or never sampled) does not re-ask.
+      let [trends, containerTrends] = answered;
+      if (listings !== null) {
+        const listed = new Set(
+          [...listings].flatMap(([id, rows]) =>
+            rows.map((c) => `${id}/${c.container_key}`),
+          ),
+        );
+        const fetchedNow = heldTrends.current !== heldBefore;
+        const known = listedAtTrends.current;
+        if (
+          !fetchedNow &&
+          known !== null &&
+          [...listed].some((k) => !known.has(k))
+        ) {
+          heldTrends.current = null;
+          [trends, containerTrends] = await askTrends();
+        }
+        listedAtTrends.current = listed;
+      }
 
       const containers: ContainerRow[] = [];
       hosts.forEach((host) => {
@@ -811,13 +866,25 @@ function ContainerScreen({
     [hostId, containerKey],
   );
 
+  // The series follow their bucket width; the host record and the listing,
+  // which say whether the container is running NOW, keep the minute.
+  const heldMetrics = useRef<HeldSeries<MetricsResponse>["current"]>(null);
   const poll = usePoll(
     async () => {
       const [host, containers, metrics] = await Promise.all([
         getHost(hostId),
         getContainers(hostId),
-        fetchContainerMetrics(range),
+        seriesWhenDue(
+          heldMetrics,
+          `${hostId}:${containerKey}:${range}`,
+          rangeStepMs(range),
+          () => fetchContainerMetrics(range),
+        ),
       ]);
+      // Nothing to hold: a container started a moment ago has no series yet,
+      // and holding that would keep its charts empty for a whole bucket
+      // while the listing beside them says it is running.
+      if (metrics.series.length === 0) heldMetrics.current = null;
       return { host, containers, metrics };
     },
     POLL_MS,
