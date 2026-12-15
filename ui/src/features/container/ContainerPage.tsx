@@ -5,7 +5,7 @@
 // The page takes its data and its range as props rather than fetching:
 // Wave 5 owns the router and the polling loop, and a page that fetches for
 // itself cannot be driven from a URL.
-import { Fragment, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { Badge, type Severity } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
 import {
@@ -381,7 +381,13 @@ export function ContainerPage({
   const [confirming, setConfirming] = useState(false);
   const [purging, setPurging] = useState(false);
   const [purgeError, setPurgeError] = useState<string | null>(null);
-  const sampled = read(metrics, container.container_key);
+  // Once per answer: a poll that brought no new series hands back the same
+  // response, and fresh band arrays would rebuild every path on the page.
+  const sampled = useMemo(
+    () => read(metrics, container.container_key),
+    [metrics, container.container_key],
+  );
+  const bands = useMemo(() => bandsFor(sampled), [sampled]);
   const notice = windowNotice(metrics);
 
   // mem_limit is a nullable column, present on every point: a container with
@@ -468,7 +474,7 @@ export function ContainerPage({
     now,
   });
 
-  const { cpuBands, memBands, netBands, ioBands } = bandsFor(sampled);
+  const { cpuBands, memBands, netBands, ioBands } = bands;
 
   async function onPurge() {
     setPurgeError(null);

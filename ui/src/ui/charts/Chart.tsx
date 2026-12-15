@@ -260,7 +260,12 @@ export function Chart({
   const w = plotWidth(rect);
   const h = plotHeight(rect);
 
-  const { min: autoMin } = extent(series.flatMap((s) => s.values));
+  // Only without a named floor, and once per series rather than per render:
+  // the crosshair re-renders this chart on every bucket it crosses.
+  const autoMin = useMemo(
+    () => (min === undefined ? extent(series.flatMap((s) => s.values)).min : 0),
+    [series, min],
+  );
   const floor = min ?? autoMin;
 
   const mirrorStacked = mark === "mirrorStack";
@@ -294,17 +299,21 @@ export function Chart({
      between them as a fraction measured from the TOP -- the same numbers
      mirrorPaths and mirrorStackBands derive, so the axis furniture, the
      crosshair and the marks cannot disagree about where the line is. */
+  const ownPeaks = useMemo(
+    () =>
+      mirrored && mirrorPeak === undefined
+        ? mirrorPeaks(
+            series.map((s) =>
+              s.band && s.band.length > 0 ? s.band : s.values,
+            ),
+            mirrorStacked,
+          )
+        : undefined,
+    [series, mirrored, mirrorPeak, mirrorStacked],
+  );
   const mirrorScale = mirrored
     ? mirrorCeilings(
-        ...(({ up, down }) => [up, down] as const)(
-          mirrorPeak ??
-            mirrorPeaks(
-              series.map((s) =>
-                s.band && s.band.length > 0 ? s.band : s.values,
-              ),
-              mirrorStacked,
-            ),
-        ),
+        ...(({ up, down }) => [up, down] as const)(mirrorPeak ?? ownPeaks!),
       )
     : { up: 0, down: 0, zero: 0.5 };
 

@@ -298,6 +298,35 @@ export function ChartPanel({
       ? []
       : events.filter((e) => Math.abs(e.at - at) <= 2 * bucketMs);
 
+  // The passes over every value: the ceiling, the floor and the mirror's two
+  // halves, each explained where it is used below. Memoised on the series so
+  // a crosshair move -- which re-renders every panel sharing the cursor --
+  // does not walk every bucket of every series again, and each is skipped
+  // when a prop or the mark already answers it. Above the `unavailable`
+  // return because a hook cannot sit after one.
+  const scan = useMemo(
+    () => ({
+      peak: max === undefined ? peak(series, stacked, mirrored) : 0,
+      floor:
+        stacked || min !== undefined
+          ? 0
+          : extent(series.flatMap((s) => s.values)).min,
+      halves: mirrored
+        ? mirrorPeaks(
+            // The BAND where a series carries one: it is the peak envelope
+            // drawn behind the mean and is always the taller of the two, so
+            // a ceiling taken from the mean alone would draw the envelope
+            // outside the plot.
+            series.map((s) =>
+              s.band && s.band.length > 0 ? s.band : s.values,
+            ),
+            stacked ?? false,
+          )
+        : { up: 0, down: 0 },
+    }),
+    [series, stacked, mirrored, max, min],
+  );
+
   if (unavailable !== undefined) {
     return (
       <section
@@ -337,7 +366,7 @@ export function ChartPanel({
   // stack is two stacks each accumulating every OTHER series, because summing
   // all of them would scale a traffic chart against in-plus-out and neither
   // half is ever that tall.
-  const effectiveMax = max ?? peak(series, stacked, mirrored);
+  const effectiveMax = max ?? scan.peak;
 
   // The value at the LATEST bucket, trailing nulls included. Filtering the
   // nulls out first and taking the last survivor reported the last value
@@ -385,9 +414,7 @@ export function ChartPanel({
 
   // A named floor before the derived one -- see the `min` prop for which
   // panels have one and why the rest must keep auto-scaling.
-  const floor = stacked
-    ? 0
-    : (min ?? extent(series.flatMap((s) => s.values)).min);
+  const floor = stacked ? 0 : (min ?? scan.floor);
   // ONE interval, not two or three. niceTicks rounds its step DOWN, so the
   // count it is given is a floor on how many labels come back, not a target:
   // asking for two over a 0-100 axis returns five (20/40/60/80/100), and
@@ -431,13 +458,7 @@ export function ChartPanel({
   // The ladder is built from the SAME two peaks the marks are scaled to, so
   // an asymmetric chart gets an asymmetric axis instead of the geometry
   // being forced back onto one shared ceiling by the presence of a ladder.
-  const mirrorHalves = mirrorPeaks(
-    // The BAND where a series carries one: it is the peak envelope drawn
-    // behind the mean and is always the taller of the two, so a ceiling
-    // taken from the mean alone would draw the envelope outside the plot.
-    series.map((s) => (s.band && s.band.length > 0 ? s.band : s.values)),
-    stacked ?? false,
-  );
+  const mirrorHalves = scan.halves;
   const yTicks = !valueAxis
     ? undefined
     : mirrored
