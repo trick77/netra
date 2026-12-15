@@ -94,6 +94,11 @@ type MetricsQuery struct {
 	// column of the chosen tier -- honest, but host_samples_5m alone has 66,
 	// so a UI drawing one chart should ask for what it draws.
 	Columns []string
+	// Key narrows the response to the one series whose key is this value.
+	// Empty means every series. Only a family keyed on a single component
+	// takes one: the container page draws one container and was being sent
+	// every container on its host.
+	Key string
 }
 
 // Metrics answers a metric-series query: it selects the tier, computes the
@@ -102,6 +107,9 @@ func (s *Service) Metrics(ctx context.Context, q MetricsQuery, now time.Time) (R
 	fam, err := lookupFamily(q.Family)
 	if err != nil {
 		return Result{}, err
+	}
+	if q.Key != "" && len(fam.keys) != 1 {
+		return Result{}, fmt.Errorf("%w: family %q takes no key filter", ErrInvalid, fam.name)
 	}
 	if err := s.hostExists(ctx, q.HostID); err != nil {
 		return Result{}, err
@@ -154,7 +162,7 @@ func (s *Service) Metrics(ctx context.Context, q MetricsQuery, now time.Time) (R
 		return res, nil
 	}
 
-	series, truncated, err := s.querySeries(ctx, q.HostID, fam, plan, cols)
+	series, truncated, err := s.querySeries(ctx, q.HostID, fam, plan, cols, q.Key)
 	if err != nil {
 		return Result{}, err
 	}
@@ -437,10 +445,14 @@ func (s *Service) queryFleetSeries(ctx context.Context, hostIDs []int32, fam *fa
 // The grouping is sequential rather than by map lookup because the query
 // orders by key then time, so every row of a series arrives together -- which
 // also makes the point order within a series the query's, not a map's.
-func (s *Service) querySeries(ctx context.Context, hostID int32, fam *family, plan Plan, cols []column) ([]Series, bool, error) {
-	sql := buildSQL(fam, plan.spec, cols)
+func (s *Service) querySeries(ctx context.Context, hostID int32, fam *family, plan Plan, cols []column, key string) ([]Series, bool, error) {
+	sql := buildSQL(fam, plan.spec, cols, key != "")
 
-	rows, err := s.pool.Query(ctx, sql, hostID, plan.Window.From, plan.Window.To, maxPoints+1)
+	args := []any{hostID, plan.Window.From, plan.Window.To, maxPoints + 1}
+	if key != "" {
+		args = append(args, key)
+	}
+	rows, err := s.pool.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, false, fmt.Errorf("query %s: %w", fam.relation(plan.spec), err)
 	}
@@ -500,29 +512,20 @@ func (s *Service) querySeries(ctx context.Context, hostID int32, fam *family, pl
 }
 
 // buildSQL assembles the series query for one host.
-func buildSQL(fam *family, spec tierSpec, cols []column) string {
-	return buildSeriesSQL(fam, spec, cols, false)
+func buildSQL(fam *family, spec tierSpec, cols []column, keyed bool) string {
+	return hostSQL(fam, spec, cols, keyed)
 }
 
 // buildFleetSQL is buildSQL for several hosts: host_id joins the select list
 // as the FIRST column and the OUTERMOST ordering level, so the rows of one
 // host still arrive contiguously and every series inside a host still arrives
 // in one run. $1 becomes the id list rather than a single id.
-func buildFleetSQL(fam *family, spec tierSpec, cols []column) string {
-	return buildSeriesSQL(fam, spec, cols, true)
-}
-
-// buildSeriesSQL assembles the series query for one host or for many.
 //
-// One function rather than two: every identifier interpolated here is a
-// constant of this package or a name read back from information_schema for the
-// relation being queried, and that argument is only worth making once. The
-// host id (or ids) and the window are parameters.
-func buildSeriesSQL(fam *family, spec tierSpec, cols []column, fleet bool) string {
-	if fleet {
-		return fleetSQL(fam, spec, cols)
-	}
-	return hostSQL(fam, spec, cols)
+// Every identifier interpolated by either shape is a constant of this package
+// or a name read back from information_schema for the relation being queried.
+// The host id (or ids), the window and the key filter are parameters.
+func buildFleetSQL(fam *family, spec tierSpec, cols []column) string {
+	return fleetSQL(fam, spec, cols)
 }
 
 // seriesExprs is the select list every shape shares: the key expressions, then
@@ -587,8 +590,8 @@ func groupBy(spec tierSpec, n int) string {
 }
 
 // hostSQL is the single-host query: one flat select, ordered key then time,
-// bounded by one LIMIT.
-func hostSQL(fam *family, spec tierSpec, cols []column) string {
+// bounded by one LIMIT. keyed adds the single key's filter as $5.
+func hostSQL(fam *family, spec tierSpec, cols []column, keyed bool) string {
 	exprs := seriesExprs(fam, spec, cols)
 
 	// Ordinal ordering: the key expressions and the time column are already
@@ -605,6 +608,9 @@ func hostSQL(fam *family, spec tierSpec, cols []column) string {
 		fmt.Fprintf(&b, "  %s\n", fam.join)
 	}
 	fmt.Fprintf(&b, " WHERE s.host_id = $1 AND %s\n", windowCond(spec))
+	if keyed {
+		fmt.Fprintf(&b, "   AND %s = $5\n", fam.keys[0].expr)
+	}
 	b.WriteString(groupBy(spec, len(fam.keys)+1))
 	fmt.Fprintf(&b, " ORDER BY %s\n LIMIT $4", strings.Join(orders, ", "))
 	return b.String()

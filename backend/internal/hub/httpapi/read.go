@@ -137,6 +137,7 @@ func (h *readHandler) metrics(w http.ResponseWriter, r *http.Request) {
 		Step:    step,
 		StepSet: stepSet,
 		Columns: splitColumns(q["columns"]),
+		Key:     q.Get("key"),
 	}, h.now())
 	if err != nil {
 		writeReadError(w, r, err)
