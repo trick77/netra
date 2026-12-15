@@ -282,7 +282,7 @@ func TestResampledSQL(t *testing.T) {
 	spec := resample(f, f.tiers[0], day, true)
 	cols := []column{{name: "raw"}}
 
-	host := buildSQL(f, spec, cols)
+	host := buildSQL(f, spec, cols, false)
 	for _, want := range []string{
 		"time_bucket(make_interval(secs => 86400), s.ts)",
 		"last(s.raw, s.ts) FILTER (WHERE s.raw IS NOT NULL)",
@@ -296,8 +296,28 @@ func TestResampledSQL(t *testing.T) {
 	if fleet := buildFleetSQL(f, spec, cols); !strings.Contains(fleet, "GROUP BY 1, 2, 3, 4") {
 		t.Errorf("fleet SQL lacks the host-level GROUP BY:\n%s", fleet)
 	}
-	if plain := buildSQL(f, f.tiers[0], cols); strings.Contains(plain, "GROUP BY") {
+	if plain := buildSQL(f, f.tiers[0], cols, false); strings.Contains(plain, "GROUP BY") {
 		t.Errorf("unresampled SQL grouped:\n%s", plain)
+	}
+}
+
+// The key filter lands in the WHERE, before a resampled query groups, and
+// only when asked for.
+func TestKeyedSQL(t *testing.T) {
+	f, err := lookupFamily("container")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cols := []column{{name: "cpu_pct"}}
+	keyed := buildSQL(f, f.tiers[0], cols, true)
+	if !strings.Contains(keyed, "AND d.container_key = $5\n") {
+		t.Errorf("keyed SQL lacks the key filter:\n%s", keyed)
+	}
+	if strings.Index(keyed, "$5") > strings.Index(keyed, "ORDER BY") {
+		t.Errorf("key filter after ORDER BY:\n%s", keyed)
+	}
+	if plain := buildSQL(f, f.tiers[0], cols, false); strings.Contains(plain, "$5") {
+		t.Errorf("unkeyed SQL filters on a key:\n%s", plain)
 	}
 }
 

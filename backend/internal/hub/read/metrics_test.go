@@ -218,6 +218,63 @@ func TestIntegrationMetricsSplitsSeriesByDimension(t *testing.T) {
 	if res.Series[0].Key["core"] != "0" || res.Series[1].Key["core"] != "1" {
 		t.Errorf("keys = %v, %v, want core 0 then core 1", res.Series[0].Key, res.Series[1].Key)
 	}
+
+	// A key filter answers that one series and nothing else.
+	one, err := svc.Metrics(ctx, read.MetricsQuery{
+		HostID: id, Family: "cpu_core", From: now.Add(-time.Hour), To: now, Key: "1",
+	}, now)
+	if err != nil {
+		t.Fatalf("Metrics with a key: %v", err)
+	}
+	if len(one.Series) != 1 || one.Series[0].Key["core"] != "1" || len(one.Series[0].Points) != 2 {
+		t.Errorf("keyed answer = %+v, want core 1 alone with both its points", one.Series)
+	}
+}
+
+// The key filter matches the JOINED key, the name a client knows a container
+// by, and a key nothing carries is an empty answer rather than an error.
+func TestIntegrationMetricsFiltersAJoinedKey(t *testing.T) {
+	ctx := context.Background()
+	svc, pool := newService(t)
+	now := time.Now()
+	id := seedHost(t, pool, "docker-box")
+
+	var web, db int32
+	for name, out := range map[string]*int32{"web": &web, "db": &db} {
+		if err := pool.QueryRow(ctx, `
+			INSERT INTO containers (host_id, container_key, name, last_seen)
+			VALUES ($1, $2, $2, now()) RETURNING id`, id, name).Scan(out); err != nil {
+			t.Fatalf("insert container %s: %v", name, err)
+		}
+	}
+	exec(t, pool, `
+		INSERT INTO container_samples (host_id, ts, container_id, cpu_pct)
+		VALUES ($1, now() - INTERVAL '5 minutes', $2, 10.0),
+		       ($1, now() - INTERVAL '5 minutes', $3, 20.0)`, id, web, db)
+
+	res, err := svc.Metrics(ctx, read.MetricsQuery{
+		HostID: id, Family: "container", From: now.Add(-time.Hour), To: now,
+		Columns: []string{"cpu_pct"}, Key: "db",
+	}, now)
+	if err != nil {
+		t.Fatalf("Metrics: %v", err)
+	}
+	if len(res.Series) != 1 || res.Series[0].Key["container"] != "db" {
+		t.Fatalf("series = %+v, want db alone", res.Series)
+	}
+	if got := res.Series[0].Points[0][1]; got != 20.0 {
+		t.Errorf("cpu_pct = %v, want db's 20", got)
+	}
+
+	none, err := svc.Metrics(ctx, read.MetricsQuery{
+		HostID: id, Family: "container", From: now.Add(-time.Hour), To: now, Key: "gone",
+	}, now)
+	if err != nil {
+		t.Fatalf("Metrics for an unknown key: %v", err)
+	}
+	if len(none.Series) != 0 {
+		t.Errorf("series = %+v, want none", none.Series)
+	}
 }
 
 // A family behind a surrogate id joins its dimension, so the series is keyed
@@ -415,6 +472,15 @@ func TestIntegrationMetricsRejectsBadRequests(t *testing.T) {
 		if !errors.Is(err, read.ErrInvalid) {
 			t.Errorf("err = %v, want ErrInvalid -- silently dropping it would answer with "+
 				"columns the caller did not ask for", err)
+		}
+	})
+
+	t.Run("a key on a family with no single key", func(t *testing.T) {
+		for _, family := range []string{"host", "sensor"} {
+			_, err := svc.Metrics(ctx, read.MetricsQuery{HostID: id, Family: family, Key: "x"}, now)
+			if !errors.Is(err, read.ErrInvalid) {
+				t.Errorf("%s: err = %v, want ErrInvalid", family, err)
+			}
 		}
 	})
 
