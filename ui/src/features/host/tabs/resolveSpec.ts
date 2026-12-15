@@ -5,6 +5,7 @@
 import type { MetricsResponse } from "../../../lib/api";
 import type { Range } from "../../../lib/range";
 import { peak } from "../../../ui/charts/ChartDetail";
+import type { Band } from "../../../ui/charts/ChartPanel";
 import {
   REFERENCE_HEADROOM,
   bandsFor,
@@ -44,7 +45,7 @@ export function resolveSpec(
   // thing everywhere, and enlarging a chart no longer changes which quantity
   // the mark is. bandsFor only builds an envelope for the specs that can
   // carry one, so every other panel is handed exactly what it already had.
-  const series = bandsFor(spec, res, { withPeakBand: true, extra });
+  const series = cachedBands(spec, res, extra);
 
   // The same bandsFor over a response at another range, for the enlarged
   // view alone -- so a wider window draws exactly as the small one did,
@@ -133,6 +134,45 @@ export function resolveSpec(
     unavailable,
     loading,
   };
+}
+
+// bandsFor's answer per response object and spec. A page re-renders on every
+// poll -- inventories every minute, the series only once a bucket has passed
+// -- and a fresh band array each time defeats the chart's memoised marks, so
+// every path on the tab was rebuilt for data that had not changed. The
+// responses are immutable once parsed, so identity is the whole key: a new
+// answer is a new object and misses. Keyed by the response first so a
+// superseded one, and every entry under it, goes with it. This is a cache
+// rather than a useMemo because the ledger and drive rows resolve their
+// specs in a loop.
+const NO_RESPONSE = {};
+const bandCache = new WeakMap<
+  object,
+  WeakMap<PanelSpec, { extras: (MetricsResponse | null)[]; series: Band[] }>
+>();
+
+function cachedBands(
+  spec: PanelSpec,
+  res: MetricsResponse | null,
+  extra: Partial<Record<PanelSpec["source"], MetricsResponse | null>>,
+): Band[] {
+  const extras = Object.values(extra) as (MetricsResponse | null)[];
+  let bySpec = bandCache.get(res ?? NO_RESPONSE);
+  if (bySpec === undefined) {
+    bySpec = new WeakMap();
+    bandCache.set(res ?? NO_RESPONSE, bySpec);
+  }
+  const hit = bySpec.get(spec);
+  if (
+    hit !== undefined &&
+    hit.extras.length === extras.length &&
+    hit.extras.every((r, i) => r === extras[i])
+  ) {
+    return hit.series;
+  }
+  const series = bandsFor(spec, res, { withPeakBand: true, extra });
+  bySpec.set(spec, { extras, series });
+  return series;
 }
 
 /** What an empty family says while it is still being asked for. */
