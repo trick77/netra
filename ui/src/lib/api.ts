@@ -836,15 +836,17 @@ export function getEvents(params: EventsParams = {}): Promise<Event[]> {
 }
 
 // MetricsParams mirrors internal/hub/httpapi/read.go's metrics() query
-// parsing: family, from, to, step, columns. from/to accept RFC 3339 or unix
-// milliseconds, matching parseTime; step is a Go duration string such as
-// "60s", "5m" or "1h", matching parseStep.
+// parsing: family, from, to, step, columns, key. from/to accept RFC 3339 or
+// unix milliseconds, matching parseTime; step is a Go duration string such as
+// "60s", "5m" or "1h", matching parseStep. key narrows a family keyed on one
+// component (a container, a core, an interface) to that one series.
 export type MetricsParams = {
   family: string;
   from?: string;
   to?: string;
   step?: string;
   columns?: string[];
+  key?: string;
 };
 
 export function getMetrics(
@@ -880,7 +882,9 @@ type FleetMetricsResponse = Omit<MetricsResponse, "series"> & {
  */
 export async function getFleetMetrics(
   hostIds: readonly (number | string)[],
-  params: MetricsParams,
+  // No key: the fleet route does not read one, and every series would come
+  // back to a caller expecting one.
+  params: Omit<MetricsParams, "key">,
 ): Promise<Map<number, MetricsResponse>> {
   const res = await request<FleetMetricsResponse>(
     `/api/v1/metrics${toQueryString({ ...params, hosts: hostIds.join(",") })}`,

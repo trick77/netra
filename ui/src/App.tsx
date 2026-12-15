@@ -792,8 +792,11 @@ function ContainerScreen({
   // One family=container response at another range, for an enlarged chart
   // that wants a wider window than the page. Same call the poll makes, so
   // the dialog and the page ask the hub the same question; useCallback on
-  // hostId alone because it reaches four panels and a new identity per
-  // render would restart the fetch inside any open dialog.
+  // the host and the container alone because it reaches four panels and a
+  // new identity per render would restart the fetch inside any open dialog.
+  //
+  // This container's series alone (`key`): the family unfiltered is every
+  // container on the host, and the page draws one.
   const fetchContainerMetrics = useCallback(
     (next: Range) => {
       const window = rangeWindow(next);
@@ -802,28 +805,23 @@ function ContainerScreen({
         from: window.from,
         to: window.to,
         step: window.step,
+        key: containerKey,
       }) as Promise<MetricsResponse>;
     },
-    [hostId],
+    [hostId, containerKey],
   );
 
   const poll = usePoll(
     async () => {
-      const window = rangeWindow(range);
       const [host, containers, metrics] = await Promise.all([
         getHost(hostId),
         getContainers(hostId),
-        getMetrics(hostId, {
-          family: "container",
-          from: window.from,
-          to: window.to,
-          step: window.step,
-        }),
+        fetchContainerMetrics(range),
       ]);
       return { host, containers, metrics };
     },
     POLL_MS,
-    [hostId, range],
+    [hostId, containerKey, range],
   );
   useAuthRedirect(poll.error, go, {
     name: "container",

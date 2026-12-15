@@ -427,6 +427,7 @@ export function fetchHostFamily(
   family: string,
   range: Range,
   now?: Date,
+  narrow?: { columns?: string[]; key?: string },
 ): Promise<MetricsResponse> {
   const window = rangeWindow(range, now);
   return getMetrics(hostId, {
@@ -434,6 +435,7 @@ export function fetchHostFamily(
     from: window.from,
     to: window.to,
     step: window.step,
+    ...narrow,
   });
 }
 

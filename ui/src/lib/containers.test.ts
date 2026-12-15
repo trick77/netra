@@ -1,10 +1,58 @@
 import { describe, expect, it } from "vitest";
+import type { MetricsResponse } from "./api";
 import {
+  CONTAINER_TREND_COLUMNS,
+  containerTrends,
   fleetContainerNotes,
   fleetContainersBlocked,
   hostContainerNote,
   hostContainersBlocked,
 } from "./containers";
+
+// The narrowed request is all containerTrends gets on the host page, so it
+// must read nothing outside it: a column it reads and the list lacks throws
+// on render. Both shapes, because the hub answers the raw tier with bare
+// names and the rollups with suffixed ones.
+describe("CONTAINER_TREND_COLUMNS", () => {
+  const answer = (tier: string, columns: string[]): MetricsResponse => ({
+    family: "container",
+    tier,
+    step_s: 60,
+    window: { from: "2026-01-01T00:00:00Z", to: "2026-01-01T00:01:00Z" },
+    requested_window: {
+      from: "2026-01-01T00:00:00Z",
+      to: "2026-01-01T00:01:00Z",
+    },
+    warnings: [],
+    key_columns: ["container"],
+    columns,
+    series: [
+      {
+        key: { container: "web" },
+        points: [[Date.parse("2026-01-01T00:00:00Z"), ...columns.map(() => 1)]],
+      },
+    ],
+    truncated: false,
+  });
+
+  it("covers what containerTrends reads at the raw tier", () => {
+    const trend = containerTrends(answer("raw", CONTAINER_TREND_COLUMNS)).get(
+      "web",
+    );
+    expect(trend?.cpu).toContain(1);
+    expect(trend?.netTx).toContain(1);
+    expect(trend?.memLimit).toBe(1);
+  });
+
+  it("covers what containerTrends reads at a rollup", () => {
+    const rolled = CONTAINER_TREND_COLUMNS.map((c) =>
+      c === "mem_limit" ? "mem_limit_max" : `${c}_avg`,
+    );
+    const trend = containerTrends(answer("5m", rolled)).get("web");
+    expect(trend?.mem).toContain(1);
+    expect(trend?.netRx).toContain(1);
+  });
+});
 
 const cgroups = { containers: "no-cgroup-scopes" };
 const socket = { containers: "no-docker-socket" };
