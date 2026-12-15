@@ -141,3 +141,48 @@ export const POLL_MAX_MS = 5 * 60_000;
 export function pollMsFor(stepMs: number): number {
   return Math.min(POLL_MAX_MS, Math.max(POLL_MS, stepMs));
 }
+
+/** A ranged answer held between polls; see seriesWhenDue. */
+export interface HeldSeries<T> {
+  current: { key: string; at: number; value: T } | null;
+}
+
+/**
+ * The series a poll draws, asked for again only once its buckets can have
+ * moved: the held answer while `key` is unchanged and less than
+ * pollMsFor(stepMs) old, a fresh one otherwise.
+ *
+ * For a poll that carries a ranged family beside a right-now claim (a host's
+ * last seen, a listing): the claim keeps the poll's own cadence and the series
+ * stop re-sending an unchanged window every minute. Handing back the SAME
+ * object is half the point -- the charts' memos hold on identity, so a poll
+ * that brought no new series redraws nothing.
+ *
+ * `key` names everything the answer depends on besides time: the range, the
+ * host, the set of hosts asked about. A changed key is never served the held
+ * value. Written only once an answer has arrived, so a run that failed leaves
+ * the next one due.
+ *
+ * Due half a poll EARLY: the ticks that ask are POLL_MS apart, give or take a
+ * timer's jitter and the latency of whatever the poll awaited first, and an
+ * exact threshold let a tick a few ms short of it skip a whole refresh.
+ */
+export async function seriesWhenDue<T>(
+  held: HeldSeries<T>,
+  key: string,
+  stepMs: number,
+  fetch: () => Promise<T>,
+): Promise<T> {
+  const at = Date.now();
+  const last = held.current;
+  if (
+    last !== null &&
+    last.key === key &&
+    at - last.at < pollMsFor(stepMs) - POLL_MS / 2
+  ) {
+    return last.value;
+  }
+  const value = await fetch();
+  held.current = { key, at, value };
+  return value;
+}
