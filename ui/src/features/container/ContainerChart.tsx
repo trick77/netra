@@ -10,7 +10,7 @@ import { Sparkline } from "../../ui/charts/Sparkline";
 import { bytes, percent } from "../../lib/format";
 import { rangeLabel, type Range } from "../../lib/range";
 import { fetchHostFamily } from "../fleet/hostTrends";
-import { containerTrends } from "../../lib/containers";
+import { CONTAINER_TREND_COLUMNS, containerTrends } from "../../lib/containers";
 import type { ContainerRow } from "./columns";
 
 export type ContainerMetric = "cpu" | "mem";
@@ -86,12 +86,19 @@ export function ContainerChart({
   // fallback for the same reason the name cell falls back to it.
   const name = row.name ?? row.container_key;
 
-  // family=container carries every container on the host, so widening one
-  // row's chart costs the host's containers once -- there is no per-container
-  // read route to ask more narrowly. The series for THIS row is then picked
-  // by key, the same way the list itself picks it.
+  // This row's container alone, and only what containerTrends reads. The
+  // series is still picked by key, the same way the list itself picks it.
   const fetchSeries = async (next: Range): Promise<DetailData> => {
-    const res = await fetchHostFamily(row.host_id, "container", next);
+    const res = await fetchHostFamily(
+      row.host_id,
+      "container",
+      next,
+      undefined,
+      {
+        columns: CONTAINER_TREND_COLUMNS,
+        key: row.container_key,
+      },
+    );
     const trend = containerTrends(res).get(row.container_key);
     return {
       // An empty band rather than none: the container existing in the list

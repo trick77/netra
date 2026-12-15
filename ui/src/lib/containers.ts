@@ -212,6 +212,21 @@ export interface ContainerTrend {
 }
 
 /**
+ * The columns containerTrends reads, and so all a request whose only reader
+ * it is needs to ask for: the unfiltered family is four times wider. Base
+ * names, which the hub resolves per tier. A column read below and missing
+ * here throws on render rather than drawing empty, and containers.test.ts
+ * holds the two together.
+ */
+export const CONTAINER_TREND_COLUMNS = [
+  "cpu_pct",
+  "mem_used",
+  "mem_limit",
+  "net_rx",
+  "net_tx",
+];
+
+/**
  * Every container's series in a family=container response, keyed by
  * container_key.
  *

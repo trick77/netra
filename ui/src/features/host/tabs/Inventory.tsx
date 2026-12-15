@@ -35,6 +35,7 @@ import {
   temperatureFromRaw,
 } from "../smart";
 import {
+  CONTAINER_TREND_COLUMNS,
   containerTrends,
   hostContainerNote,
   hostContainersBlocked,
@@ -528,10 +529,13 @@ function DockerOverview({
   // that is all of them states something untrue. See ChartPanel's nowValue.
   const now = (bands: Band[]) => latestValue(containerStackTotal(bands));
 
-  // One family, at the dialog's own range -- the same fetch a row's enlarged
-  // sparkline makes, so widening either costs the host's containers once.
+  // One family, at the dialog's own range: every container, since the panel
+  // stacks them all, and only the columns containerTrends reads. A row's
+  // enlarged sparkline asks for its own container alone.
   const detail = (metric: "cpu" | "mem" | "net") => async (next: Range) => {
-    const res = await fetchHostFamily(hostId, "container", next);
+    const res = await fetchHostFamily(hostId, "container", next, undefined, {
+      columns: CONTAINER_TREND_COLUMNS,
+    });
     return {
       series: containerBands(containerTrends(res), metric),
       window: res.window,

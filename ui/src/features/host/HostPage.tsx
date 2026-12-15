@@ -39,6 +39,7 @@ import { Tabs } from "../../ui/Tabs";
 import { When } from "../../ui/When";
 import { duration } from "../../lib/format";
 import { hostStatus } from "../../lib/host";
+import { CONTAINER_TREND_COLUMNS } from "../../lib/containers";
 import { catalogueOf, EMPTY_CATALOGUE } from "../fleet/conditions";
 import { ChartCursorProvider } from "../../ui/charts/cursor";
 import {
@@ -311,6 +312,16 @@ export function familyStep(family: string, range: Range, step: string): string {
   return family === "smart" && range === "30d" ? "6h" : step;
 }
 
+/**
+ * The columns one family is asked for on this page, where it is narrower
+ * than the whole tier. Only families with a single reader: every view of
+ * family=container here goes through containerTrends, so its list is the
+ * page's. The host families are read by dozens of specs and stay whole.
+ */
+export function familyColumns(family: string): string[] | undefined {
+  return family === "container" ? CONTAINER_TREND_COLUMNS : undefined;
+}
+
 function orNull<T>(p: Promise<T>): Promise<T | null> {
   return p.then(
     (v) => v,
@@ -405,6 +416,7 @@ export function HostPage({
         from: window.from,
         to: window.to,
         step: familyStep(family, next, window.step),
+        columns: familyColumns(family),
       });
     },
     [hostId],
@@ -496,6 +508,7 @@ export function HostPage({
                 from: window.from,
                 to: window.to,
                 step: familyStep(family, range, window.step),
+                columns: familyColumns(family),
               }),
             )
           : Promise.resolve(undefined);
