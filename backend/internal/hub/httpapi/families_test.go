@@ -760,6 +760,33 @@ func TestIntegrationImplausibleSystemdSnapshotIsDroppedWhole(t *testing.T) {
 	}
 }
 
+// The stuck tasks land in stuck_tasks, and a future-stamped snapshot is dropped
+// like the md one below.
+func TestIntegrationStuckTasksAreStoredAndAPoisonOneDropped(t *testing.T) {
+	srv, token, s := newFixture(t)
+	ts := time.Now().Add(-time.Minute).UnixMilli()
+
+	for seq, snap := range []*netrav1.StuckTaskSnapshot{
+		{TsMs: ts, Count: 1, Tasks: []*netrav1.StuckTask{{Pid: 812, Tid: 812, Name: "nfsd", SinceMs: ts}}},
+		{TsMs: time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()},
+	} {
+		req := fullRequest(uint64(seq+1), time.Now().UnixMilli())
+		req.StuckTasks = snap
+		if resp := post(t, srv, token, req); resp.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d, want 200", resp.StatusCode)
+		}
+	}
+
+	var count int
+	if err := s.Pool().QueryRow(context.Background(),
+		`SELECT count FROM stuck_tasks`).Scan(&count); err != nil {
+		t.Fatalf("read stuck_tasks: %v", err)
+	}
+	if count != 1 {
+		t.Errorf("count = %d, want 1: the future snapshot replaced it", count)
+	}
+}
+
 // The md snapshot lands in md_arrays, and one stamped in the future is dropped
 // whole for the reason the systemd one is: its ts guards every later write.
 func TestIntegrationMdSnapshotIsStoredAndAPoisonOneDropped(t *testing.T) {

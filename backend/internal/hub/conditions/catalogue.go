@@ -78,9 +78,10 @@ func Catalogue() []KindInfo {
 		// drive has substituted for damage, which is worth acting on and is not
 		// the same as failing.
 		{Kind: KindDrive, Label: "Drive errors", Severity: SeverityCritical},
+		{Kind: KindStuckTasks, Label: "Stuck tasks", Severity: SeverityWarning},
 
 		// The deviation kinds, last and grouped, because they answer a
-		// different question from the five above: those say something IS
+		// different question from the six above: those say something IS
 		// wrong, these say something is unlike itself. A reader scanning the
 		// filter should hit the definite ones first.
 		//
@@ -94,8 +95,9 @@ func Catalogue() []KindInfo {
 		// normal too.
 		//
 		// Entry severity is warning for all three: a deviation opens at
-		// warning and escalates, where a silent host or a failing drive is
-		// critical from the first observation.
+		// warning and escalates (load never does, see LoadRule), where a
+		// silent host or a failing drive is critical from the first
+		// observation.
 		{Kind: KindTemperature, Label: "Temperature above normal", Severity: SeverityWarning},
 		{Kind: KindProcesses, Label: "Process count above normal", Severity: SeverityWarning},
 		{Kind: KindLoad, Label: "Load above normal", Severity: SeverityWarning},

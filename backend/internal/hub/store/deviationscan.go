@@ -326,7 +326,7 @@ func (s *Store) scanHostGauges(ctx context.Context, scan *conditions.Scan,
 			ReadingTS: readingTS,
 			State:     ewmaOf(hourOf(readingTS), lSlow, lFast, lVar, lWeight, lExc, lFirst, lUpdated, lExcursion),
 			IsOpen:    open[loadKey],
-			Rule:      conditions.RuleFor(conditions.KindLoad, ""),
+			Rule:      conditions.LoadRule(int(deref(threads))),
 			Detail:    detail,
 		})
 	}
@@ -385,12 +385,13 @@ func ewmaOf(hour int, slow, fast, variance, weight, exc *float64,
 	return e
 }
 
-// deref is a nullable timestamp as the zero time for NULL.
-func deref(ts *time.Time) time.Time {
-	if ts == nil {
-		return time.Time{}
+// deref is a nullable column as its zero value for NULL.
+func deref[T any](v *T) T {
+	if v == nil {
+		var zero T
+		return zero
 	}
-	return *ts
+	return *v
 }
 
 // hourOf is the bucket index for a reading, or -1 when there is no reading.

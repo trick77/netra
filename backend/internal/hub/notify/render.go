@@ -143,6 +143,17 @@ func detailNote(kind, severity string, d map[string]any) string {
 		if t, ok := d["text"].(string); ok {
 			return truncate(t, 200)
 		}
+	case conditions.KindStuckTasks:
+		// "since" follows on the same line, so how long is not repeated here.
+		n, ok := number(d["count"])
+		if !ok {
+			return ""
+		}
+		note := fmt.Sprintf("%.0f", n)
+		if names := joinStrings(d["tasks"]); names != "" {
+			note += ", longest " + names
+		}
+		return note
 	case conditions.KindTemperature, conditions.KindProcesses, conditions.KindLoad:
 		note := ""
 		if v, ok := number(d["value"]); ok {
@@ -207,11 +218,15 @@ func busyNote(v float64, severity string, d map[string]any) string {
 
 // mdSync is a detail's md_sync list as one phrase, "md1 check, md2 check", or
 // "" when it carries none.
-func mdSync(d map[string]any) string {
-	if names, ok := d["md_sync"].([]string); ok {
+func mdSync(d map[string]any) string { return joinStrings(d["md_sync"]) }
+
+// joinStrings is a detail's list of strings as one phrase, whether it comes
+// straight from a scan or back from JSON, or "" when there is none.
+func joinStrings(v any) string {
+	if names, ok := v.([]string); ok {
 		return strings.Join(names, ", ")
 	}
-	list, _ := d["md_sync"].([]any)
+	list, _ := v.([]any)
 	names := make([]string, 0, len(list))
 	for _, v := range list {
 		if s, ok := v.(string); ok && s != "" {

@@ -203,6 +203,25 @@ type FamilyRule struct {
 	// I/O: all of them are judged as before. See BusyThresholds and the header
 	// of ewma.go for the reasoning.
 	LoadGated bool
+
+	// MinWarn is the lowest the warning line may sit, however quiet the
+	// subject's history. Zero for none.
+	MinWarn float64
+
+	// OpenFor is how long this kind must be outside its band before it is
+	// raised, where that is not the package's OpenFor. Zero means it is.
+	OpenFor time.Duration
+
+	// WarnOnly keeps the kind from ever being critical.
+	WarnOnly bool
+}
+
+// openFor is the rule's own OpenFor, or the package's.
+func (r FamilyRule) openFor() time.Duration {
+	if r.OpenFor > 0 {
+		return r.OpenFor
+	}
+	return OpenFor
 }
 
 // When a host counts as busy, for a LoadGated rule.
@@ -268,10 +287,18 @@ func idleWarn(b Bucket, rule FamilyRule, lim Limits) float64 {
 	return idleBounds(b, rule, lim).Warn
 }
 
-// idleBounds is the learned band for one hour, capped by the hard limits.
+// idleBounds is the learned band for one hour, capped by the hard limits and
+// lifted to the rule's MinWarn. The fold and the judge both take it from here:
+// the fold stamps ExcursionSince against this line and the judge measures
+// OpenFor from that stamp.
 func idleBounds(b Bucket, rule FamilyRule, lim Limits) Bounds {
 	w, c := b.Band(rule.Floor)
-	return DeviationThresholds(w, c, lim, rule.Ceilings)
+	bounds := DeviationThresholds(w, c, lim, rule.Ceilings)
+	if lift := rule.MinWarn - bounds.Warn; lift > 0 {
+		bounds.Warn += lift
+		bounds.Crit += lift
+	}
+	return bounds
 }
 
 // BusyThresholds is the pair a LoadGated reading is judged against while the
@@ -363,7 +390,10 @@ func RuleFor(kind, chip string) FamilyRule {
 	case KindProcesses:
 		return FamilyRule{Floor: 50, MinSpan: TauSlow}
 	case KindLoad:
-		return FamilyRule{Floor: 0.5, MinSpan: TauSlow}
+		// Without the thread count, which LoadRule adds.
+		return FamilyRule{
+			Floor: 0.5, MinSpan: TauSlow, OpenFor: LoadOpenFor, WarnOnly: true,
+		}
 	}
 	return FamilyRule{}
 }

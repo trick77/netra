@@ -110,6 +110,9 @@ func JudgeDeviation(scan *Scan, key Key, in DeviationInput) {
 	// Fast, not the raw reading: the smoothing keeps sensor jitter and a single
 	// odd sample out of the judgement.
 	severity := DeviationSeverity(in.State.Fast, bounds)
+	if severity == SeverityCritical && in.Rule.WarnOnly {
+		severity = SeverityWarning
+	}
 	if severity == "" {
 		// A busy reading inside the chip's limits says nothing about an idle
 		// fault already open on this subject: a dead fan is not cured by a
@@ -147,7 +150,7 @@ func JudgeDeviation(scan *Scan, key Key, in DeviationInput) {
 	// the condition on its very first reading with no suppression whatever.
 	// Fail closed, so a state the fold has not marked cannot be raised.
 	if !in.IsOpen && (in.State.ExcursionSince.IsZero() ||
-		in.ReadingTS.Sub(in.State.ExcursionSince) < OpenFor) {
+		in.ReadingTS.Sub(in.State.ExcursionSince) < in.Rule.openFor()) {
 		scan.Unjudged[key] = true
 		delete(scan.Seen, key)
 		return
@@ -174,6 +177,10 @@ func JudgeDeviation(scan *Scan, key Key, in DeviationInput) {
 		// exactly, and without the API joining a hypertable once per open row
 		// on every fleet page load.
 		"measured_ts": in.ReadingTS.UTC().Format(time.RFC3339),
+	}
+	if in.Rule.WarnOnly {
+		// A line this kind never acts on.
+		delete(detail, "crit")
 	}
 	if in.Rule.Unit != "" {
 		detail["unit"] = in.Rule.Unit
