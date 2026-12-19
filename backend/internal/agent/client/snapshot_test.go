@@ -123,6 +123,7 @@ func (m *mdCollector) Collect(context.Context) (*collector.Result, error) {
 			TsMs:   m.n,
 			Arrays: []*netrav1.MdArray{{Name: "md2", SyncAction: "check"}},
 		},
+		StuckTasks: &netrav1.StuckTaskSnapshot{TsMs: m.n, Count: 1},
 	}, nil
 }
 
@@ -145,6 +146,9 @@ func TestMdSnapshotSendsTheNewestAndClearsOnAck(t *testing.T) {
 	got := rec.last().GetMdSnapshot()
 	if got.GetTsMs() != 2 || len(got.GetArrays()) != 1 {
 		t.Fatalf("md snapshot = %v, want the second scrape's", got)
+	}
+	if got := rec.last().GetStuckTasks(); got.GetTsMs() != 2 || got.GetCount() != 1 {
+		t.Fatalf("stuck tasks = %v, want the second scrape's", got)
 	}
 
 	c.ScrapeOnce(ctx)

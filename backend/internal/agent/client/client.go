@@ -139,6 +139,8 @@ type Client struct {
 	// scrape makes one while the host has arrays, so riding the ring would
 	// buffer a copy per minute of an outage to send only the last.
 	pendingMdSnapshot *netrav1.MdSnapshot
+	// pendingStuckTasks is the same for hanging threads.
+	pendingStuckTasks *netrav1.StuckTaskSnapshot
 	// replaying stays true for the WHOLE of a replay, not just its first
 	// batch. It was cleared on the first successful partial drain, so
 	// recovering 7200 buffered samples flagged batch 1 as backfill and the
@@ -629,6 +631,9 @@ func (c *Client) collect(ctx context.Context) *buffer.Scrape {
 		if res.MdSnapshot != nil {
 			c.pendingMdSnapshot = res.MdSnapshot
 		}
+		if res.StuckTasks != nil {
+			c.pendingStuckTasks = res.StuckTasks
+		}
 		appendFamilies(scrape, res)
 	}
 	elapsed := time.Since(start)
@@ -810,7 +815,8 @@ func (c *Client) Flush(ctx context.Context) error {
 	// meaningful share of maxBatchRows, and a bound that does not know about
 	// them is a bound that stops holding on exactly the large hosts it exists
 	// for.
-	rows := len(c.pendingSnapshot.GetUnits()) + len(c.pendingMdSnapshot.GetArrays())
+	rows := len(c.pendingSnapshot.GetUnits()) + len(c.pendingMdSnapshot.GetArrays()) +
+		len(c.pendingStuckTasks.GetTasks())
 	for i, e := range pending {
 		next := countRows(e.Scrape)
 		// The i > 0 guard lets a single oversized scrape through on its own.
@@ -883,6 +889,7 @@ func (c *Client) Flush(ctx context.Context) error {
 	// the same delivery path whose failure created the divergence.
 	req.SystemdSnapshot = c.pendingSnapshot
 	req.MdSnapshot = c.pendingMdSnapshot
+	req.StuckTasks = c.pendingStuckTasks
 	// Anything sent after a failed flush is replayed history, and the hub
 	// needs to know so it can invalidate the affected aggregate ranges.
 	req.Backfill = c.replaying
@@ -1041,6 +1048,7 @@ func (c *Client) Flush(ctx context.Context) error {
 	// nothing can have replaced it since it went out.
 	c.pendingSnapshot = nil
 	c.pendingMdSnapshot = nil
+	c.pendingStuckTasks = nil
 	c.sendMetadata = resp.GetRequestMetadata()
 	// Cleared only once the ring is actually EMPTY. A partial drain means
 	// there is still buffered history behind this batch, and every batch of it

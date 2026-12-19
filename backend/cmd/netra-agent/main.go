@@ -48,6 +48,7 @@ func run() error {
 	// Packages against its database's mtime with a daily floor. Handing each
 	// constructor an interval that nothing read described a schedule that did
 	// not exist.
+	procs := collector.NewProcs(cfg.ProcRoot, cfg.PidHost)
 	collectors := []collector.Collector{
 		collector.NewCPU(cfg.ProcRoot),
 		collector.NewPerCoreCPU(cfg.ProcRoot),
@@ -56,7 +57,8 @@ func run() error {
 		collector.NewKernelStat(cfg.ProcRoot),
 		collector.NewVMStat(cfg.ProcRoot),
 		collector.NewLimits(cfg.ProcRoot),
-		collector.NewProcs(cfg.ProcRoot, cfg.PidHost),
+		procs,
+		collector.NewStuckTasks(cfg.ProcRoot, procs),
 		collector.NewNetstat(cfg.ProcRoot),
 		collector.NewUsers(collector.LogindSessions, cfg.UtmpPath),
 
