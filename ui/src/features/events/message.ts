@@ -55,6 +55,7 @@ export const CONDITION_EVENT_TYPES = [
   "disk",
   "failed-units",
   "drive",
+  "stuck-tasks",
   // The deviation kinds. `temperature` is a condition and is not the kernel's
   // `thermal` a few lines up, which is an occurrence: the kernel says it
   // throttled at a moment, this says a sensor has been outside its own normal
@@ -554,6 +555,15 @@ function readingClause(
   f: Record<string, unknown>,
   severity: string,
 ): string {
+  // Which tasks, as the hub named them then: the condition row is refreshed
+  // every minute and says only what is stuck now.
+  if (type === "stuck-tasks") {
+    const n = count(f, "count");
+    if (n === 0) return "";
+    const named = stringList(f["tasks"]).join(", ");
+    return named === "" ? String(n) : `${n}, longest ${named}`;
+  }
+
   // A deviation NAMES ITS NUMBERS, where the five older kinds do not, and the
   // difference is not inconsistency.
   //
@@ -654,12 +664,16 @@ function busyCrossed(f: Record<string, unknown>, severity: string): string {
 
 /** "md1 check, md2 check running", from a condition's md_sync list, or "". */
 export function mdSyncNote(fields: Record<string, unknown>): string {
-  const list = fields["md_sync"];
-  if (!Array.isArray(list)) return "";
-  const names = list.filter(
+  const names = stringList(fields["md_sync"]);
+  return names.length === 0 ? "" : `${names.join(", ")} running`;
+}
+
+/** The strings of a detail's list, [] for anything that is not one. */
+function stringList(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  return v.filter(
     (one): one is string => typeof one === "string" && one !== "",
   );
-  return names.length === 0 ? "" : `${names.join(", ")} running`;
 }
 
 /** One deviation figure with its unit, or "" when the detail did not carry it.
@@ -687,6 +701,7 @@ export const CONDITION_LABELS: Record<string, string> = {
   disk: "Filesystem nearly full",
   "failed-units": "Failed units",
   drive: "Drive errors",
+  "stuck-tasks": "Stuck tasks",
   temperature: "Temperature above normal",
   processes: "Process count above normal",
   load: "Load above normal",
@@ -770,6 +785,7 @@ export function messageOf(event: Event): string {
     case "disk":
     case "failed-units":
     case "drive":
+    case "stuck-tasks":
     case "temperature":
     case "processes":
     case "load":

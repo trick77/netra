@@ -25,7 +25,8 @@
 #   names only), filesystems, systemd, packages.
 #
 # Needing the host PID namespace (`pid: host`, rendered unconditionally):
-#   procs, and per-container net_rx/net_tx.
+#   procs, stuck tasks (threads hanging in uninterruptible sleep), and
+#   per-container net_rx/net_tx.
 #
 # Needing a privilege the operator grants explicitly:
 #   SMART (device access), kmsg (the /dev/kmsg device plus CAP_SYSLOG).

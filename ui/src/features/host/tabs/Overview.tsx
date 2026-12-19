@@ -61,6 +61,7 @@ import {
   severityOf,
   staleNote,
   str,
+  stuckTasksPhrase,
   type Catalogue,
 } from "../../fleet/conditions";
 
@@ -275,6 +276,13 @@ export function needsAttention(input: {
     });
   }
 
+  for (const row of rowsOf("stuck-tasks")) {
+    out.push({
+      ...carry(row),
+      what: `${stuckTasksPhrase(row)}${staleNote(row, now)}`,
+    });
+  }
+
   // The deviation kinds, in the fleet page's own words, one line per subject.
   // A host-wide kind has no subject, so the catalogue's label names it.
   for (const kind of ["temperature", "processes", "load"]) {
@@ -342,6 +350,7 @@ export function needsAttention(input: {
     "disk",
     "drive",
     "failed-units",
+    "stuck-tasks",
     "temperature",
     "processes",
     "load",
