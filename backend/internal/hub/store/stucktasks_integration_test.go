@@ -103,4 +103,14 @@ func TestIntegrationStuckTasksUnjudgedWithoutACurrentSnapshot(t *testing.T) {
 	if !scan.Unjudged[key] || scan.Seen[key] {
 		t.Errorf("stale snapshot: unjudged=%v seen=%v, want unjudged only", scan.Unjudged[key], scan.Seen[key])
 	}
+
+	// An agent that can no longer look must not hold a condition open forever.
+	blind := newHost(ctx, t, s, "blind")
+	seedHostCurrent(ctx, t, s, blind, now)
+	applyStuck(ctx, t, s, blind, now.Add(-2*time.Hour), 1,
+		&netrav1.StuckTask{Pid: 812, Tid: 812, Name: "nfsd", SinceMs: now.Add(-3 * time.Hour).UnixMilli()})
+	scan, key = scanStuck(ctx, t, s, blind, now)
+	if _, bad := scan.Bad[key]; bad || scan.Unjudged[key] || scan.Seen[key] {
+		t.Errorf("long gone: bad=%v unjudged=%v seen=%v, want none", bad, scan.Unjudged[key], scan.Seen[key])
+	}
 }

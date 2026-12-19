@@ -24,3 +24,22 @@ func TestTemperatureStalenessMatchesTheScanWindow(t *testing.T) {
 		}
 	}
 }
+
+// A restarted agent says nothing about stuck tasks for a while, and the row
+// must not go on naming PIDs as though they had just been seen.
+func TestStuckTasksGoStaleWithTheirSnapshot(t *testing.T) {
+	lastSeen := testNow
+	for _, tc := range []struct {
+		age  time.Duration
+		want bool
+	}{
+		{0, false},
+		{conditions.StaleAfter, false},
+		{conditions.StaleAfter + time.Second, true},
+	} {
+		measured := lastSeen.Add(-tc.age)
+		if got := subjectIsStale(conditions.KindStuckTasks, &measured, &lastSeen); got != tc.want {
+			t.Errorf("measured %v before last_seen: stale = %v, want %v", tc.age, got, tc.want)
+		}
+	}
+}

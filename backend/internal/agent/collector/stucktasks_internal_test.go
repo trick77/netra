@@ -103,11 +103,21 @@ func TestAThreadThatNeverRunsIsStuckAfterFiveMinutes(t *testing.T) {
 func TestABusyThreadInDIsNeverStuck(t *testing.T) {
 	r := newStuckRig(t)
 	r.run(120, func(m int) {
-		r.task(900, 900, "postgres", "D", 1000+m)
+		r.task(900, 900, "postgres", "D", 1000+300*m)
 		if got := r.scrape(); got.GetCount() != 0 {
 			t.Fatalf("minute %d: a thread that keeps running was reported: %v", m, got)
 		}
 	})
+}
+
+// A dead NFS server that refuses the connection has every waiting thread wake
+// about once a second to try again.
+func TestAThreadThatOnlyRetriesIsStuck(t *testing.T) {
+	r := newStuckRig(t)
+	got := r.run(10, func(m int) { r.task(812, 812, "df", "D", 10+76*m) })
+	if got.GetCount() != 1 {
+		t.Errorf("snapshot = %v, want the retrying thread", got)
+	}
 }
 
 func TestAnInterruptedWaitStartsOver(t *testing.T) {

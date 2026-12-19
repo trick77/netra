@@ -27,7 +27,8 @@ func (s *Service) Conditions(ctx context.Context, _ time.Time) (ConditionsRespon
 	// The subject's own last reading, joined per kind, because staleness is not
 	// one question. A mount is measured on every scrape tick; a drive is
 	// measured on whatever AGENT_SMART_INTERVAL the operator set. Kinds whose
-	// subject IS the host have no join and no measured_ts: their measurement is
+	// subject IS the host -- stuck tasks aside, which a restarted agent stays
+	// quiet about while the host reports on -- have no join and no measured_ts: their measurement is
 	// last_seen, and the silent condition already states it.
 	rows, err := s.pool.Query(ctx, `
 		SELECT c.id, c.host_id, h.hostname, c.kind, c.subject, c.severity,
@@ -43,6 +44,7 @@ func (s *Service) Conditions(ctx context.Context, _ time.Time) (ConditionsRespon
 		         -- the same question by scanning a hypertable once per open
 		         -- row, on every fleet page load.
 		         WHEN 'temperature' THEN (c.detail ->> 'measured_ts')::timestamptz
+		         WHEN 'stuck-tasks' THEN st.ts
 		       END AS measured_ts,
 		       hc.last_seen
 		  FROM host_conditions c
@@ -54,6 +56,8 @@ func (s *Service) Conditions(ctx context.Context, _ time.Time) (ConditionsRespon
 		         ON fc.host_id = f.host_id AND fc.fs_id = f.id
 		  LEFT JOIN devices d
 		         ON c.kind = 'drive' AND d.host_id = c.host_id AND d.device = c.subject
+		  LEFT JOIN stuck_tasks st
+		         ON c.kind = 'stuck-tasks' AND st.host_id = c.host_id
 		 WHERE c.resolved_ts IS NULL
 		 ORDER BY c.host_id, c.kind, c.subject`)
 	if err != nil {
@@ -97,7 +101,7 @@ func subjectIsStale(kind string, measured, lastSeen *time.Time) bool {
 		return false
 	}
 	switch kind {
-	case conditions.KindDisk:
+	case conditions.KindDisk, conditions.KindStuckTasks:
 		return lastSeen.Sub(*measured) > conditions.StaleAfter
 	case conditions.KindDrive:
 		return lastSeen.Sub(*measured) > conditions.DriveStaleAfter

@@ -15,6 +15,13 @@ import (
 // longest stuck first: where to start looking, as with failed units.
 const stuckTaskNamed = 3
 
+// stuckTasksForgottenAfter is how long a host may report without saying anything
+// about stuck tasks before an open condition is given up. Well past the few
+// minutes a restarted agent stays quiet; beyond it the agent has lost the
+// ability to look -- rolled back, or recreated without the host's PID
+// namespace -- and nothing would ever close the condition.
+const stuckTasksForgottenAfter = time.Hour
+
 // stuckTaskNames is the first few tasks as "nfsd (pid 812)". Threads of one
 // process that share a name are named once.
 func stuckTaskNames(tasks []stuckTaskJSON) []string {
@@ -72,7 +79,8 @@ func (s *Store) ApplyStuckTasks(ctx context.Context, hostID int32, snap *netrav1
 //
 // A host with no row, or none as recent as the rest of what it reports, is
 // unjudged: an agent too old to say, or one that restarted and has not watched
-// long enough. Neither may close an open condition.
+// long enough. Neither may close an open condition, until
+// stuckTasksForgottenAfter.
 func (s *Store) scanStuckTasks(ctx context.Context, scan *conditions.Scan) error {
 	rows, err := s.pool.Query(ctx, `
 		SELECT hc.host_id, hc.last_seen, st.ts, st.count, st.since, st.tasks
@@ -96,7 +104,9 @@ func (s *Store) scanStuckTasks(ctx context.Context, scan *conditions.Scan) error
 		key := conditions.Key{HostID: hostID, Kind: conditions.KindStuckTasks}
 		// Both on the agent's clock, so its being wrong does not matter.
 		if ts == nil || lastSeen.Sub(*ts) > conditions.StaleAfter {
-			scan.Unjudged[key] = true
+			if ts == nil || lastSeen.Sub(*ts) <= stuckTasksForgottenAfter {
+				scan.Unjudged[key] = true
+			}
 			continue
 		}
 		scan.Seen[key] = true
