@@ -44,6 +44,9 @@ type Scrape struct {
 
 	// MdSnapshot is the array as the agent reports it every scrape.
 	MdSnapshot *netrav1.MdSnapshot
+
+	// StuckTasks is the host's hanging threads, likewise.
+	StuckTasks *netrav1.StuckTaskSnapshot
 }
 
 // Rows counts what this scrape will insert. The batcher bounds a POST by rows
@@ -56,7 +59,8 @@ func (s *Scrape) Rows() int {
 		len(s.Filesystems) + len(s.Smart) +
 		len(s.SystemdEvents) + len(s.PackageEvents) +
 		len(s.Addresses) + len(s.Interfaces) + len(s.Packages) +
-		len(s.SystemdSnapshot.GetUnits()) + len(s.MdSnapshot.GetArrays())
+		len(s.SystemdSnapshot.GetUnits()) + len(s.MdSnapshot.GetArrays()) +
+		len(s.StuckTasks.GetTasks())
 	if s.Host != nil {
 		n++
 	}
@@ -252,7 +256,28 @@ func (g *Generator) Scrape(ts time.Time, opt Options) *Scrape {
 
 	s.SystemdSnapshot = g.systemdSnapshot(ts)
 	s.MdSnapshot = g.mdSnapshot(ts)
+	s.StuckTasks = g.stuckTasks(ts)
 	return s
+}
+
+// stuckTasks is the host's hanging threads as a real agent reports them every
+// scrape, none of them included. nil where the agent sees only its own PID
+// namespace and cannot say.
+func (g *Generator) stuckTasks(ts time.Time) *netrav1.StuckTaskSnapshot {
+	if g.p.Capabilities["processes"] == "namespaced" {
+		return nil
+	}
+	snap := &netrav1.StuckTaskSnapshot{
+		TsMs: ts.UnixMilli(), Count: uint32(len(g.p.StuckTasks)), //nolint:gosec // a handful, written in archetypes.go
+	}
+	for i, name := range g.p.StuckTasks {
+		pid := uint32(21800 + 40*i) //nolint:gosec // as above
+		snap.Tasks = append(snap.Tasks, &netrav1.StuckTask{
+			Pid: pid, Tid: pid, Name: name,
+			SinceMs: ts.Add(-time.Duration(40-5*i) * time.Minute).UnixMilli(),
+		})
+	}
+	return snap
 }
 
 // cpuTotal is the value everything else on the host is derived from, so a

@@ -509,6 +509,8 @@ func homeNAS() *Profile {
 		PkgFormat:   "dpkg",
 		CPUBase:     6,
 		MemUsedFrac: 0.41,
+		// A backup onto a mount whose server went away.
+		StuckTasks: []string{"rsync", "df"},
 
 		SwapTotal: 2 * gib,
 

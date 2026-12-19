@@ -586,6 +586,19 @@ function names(v: unknown): string[] {
   return v.filter((one): one is string => typeof one === "string");
 }
 
+/** A stuck-tasks row as a phrase, for the fleet list and the host page:
+ * "5 stuck tasks — nfsd (pid 812), ls (pid 900)", the longest stuck first. */
+export function stuckTasksPhrase(row: ConditionRow): string {
+  const detail = fields(row);
+  const count = num(detail.count);
+  const what =
+    count === null
+      ? "stuck tasks"
+      : `${count} stuck ${count === 1 ? "task" : "tasks"}`;
+  const named = names(detail.tasks).join(", ");
+  return named === "" ? what : `${what} — ${named}`;
+}
+
 /**
  * The severity words the wire uses, narrowed to the ones a badge can draw.
  *
@@ -793,6 +806,17 @@ export function hostConditions(
     });
   }
 
+  const stuck = of("stuck-tasks");
+  if (stuck !== undefined) {
+    out.push({
+      ...common(stuck),
+      what: `${stuckTasksPhrase(stuck)}${staleNote(stuck, now)}`,
+      evidence: null,
+      // Load, processes and the blocked count beside them.
+      tab: "system",
+    });
+  }
+
   // Anything the hub raised that this renderer has no sentence for still
   // appears, named by the catalogue.
   //
@@ -862,6 +886,7 @@ export function hostConditions(
     "failed-units",
     "disk",
     "drive",
+    "stuck-tasks",
     "temperature",
     "processes",
     "load",

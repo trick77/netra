@@ -53,6 +53,26 @@ function sentence(rows: ConditionRow[]): string {
   return out.length === 0 ? "" : String(out[0].what);
 }
 
+describe("the stuck-tasks condition", () => {
+  it("counts them and names the longest stuck", () => {
+    expect(
+      sentence([
+        deviationRow("stuck-tasks", {
+          count: 5,
+          tasks: ["nfsd (pid 812)", "ls (pid 900)"],
+        }),
+      ]),
+    ).toBe("5 stuck tasks — nfsd (pid 812), ls (pid 900)");
+    expect(sentence([deviationRow("stuck-tasks", { count: 1 })])).toBe(
+      "1 stuck task",
+    );
+  });
+
+  it("still appears when its detail is lost", () => {
+    expect(sentence([deviationRow("stuck-tasks", {})])).toBe("stuck tasks");
+  });
+});
+
 describe("the deviation conditions", () => {
   it("names the sensor, its reading, and what it normally reads", () => {
     expect(

@@ -92,6 +92,10 @@ type Profile struct {
 	// Empty on a host with no software RAID.
 	Mdraid string
 
+	// StuckTasks names the threads hanging on this host for as long as it is
+	// simulated. Empty on a host where everything runs.
+	StuckTasks []string
+
 	// FileMax is /proc/sys/fs/file-max, the ceiling the file-descriptor
 	// meter reads against. Zero means int64 max, which is what a great many
 	// hosts leave it at as "no practical limit" and what the UI renders as

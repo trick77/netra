@@ -27,6 +27,32 @@ function deviation(
   };
 }
 
+describe("messageOf, stuck tasks", () => {
+  it("names the tasks stuck when it opened", () => {
+    const tasks = ["nfsd (pid 812)", "ls (pid 900)"];
+    expect(
+      messageOf(
+        deviation("stuck-tasks", { transition: "opened", count: 5, tasks }),
+      ),
+    ).toBe("Stuck tasks — 5, longest nfsd (pid 812), ls (pid 900)");
+    expect(
+      messageOf(deviation("stuck-tasks", { transition: "opened", count: 1 })),
+    ).toBe("Stuck tasks — 1");
+  });
+
+  it("says how long they hung once cleared", () => {
+    expect(
+      messageOf(
+        deviation("stuck-tasks", {
+          transition: "cleared",
+          reason: "cleared",
+          open_ms: 41 * 60_000,
+        }),
+      ),
+    ).toBe("Stuck tasks cleared after 41 m");
+  });
+});
+
 describe("messageOf, deviation conditions", () => {
   // THE WHOLE REASON THESE KINDS NAME THEIR NUMBERS. "Above normal" is not a
   // complete thought without the normal it is above, and that figure is

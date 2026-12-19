@@ -390,7 +390,7 @@ answers, no compatibility promise — and is not a provisioning interface.)
 | Nothing but `/proc` and `/sys` | CPU, per-core CPU, memory, load, kernelstat, vmstat, limits, netstat, procs, users, disk I/O, sensors, mdraid |
 | `network_mode: host` | network, addresses |
 | A mount | containers (the host's cgroup v2 hierarchy, plus the Docker socket for names **and** for per-container `net_rx`/`net_tx`), filesystems (marker dirs), systemd (D-Bus socket), packages (dpkg or apk db) |
-| `pid: host` | procs, and per-container `net_rx`/`net_tx` |
+| `pid: host` | procs, stuck tasks (threads hanging in uninterruptible sleep), and per-container `net_rx`/`net_tx` |
 | An explicit privilege | SMART (`SYS_RAWIO`, plus `SYS_ADMIN` for NVMe, plus the `/dev` bind and its device cgroup rules) |
 
 A collector that cannot run reports **why** as a capability and is skipped. It

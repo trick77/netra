@@ -367,6 +367,9 @@ func (h *host) request(scrapes []*Scrape, isBackfill bool) *netrav1.IngestReques
 		if s.MdSnapshot != nil {
 			req.MdSnapshot = s.MdSnapshot
 		}
+		if s.StuckTasks != nil {
+			req.StuckTasks = s.StuckTasks
+		}
 	}
 	return req
 }
