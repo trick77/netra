@@ -94,8 +94,11 @@ import (
 // says nothing about.
 //
 // LOAD IS NOT GATED; it is judged on the part of load5 that CPU in use does not
-// explain (load.go), so a job raises the CPU side as much as the load and
-// leaves nothing to judge. Hour buckets learned on raw load5 before that
+// explain (load.go), so a CPU-bound job raises the CPU side as much as the load
+// and leaves nothing to judge. What a job does leave -- waiting for the disk or
+// for a thread -- stays under LoadRule's line unless it is more than the host
+// has threads for half an hour; below that line it is learned like any other
+// reading. Hour buckets learned on raw load5 before that
 // change do not simply narrow: Var is fed (x - Slow)^2 while Slow still sits at
 // the old raw level, so the band first widens and takes several TauSlow
 // (weeks) to settle. Until then an hour that had learned a recurring job stays

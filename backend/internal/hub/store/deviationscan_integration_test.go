@@ -681,9 +681,9 @@ func TestIntegrationABoardSensorIgnoresLoad(t *testing.T) {
 
 // loadSpike is a host with `threads` hardware threads (0: unknown) whose load5
 // idled at 0.5 on 3 % CPU for eight days, then climbed toward `load` the way
-// the kernel's 5-minute average does, on `cpu` percent, for the last forty
-// minutes -- long enough that the CPU window (LoadExplainWindow) lies inside
-// the climb and load5 has all but reached `load`. steal is cpu_steal over the
+// the kernel's 5-minute average does, on `cpu` percent, for the last hour --
+// long enough that the CPU window (LoadExplainWindow) lies inside the climb,
+// load5 has all but reached `load` and LoadOpenFor has passed. steal is cpu_steal over the
 // climb, a share of the same jiffies as cpu.
 type loadSpike struct {
 	load    float64
@@ -726,7 +726,7 @@ func (sp loadSpike) run(t *testing.T, name string) (conditions.Scan, conditions.
 		}
 	}
 
-	const minutes = 40
+	const minutes = 60
 	const idle = 0.5
 	seedHostLoadSeries(ctx, t, s, host, now.Add(-minutes*time.Minute), 8*24*60,
 		func(int) float64 { return idle }, 3, 0)
@@ -810,20 +810,42 @@ func TestIntegrationALoadWithoutAThreadCountIsJudgedRaw(t *testing.T) {
 
 // Steal is CPU the hypervisor gave elsewhere: a task waiting for it is
 // waiting, not running. 100 % cpu_total with half of it stolen explains 2 of
-// 4 threads, and the other 2 of a load of 4 are judged.
+// 4 threads, and the other 6 of a load of 8 are judged.
 func TestIntegrationStolenCPUDoesNotExplainLoad(t *testing.T) {
-	scan, key := loadSpike{load: 4, cpu: 100, steal: 50, threads: 4}.run(t, "stolen-load")
+	scan, key := loadSpike{load: 8, cpu: 100, steal: 50, threads: 4}.run(t, "stolen-load")
 
 	f, bad := scan.Bad[key]
 	if !bad {
-		t.Fatalf("a load of 4 on half-stolen CPUs was not raised; unjudged=%v seen=%v",
+		t.Fatalf("a load of 8 on half-stolen CPUs was not raised; unjudged=%v seen=%v",
 			scan.Unjudged[key], scan.Seen[key])
 	}
 	if explained, _ := f.Detail["explained"].(float64); math.Abs(explained-2) > 0.1 {
 		t.Errorf("detail explained = %v, want about 2", f.Detail["explained"])
 	}
-	if value, _ := f.Detail["value"].(float64); math.Abs(value-2) > 0.2 {
-		t.Errorf("detail value = %v, want about 2 unexplained", f.Detail["value"])
+	if value, _ := f.Detail["value"].(float64); math.Abs(value-6) > 0.2 {
+		t.Errorf("detail value = %v, want about 6 unexplained", f.Detail["value"])
+	}
+}
+
+// The same waiting load on two hosts: more than one task per thread on the
+// small one, less on the large one. The line follows the host's own threads.
+func TestIntegrationTheLoadLineFollowsTheThreads(t *testing.T) {
+	scan, key := loadSpike{load: 6, cpu: 1, threads: 4}.run(t, "small")
+	f, bad := scan.Bad[key]
+	if !bad {
+		t.Fatalf("6 waiting on 4 threads was not raised; unjudged=%v seen=%v",
+			scan.Unjudged[key], scan.Seen[key])
+	}
+	if f.Severity != conditions.SeverityWarning {
+		t.Errorf("severity = %q, want warning", f.Severity)
+	}
+	if crit, ok := f.Detail["crit"]; ok {
+		t.Errorf("detail carries crit = %v, a line load never acts on", crit)
+	}
+
+	scan, key = loadSpike{load: 6, cpu: 1, threads: 16}.run(t, "large")
+	if f, bad := scan.Bad[key]; bad || !scan.Seen[key] {
+		t.Errorf("6 waiting on 16 threads: bad=%v (%v), want judged and fine", bad, f.Detail)
 	}
 }
 

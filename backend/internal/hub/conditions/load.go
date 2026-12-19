@@ -34,6 +34,31 @@ const LoadTau = 5 * time.Minute
 // tail's 1.8 % of a 128-task job is 2.3 unexplained, past a warn of 1.5.
 const LoadExplainWindow = 8 * LoadTau
 
+// LoadOpenFor is how long the unexplained load must last before it is raised.
+//
+// Work waits: a compiler, a backup or a database queues on the disk and starts
+// more tasks than there are threads, for minutes, at any hour, and is fine.
+// Three minutes raised every such job. Half an hour of it is a host that cannot
+// keep up.
+const LoadOpenFor = 30 * time.Minute
+
+// LoadRule is the load rule for a host with this many hardware threads, 0 for
+// unknown.
+//
+// The line is never below one waiting task per thread. The learned band alone
+// warned at 1.5 over the normal of a quiet host, whether it had 2 threads or
+// 128.
+//
+// That leaves a dead mount with a handful of tasks on it under the line, and
+// deliberately: hanging is not a matter of how many, and KindStuckTasks raises
+// it from the first one. For the same reason load never goes critical: how
+// far past the line it is says how much work there is, not that anything broke.
+func LoadRule(threads int) FamilyRule {
+	rule := RuleFor(KindLoad, "")
+	rule.MinWarn = float64(max(threads, 0))
+	return rule
+}
+
 // ExplainedLoad is the cores' worth of CPU in use over the last few minutes,
 // smoothed like load5: the mean of cpuTotal[i] / 100 x threads weighted by
 // exp(-ages[i] / LoadTau), where ages[i] is how long before the reading sample

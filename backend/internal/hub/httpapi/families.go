@@ -154,6 +154,15 @@ func (h *IngestHandler) storeFamilies(ctx context.Context, hostID int32, req *ne
 		}
 	}
 
+	// And the stuck tasks, whose row is guarded on ts as well.
+	if snap := req.GetStuckTasks(); snap != nil {
+		if !plausibleTs(snap.GetTsMs(), future) {
+			logDropped(hostID, "stuck tasks", 1)
+		} else if err := h.store.ApplyStuckTasks(ctx, hostID, snap); err != nil {
+			return fmt.Errorf("stuck tasks: %w", err)
+		}
+	}
+
 	return nil
 }
 

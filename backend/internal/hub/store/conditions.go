@@ -153,19 +153,25 @@ var readingKeys = []string{
 	"source", "unit", "md_sync", "load", "explained",
 }
 
-// withReading carries a deviation finding's reading of that moment into its
-// opened or escalated event. The condition row is refreshed on every pass, so
-// without this the log could only print the bare label once the row moved on
-// or closed. Only for the deviation kinds: the others render from their own
-// event keys, and a disk finding's detail must not leak into its log row. The
-// event's own keys win over a finding key of the same name.
+// stuckTaskKeys are the same for stuck tasks: how many, and the first few.
+var stuckTaskKeys = []string{"count", "tasks"}
+
+// withReading carries a deviation finding's reading of that moment, or which
+// tasks were stuck, into its opened or escalated event. The condition row is
+// refreshed on every pass, so without this the log could only print the bare
+// label once the row moved on or closed. Only for these kinds: the others
+// render from their own event keys, and a disk finding's detail must not leak
+// into its log row. The event's own keys win over a finding key of the same
+// name.
 func withReading(kind string, event, finding map[string]any) map[string]any {
+	var keys []string
 	switch kind {
 	case conditions.KindTemperature, conditions.KindProcesses, conditions.KindLoad:
-	default:
-		return event
+		keys = readingKeys
+	case conditions.KindStuckTasks:
+		keys = stuckTaskKeys
 	}
-	for _, k := range readingKeys {
+	for _, k := range keys {
 		if _, own := event[k]; own {
 			continue
 		}

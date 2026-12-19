@@ -66,6 +66,12 @@ func (s *Store) ScanConditions(ctx context.Context, now time.Time,
 		scan.Evaluated[conditions.KindDrive] = true
 	}
 
+	if err := s.scanStuckTasks(ctx, &scan); err != nil {
+		slog.Error("condition scan: stuck tasks", "err", err)
+	} else {
+		scan.Evaluated[conditions.KindStuckTasks] = true
+	}
+
 	if err := s.scanSensors(ctx, &scan, open); err != nil {
 		slog.Error("condition scan: sensors", "err", err)
 	} else {

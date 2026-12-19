@@ -242,9 +242,15 @@ func (s *Store) foldFamily(ctx context.Context, src foldSource) error {
 		// ceiling is judged against a warn of 59 where the uncapped band says
 		// 62. The host kinds pass no chip and no limits because they have
 		// neither.
+		// Load's line depends on the host's threads, so both sides take
+		// LoadRule.
+		rule := conditions.RuleFor(src.kind, chip)
+		if src.kind == conditions.KindLoad {
+			rule = conditions.LoadRule(int(deref(threads)))
+		}
 		hour := conditions.HourOf(ts)
 		before := state[key].Bucket(hour)
-		state[key] = state[key].Update(*value, ts, conditions.RuleFor(src.kind, chip),
+		state[key] = state[key].Update(*value, ts, rule,
 			conditions.Limits{High: limitHigh, HighCrit: limitCrit}, deref(lastBusy))
 		if touched[key] == nil {
 			touched[key] = make(map[int]bool)

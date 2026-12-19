@@ -2,7 +2,7 @@
 
 # Database schema
 
-33 tables, 33 continuous aggregates; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
+34 tables, 33 continuous aggregates; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
 
 ## agent_samples
 
@@ -867,6 +867,20 @@ Indexes:
 - `smart_attributes_latest_idx` (`device_id`, `host_id`, `attr_id`, `ts`)
 - `smart_attributes_ts_idx` (`ts`)
 
+## stuck_tasks
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `host_id` | integer | no |  | 1 |
+| `ts` | timestamp with time zone | no |  |  |
+| `count` | integer | no |  |  |
+| `since` | timestamp with time zone | yes |  |  |
+| `tasks` | jsonb | no | `'[]'::jsonb` |  |
+
+Foreign keys:
+
+- `host_id` → `hosts` (`id`), on delete CASCADE
+
 ## systemd_unit_events
 
 | Column | Type | Null | Default | PK |
@@ -1484,6 +1498,13 @@ erDiagram
         bigint raw
         smallint normalized
     }
+    stuck_tasks {
+        integer host_id PK, FK
+        timestamp_with_time_zone ts
+        integer count
+        timestamp_with_time_zone since
+        jsonb tasks
+    }
     systemd_unit_events {
         integer host_id PK, FK
         integer unit_id PK, FK
@@ -1541,6 +1562,7 @@ erDiagram
     sensors }o--|| hosts : "host_id"
     smart_attributes }o--|| devices : "device_id, host_id"
     smart_attributes }o--|| hosts : "host_id"
+    stuck_tasks |o--|| hosts : "host_id"
     systemd_unit_events }o--|| hosts : "host_id"
     systemd_unit_events }o--|| systemd_units : "unit_id, host_id"
     systemd_units }o--|| hosts : "host_id"

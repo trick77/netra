@@ -49,6 +49,26 @@ func TestRenderLines(t *testing.T) {
 	}
 }
 
+func TestRenderNamesTheStuckTasks(t *testing.T) {
+	conds := []notify.Condition{
+		{Kind: "stuck-tasks", Severity: "warning", OpenedTS: t0, What: notify.Opened,
+			Detail: map[string]any{"count": 5.0, "tasks": []any{"nfsd (pid 812)", "ls (pid 900)"}}},
+		{Kind: "stuck-tasks", Severity: "warning", OpenedTS: t0, What: notify.Opened,
+			Detail: map[string]any{"count": 1.0}},
+		{Kind: "stuck-tasks", Severity: "warning", OpenedTS: t0, What: notify.Opened},
+	}
+	_, body := notify.Render("nas", 7, conds, nil, "", t0)
+	for _, want := range []string{
+		"OPEN warning: Stuck tasks (5, longest nfsd (pid 812), ls (pid 900)), since",
+		"OPEN warning: Stuck tasks (1), since",
+		"OPEN warning: Stuck tasks, since",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("body lacks %q:\n%s", want, body)
+		}
+	}
+}
+
 // A load condition raised while md arrays were at work says so, whether the
 // detail came straight from the scan ([]string) or back from JSON ([]any).
 func TestRenderNamesTheArraysAtWorkBesideTheLoad(t *testing.T) {

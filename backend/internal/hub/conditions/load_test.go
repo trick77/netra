@@ -62,6 +62,7 @@ type loadSim struct {
 	misses                  int
 	opened, cleared, firing int
 	maxValue                float64
+	severity                string
 }
 
 const (
@@ -73,7 +74,7 @@ func newLoadSim(t *testing.T, threads int) *loadSim {
 	t.Helper()
 	s := &loadSim{
 		threads: threads,
-		rule:    RuleFor(KindLoad, ""),
+		rule:    LoadRule(threads),
 		// The kernel's load5 already at its idle steady state, so no bucket
 		// is seeded on a climb from zero.
 		load: simIdleLoad,
@@ -135,6 +136,7 @@ func (s *loadSim) scrape() {
 	})
 	switch {
 	case len(scan.Bad) > 0:
+		s.severity = scan.Bad[cpuKey].Severity
 		s.firing++
 		s.misses = 0
 		if !s.open {
@@ -222,22 +224,51 @@ func TestLargeJobLeavesNoResidueAtItsEnd(t *testing.T) {
 	}
 }
 
-// Threads stuck in I/O wait -- a hung mount -- are load no CPU explains, and
-// open after OpenFor.
-func TestBlockedTasksOpenAfterOpenFor(t *testing.T) {
+// More tasks in I/O wait than the host has threads are load no CPU explains,
+// and open once they have lasted LoadOpenFor: a warning, however many.
+func TestBlockedTasksOpenAfterLoadOpenFor(t *testing.T) {
 	s := newLoadSim(t, 16)
 	opened := -1
-	s.run(30, func(m int) (float64, float64) {
+	s.run(60, func(m int) (float64, float64) {
 		if s.open && opened < 0 {
 			opened = m
 		}
-		return 1, 19 + simIdleLoad
+		return 1, 60 + simIdleLoad
 	})
 	if s.opened != 1 {
 		t.Fatalf("opened %d times, want once", s.opened)
 	}
-	if opened <= int(OpenFor/time.Minute) {
-		t.Errorf("opened at minute %d, before OpenFor", opened)
+	if opened <= int(LoadOpenFor/time.Minute) {
+		t.Errorf("opened at minute %d, before LoadOpenFor", opened)
+	}
+	if s.severity != SeverityWarning {
+		t.Errorf("severity = %q, want warning: load never goes critical", s.severity)
+	}
+}
+
+// The alert this rule was changed over: load5 6.4 with 3.8 of it unexplained,
+// on a host that idles near 0. Work waiting on the disk, for hours, under one
+// task per thread.
+func TestWaitingWorkUnderOneTaskPerThreadNeverFires(t *testing.T) {
+	s := newLoadSim(t, 8)
+	s.run(4*60, func(int) (float64, float64) { return 2.6, 3.8 })
+	if s.firing != 0 || s.opened != 0 {
+		t.Errorf("%d firing minutes, %d opens with 3.8 waiting on 8 threads", s.firing, s.opened)
+	}
+	if s.maxValue < 3.5 {
+		t.Errorf("precondition failed: only %.1f was left unexplained", s.maxValue)
+	}
+}
+
+// A short job that queues far more tasks than there are threads is a job.
+func TestAnOversubscribedBurstDoesNotOpen(t *testing.T) {
+	s := newLoadSim(t, 16)
+	for range 10 {
+		s.run(15, func(int) (float64, float64) { return 64, 10 })
+		s.run(60, func(int) (float64, float64) { return 0, simIdleLoad })
+	}
+	if s.opened != 0 {
+		t.Errorf("15-minute jobs opened %d times", s.opened)
 	}
 }
 
@@ -246,7 +277,7 @@ func TestBlockedTasksOpenAfterOpenFor(t *testing.T) {
 // end -- no clear and reopen.
 func TestBlockedTasksStayOpenThroughAJobOnTop(t *testing.T) {
 	s := newLoadSim(t, 16)
-	s.run(30, func(int) (float64, float64) { return 1, 19 + simIdleLoad })
+	s.run(60, func(int) (float64, float64) { return 1, 19 + simIdleLoad })
 	if !s.open {
 		t.Fatal("precondition failed: the blocked tasks did not open")
 	}
@@ -266,7 +297,7 @@ func TestBlockedTasksStayOpenThroughAJobOnTop(t *testing.T) {
 // CPU in use cannot explain: 64 tasks on 16 threads open.
 func TestOversubscribedCPUOpens(t *testing.T) {
 	s := newLoadSim(t, 16)
-	s.run(30, func(int) (float64, float64) { return 64, simIdleLoad })
+	s.run(60, func(int) (float64, float64) { return 64, simIdleLoad })
 	if s.opened != 1 {
 		t.Errorf("64 runnable tasks on 16 threads opened %d times, want once", s.opened)
 	}

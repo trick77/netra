@@ -27,6 +27,10 @@ const (
 	KindDisk        = "disk"
 	KindFailedUnits = "failed-units"
 	KindDrive       = "drive"
+	// KindStuckTasks is threads that have not run for minutes in
+	// uninterruptible sleep, as the agent's stucktasks collector tells them
+	// from busy ones.
+	KindStuckTasks = "stuck-tasks"
 
 	// The deviation kinds, judged against a baseline measured from each
 	// subject's own history rather than against a constant. See deviation.go.

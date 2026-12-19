@@ -95,10 +95,10 @@ func TestIntegrationLoadConditionNamesTheArraysAtWork(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Minute)
 	seedHostCurrent(ctx, t, s, host, now)
 
-	// Eight days at a load of 1.5, then a quarter of an hour at 9, with md1
-	// checking and md2 idle.
-	seedHostSeries(ctx, t, s, host, now.Add(-15*time.Minute), 8*24*60, 300, 1.5)
-	seedHostSeries(ctx, t, s, host, now, 15, 300, 9)
+	// Eight days at a load of 1.5, then three quarters of an hour at 9 -- past
+	// LoadOpenFor -- with md1 checking and md2 idle.
+	seedHostSeries(ctx, t, s, host, now.Add(-45*time.Minute), 8*24*60, 300, 1.5)
+	seedHostSeries(ctx, t, s, host, now, 45, 300, 9)
 	if err := s.ApplyMdSnapshot(ctx, host, mdSnap(now, mdArray("md1", "check"), mdArray("md2", "idle"))); err != nil {
 		t.Fatalf("ApplyMdSnapshot: %v", err)
 	}
