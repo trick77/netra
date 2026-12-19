@@ -17,10 +17,17 @@ import (
 )
 
 const (
-	// StuckAfter is how long a thread must sit in uninterruptible sleep without
-	// running once before it is reported, and how long this collector watches
-	// before it reports at all.
+	// StuckAfter is how long a thread must sit in uninterruptible sleep before
+	// it is reported, and how long this collector watches before it reports at
+	// all.
 	StuckAfter = 5 * time.Minute
+
+	// retryRate is how often a second a hung thread may still be scheduled. A
+	// thread waiting on a dead NFS server wakes up to retry: about once a
+	// minute while the server is merely silent, up to 76 times a minute while
+	// it refuses the connection (measured, v3 and v4, default options).
+	// Disk work is an order of magnitude above it.
+	retryRate = 2
 
 	// maxStuckTasks bounds the threads named in one snapshot. A dead NFS
 	// server can hang hundreds; the count says how many, the names only where
@@ -35,8 +42,8 @@ var errNoThreads = errors.New("no thread status readable")
 //
 // State D alone says nothing: a thread doing heavy disk I/O is in D at most
 // scrapes. What tells a hung one apart is its context-switch count, which moves
-// every time the thread gets to run: D at every scrape with the count standing
-// still means it has not run once in between, however busy the host is.
+// every time the thread gets to run: D at every scrape with the count all but
+// standing still means it got nowhere in between, however busy the host is.
 //
 // Neither kernel source of the same fact is enough. The hung-task watchdog
 // skips TASK_KILLABLE, which is where a thread on a dead NFS server waits, and
@@ -65,11 +72,20 @@ type StuckTasks struct {
 
 type taskID struct{ pid, tid uint32 }
 
-// blockedTask is a thread seen in D, and since when with this switch count.
+// blockedTask is a thread seen in D: its switch count at the last scan, and
+// since when it has got nowhere.
 type blockedTask struct {
 	name     string
 	switches uint64
+	seen     time.Time
 	since    time.Time
+}
+
+// sameWait reports whether t is still in the wait was saw it in: the same
+// thread, scheduled at most as often as a retry would.
+func (t blockedTask) sameWait(was blockedTask) bool {
+	return t.name == was.name && t.switches >= was.switches &&
+		float64(t.switches-was.switches) <= retryRate*t.seen.Sub(was.seen).Seconds()
 }
 
 // NewStuckTasks builds a StuckTasks collector reading from procRoot. procs
@@ -132,7 +148,7 @@ func (s *StuckTasks) forget(capability string) {
 }
 
 // scan reads every thread and returns those in D, each carrying the clock it
-// already had if its switch count has not moved. A thread or process that goes
+// already had if it is still in the same wait. A thread or process that goes
 // away meanwhile is skipped; one no longer in D is simply not in the result.
 func (s *StuckTasks) scan(pids []uint32, now time.Time) (map[taskID]blockedTask, error) {
 	blocked := map[taskID]blockedTask{}
@@ -157,8 +173,8 @@ func (s *StuckTasks) scan(pids []uint32, now time.Time) (map[taskID]blockedTask,
 				continue
 			}
 			id := taskID{pid: pid, tid: tid}
-			t := blockedTask{name: name, switches: switches, since: now}
-			if was, seen := s.blocked[id]; seen && was.switches == switches && was.name == name {
+			t := blockedTask{name: name, switches: switches, seen: now, since: now}
+			if was, seen := s.blocked[id]; seen && t.sameWait(was) {
 				t.since = was.since
 			}
 			blocked[id] = t
