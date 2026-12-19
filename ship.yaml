@@ -25,6 +25,9 @@ images:
   - suffix: -agent
     target: netra-agent
     platforms: [linux/amd64, linux/arm64]
+    # Remove once Alpine 3.25 has busybox 1.38.0-r12 or later for aarch64 (x86_64 has it).
+    accept:
+      - { id: CVE-2026-124747, why: "busybox wget, which the agent never runs; Alpine has no fixed package for arm64 yet" }
 allow:
   - { rule: distroless, image: -agent, why: "the agent runs smartctl: distroless has no smartmontools" }
   - { rule: containerfile, image: -agent, why: "root by design: smartctl's ATA/NVMe passthrough ioctls need SYS_RAWIO, non-root gets EACCES on every SMART read" }
