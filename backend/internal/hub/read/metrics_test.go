@@ -692,8 +692,8 @@ func TestIntegrationMetricsHourlyTierJoinsItsDimension(t *testing.T) {
 
 	exec(t, pool, `
 		INSERT INTO cpu_core_samples (host_id, ts, core, busy)
-		VALUES ($1, now() - INTERVAL '40 days', 0, 11.0),
-		       ($1, now() - INTERVAL '40 days' + INTERVAL '1 minute', 0, 13.0)`, id)
+		VALUES ($1, date_trunc('hour', now() - INTERVAL '40 days'), 0, 11.0),
+		       ($1, date_trunc('hour', now() - INTERVAL '40 days') + INTERVAL '1 minute', 0, 13.0)`, id)
 	refresh(t, pool, "cpu_core_samples_5m")
 	refresh(t, pool, "cpu_core_samples_1h")
 
@@ -860,19 +860,20 @@ func TestIntegrationMetricsHourlyContainerTierCarriesTheBreakdown(t *testing.T) 
 	exec(t, pool, `
 		INSERT INTO containers (host_id, container_key, name)
 		VALUES ($1, 'proj/web', 'web-1')`, id)
-	// Forty days back, so range selection reaches past the 5m tier for 1h.
+	// Forty days back, so range selection reaches past the 5m tier for 1h, and on
+	// the hour: a minute apart, the two samples would otherwise straddle it.
 	exec(t, pool, `
 		INSERT INTO container_samples
 		       (host_id, container_id, ts, cpu_pct, cpu_user, cpu_system,
 		        mem_used, mem_anon, mem_file, mem_shmem, mem_kernel)
-		SELECT $1, d.id, now() - INTERVAL '40 days', 30.0, 20.0, 10.0,
+		SELECT $1, d.id, date_trunc('hour', now() - INTERVAL '40 days'), 30.0, 20.0, 10.0,
 		       1000, 600, 200, 100, 100
 		  FROM containers d WHERE d.host_id = $1 AND d.container_key = 'proj/web'`, id)
 	exec(t, pool, `
 		INSERT INTO container_samples
 		       (host_id, container_id, ts, cpu_pct, cpu_user, cpu_system,
 		        mem_used, mem_anon, mem_file, mem_shmem, mem_kernel)
-		SELECT $1, d.id, now() - INTERVAL '40 days' + INTERVAL '1 minute',
+		SELECT $1, d.id, date_trunc('hour', now() - INTERVAL '40 days') + INTERVAL '1 minute',
 		       50.0, 30.0, 20.0, 2000, 1200, 400, 200, 200
 		  FROM containers d WHERE d.host_id = $1 AND d.container_key = 'proj/web'`, id)
 
