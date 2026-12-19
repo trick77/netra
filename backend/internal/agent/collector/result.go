@@ -51,6 +51,10 @@ type Result struct {
 	// say", an empty one is "the host has no arrays any more".
 	MdSnapshot *netrav1.MdSnapshot
 
+	// StuckTasks is every hanging thread. nil is "cannot say", an empty one is
+	// "there are none".
+	StuckTasks *netrav1.StuckTaskSnapshot
+
 	// Inventory: what the host HAS, rather than what it measured. Reported on
 	// change rather than every scrape.
 	Addresses []*netrav1.HostAddress

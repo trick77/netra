@@ -58,6 +58,10 @@ message IngestRequest {
   // MdSnapshot.
   MdSnapshot md_snapshot = 22;
 
+  // The threads hanging in uninterruptible sleep right now. See
+  // StuckTaskSnapshot.
+  StuckTaskSnapshot stuck_tasks = 23;
+
   // 15 was `repeated ProcessSample processes`, the per-process-name table. It
   // read /proc/<pid>/stat for every process on the host each scrape, and the
   // kernel ptrace-checks each of those reads (do_task_stat), which a
@@ -1066,6 +1070,30 @@ message PackageEvent {
   string action = 3;
   string from_version = 4;
   string to_version = 5;
+}
+
+// StuckTaskSnapshot is every thread on the host that has sat in
+// uninterruptible sleep for minutes without running once: a dead mount, a disk
+// that no longer answers.
+//
+// Sent every scrape, an empty one meaning there are none. Absent means the
+// agent does not know -- too old, confined to a PID namespace, or not watching
+// long enough yet -- and the hub then leaves what it has alone.
+message StuckTaskSnapshot {
+  int64 ts_ms = 1;
+  // All of them; tasks names only the longest-stuck few.
+  uint32 count = 2;
+  repeated StuckTask tasks = 3;
+}
+
+// StuckTask is one such thread.
+message StuckTask {
+  uint32 pid = 1;
+  uint32 tid = 2;
+  // The thread's comm, at most 15 bytes. Never its arguments.
+  string name = 3;
+  // When the agent first saw it blocked without running since.
+  int64 since_ms = 4;
 }
 
 // MdSnapshot is the state of every md array on the host at ts_ms.
