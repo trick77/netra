@@ -9,7 +9,7 @@ require (
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/trick77/ship/kit v0.25.0
 	github.com/trick77/ship/kit/auth v0.4.7
-	github.com/trick77/toolkit v0.18.1
+	github.com/trick77/toolkit v0.19.0
 	google.golang.org/protobuf v1.36.12
 )
 
