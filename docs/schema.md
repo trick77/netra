@@ -28,7 +28,7 @@ Foreign keys:
 
 Indexes:
 
-- `agent_samples_ts_idx` (`ts`)
+- `agent_samples_ts_idx` (`ts DESC`)
 
 ## alert_mutes
 
@@ -74,7 +74,7 @@ Foreign keys:
 
 Indexes:
 
-- `collector_samples_ts_idx` (`ts`)
+- `collector_samples_ts_idx` (`ts DESC`)
 
 ## container_samples
 
@@ -106,7 +106,7 @@ Foreign keys:
 Indexes:
 
 - `container_samples_container_id_host_id_idx` (`container_id`, `host_id`)
-- `container_samples_ts_idx` (`ts`)
+- `container_samples_ts_idx` (`ts DESC`)
 
 ## containers
 
@@ -157,7 +157,7 @@ Foreign keys:
 
 Indexes:
 
-- `cpu_core_samples_ts_idx` (`ts`)
+- `cpu_core_samples_ts_idx` (`ts DESC`)
 
 ## devices
 
@@ -204,7 +204,7 @@ Foreign keys:
 
 Indexes:
 
-- `disk_io_samples_ts_idx` (`ts`)
+- `disk_io_samples_ts_idx` (`ts DESC`)
 
 ## events
 
@@ -228,10 +228,10 @@ Foreign keys:
 
 Indexes:
 
-- `events_host_id_ts_idx` (`host_id`, `ts`)
+- `events_host_id_ts_idx` (`host_id`, `ts DESC`)
 - `events_host_id_ts_type_subject_key` (`host_id`, `ts`, `type`, `subject`) unique
-- `events_host_type_subject_ts_idx` (`host_id`, `type`, `subject`, `ts`)
-- `events_notable_ts_idx` (`ts`) where `severity <> 'info'::text`
+- `events_host_type_subject_ts_idx` (`host_id`, `type`, `subject`, `ts DESC`)
+- `events_notable_ts_idx` (`ts DESC`) where `severity <> 'info'::text`
 
 Checks:
 
@@ -276,7 +276,7 @@ Foreign keys:
 Indexes:
 
 - `filesystem_samples_fs_id_host_id_idx` (`fs_id`, `host_id`)
-- `filesystem_samples_ts_idx` (`ts`)
+- `filesystem_samples_ts_idx` (`ts DESC`)
 
 ## filesystems
 
@@ -357,7 +357,7 @@ Foreign keys:
 Indexes:
 
 - `host_conditions_clear_pending_idx` (`id`) where `resolved_ts IS NOT NULL AND notified_ts IS NOT NULL AND cleared_notified_ts IS NULL`
-- `host_conditions_host_opened_idx` (`host_id`, `opened_ts`)
+- `host_conditions_host_opened_idx` (`host_id`, `opened_ts DESC`)
 - `host_conditions_open_key` (`host_id`, `kind`, `subject`) unique where `resolved_ts IS NULL`
 
 Checks:
@@ -453,7 +453,7 @@ Foreign keys:
 
 Indexes:
 
-- `host_proto_samples_ts_idx` (`ts`)
+- `host_proto_samples_ts_idx` (`ts DESC`)
 
 ## host_samples
 
@@ -539,7 +539,7 @@ Foreign keys:
 
 Indexes:
 
-- `host_samples_ts_idx` (`ts`)
+- `host_samples_ts_idx` (`ts DESC`)
 
 ## host_snmp_samples
 
@@ -624,7 +624,7 @@ Foreign keys:
 
 Indexes:
 
-- `host_snmp_samples_ts_idx` (`ts`)
+- `host_snmp_samples_ts_idx` (`ts DESC`)
 
 ## hosts
 
@@ -782,7 +782,7 @@ Foreign keys:
 
 Indexes:
 
-- `net_samples_ts_idx` (`ts`)
+- `net_samples_ts_idx` (`ts DESC`)
 
 ## package_events
 
@@ -801,7 +801,7 @@ Foreign keys:
 
 Indexes:
 
-- `package_events_host_id_ts_idx` (`host_id`, `ts`)
+- `package_events_host_id_ts_idx` (`host_id`, `ts DESC`)
 
 ## sensor_samples
 
@@ -821,7 +821,7 @@ Foreign keys:
 Indexes:
 
 - `sensor_samples_sensor_id_host_id_idx` (`sensor_id`, `host_id`)
-- `sensor_samples_ts_idx` (`ts`)
+- `sensor_samples_ts_idx` (`ts DESC`)
 
 ## sensors
 
@@ -864,8 +864,8 @@ Foreign keys:
 Indexes:
 
 - `smart_attributes_device_id_host_id_idx` (`device_id`, `host_id`)
-- `smart_attributes_latest_idx` (`device_id`, `host_id`, `attr_id`, `ts`)
-- `smart_attributes_ts_idx` (`ts`)
+- `smart_attributes_latest_idx` (`device_id`, `host_id`, `attr_id`, `ts DESC`)
+- `smart_attributes_ts_idx` (`ts DESC`)
 
 ## stuck_tasks
 
