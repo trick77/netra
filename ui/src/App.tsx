@@ -54,6 +54,7 @@ import {
   RANGE_VALUES as HOST_RANGE_VALUES,
   type HostTab,
 } from "./features/host/HostPage";
+import { useMutes } from "./features/host/useMutes";
 import {
   ContainerPage,
   CONTAINER_RANGE_VALUES,
@@ -69,17 +70,7 @@ import {
 import { SettingsPage, loadRange } from "./features/settings/SettingsPage";
 import { LoginPage } from "./features/auth/LoginPage";
 import { HostAdminPage } from "./features/admin/HostAdminPage";
-import {
-  Bell,
-  Key,
-  LogOut,
-  Plus,
-  Prohibition,
-  Server,
-  Settings,
-  ViewGrid,
-} from "iconoir-react";
-import type { IconComponent } from "./ui/icons";
+import { LogOut, Plus, Prohibition } from "iconoir-react";
 
 /**
  * The composition root: it owns the URL, the polling, and the one decision
@@ -123,32 +114,17 @@ export default function App() {
         <a className="wordmark" href="/">
           Netra
         </a>
-        {/* Beside the name, where a product search goes, and reachable from
-            every page: the fleet filter only ever reached the list it sits
-            in, and a container could not be found at all without knowing its
-            host first. */}
-        <BarSearch go={go} />
-        <div className="spacer" />
         {/* Named because it is not the only nav landmark on a page -- Tabs
             renders one too -- and "navigation" twice over tells a screen
             reader user nothing about which is which. */}
         <nav className="nav" aria-label="Primary">
           <div className="navgroup">
-            {/* The bar carries no labels, so each glyph has to name its
-                destination on its own. A dial said "utilisation", which is a
-                reading the fleet page takes rather than the thing it lists;
-                a server says hosts. Containers get the four tiles the page
-                actually renders. */}
             {/* A detail page marks the list it came out of. Neither of these
                 lit at all on a host or a container page, so the bar said
                 "nowhere" on the two pages a reader spends the most time in --
                 and the way back to the list was the one thing they needed it
                 to point at. */}
-            <NavLink
-              href="/"
-              icon={Server}
-              active={here(route.name, "fleet", "host")}
-            >
+            <NavLink href="/" active={here(route.name, "fleet", "host")}>
               Hosts
             </NavLink>
             {/* Its own route now, so this splits on the route name like every
@@ -157,16 +133,11 @@ export default function App() {
                 URL that lost it. */}
             <NavLink
               href="/containers"
-              icon={ViewGrid}
               active={here(route.name, "containers", "container")}
             >
               Containers
             </NavLink>
-            <NavLink
-              href="/events"
-              icon={Bell}
-              active={here(route.name, "events")}
-            >
+            <NavLink href="/events" active={here(route.name, "events")}>
               Events
             </NavLink>
             {/* "Agents", not "Hosts", now that the list of machines is called
@@ -175,49 +146,38 @@ export default function App() {
                 half rather than a second list of the same machines. Two
                 entries both reading "Hosts" would have been the rail
                 contradicting itself. */}
-            <NavLink
-              href="/admin/hosts"
-              icon={Key}
-              active={here(route.name, "admin")}
-            >
+            <NavLink href="/admin/hosts" active={here(route.name, "admin")}>
               Agents
             </NavLink>
-            {/* Settings and sign out sat in a second group at the FOOT of the
-                rail, with a rule above them, because Settings is the one
-                destination here that is not about the fleet. Glyphs and no
-                words could not carry that distinction: what a reader saw was
-                two icons marooned at the bottom of an empty column, far enough
-                from the other four to read as a different control rather than
-                as the rest of the same list. One run, in reading order. */}
-            <NavLink
-              href="/settings"
-              icon={Settings}
-              active={here(route.name, "settings")}
-            >
+            <NavLink href="/settings" active={here(route.name, "settings")}>
               Settings
             </NavLink>
-            {/* A form, not a link: POST /logout is what clears the cookie, and
-                a GET would let a prefetch or a link-scanner sign someone out.
-                Posting for real also means sign-out still works when the
-                bundle does not -- the same reason the login page it lands on
-                is server-rendered. */}
-            <form method="post" action="/logout" className="navform">
-              <button type="submit" data-tip="Sign out">
-                <LogOut aria-hidden="true" />
-                <span className="sr-only">Sign out</span>
-              </button>
-            </form>
           </div>
         </nav>
-        {/* The one action the app has, at the end of the line where an action
-            belongs. It goes to Agents, which is where a token is minted and
-            the install command is shown -- that page keeps its own button
-            until adding a host is a dialog this can open. */}
-        <div className="topbar-sep" aria-hidden="true" />
+        <div className="spacer" />
+        {/* Reachable from every page: the fleet filter only ever reaches the
+            list it sits in, and a container could not be found at all
+            without knowing its host first. */}
+        <BarSearch go={go} />
+        {/* The one action the app has. It goes to Agents, which is where a
+            token is minted and the install command is shown -- that page
+            keeps its own button until adding a host is a dialog this can
+            open. */}
         <a className="btn addhost" href="/admin/hosts">
           <Plus aria-hidden="true" />
-          Add host
+          <span>Add host</span>
         </a>
+        {/* A form, not a link: POST /logout is what clears the cookie, and a
+            GET would let a prefetch or a link-scanner sign someone out.
+            Posting for real also means sign-out still works when the bundle
+            does not -- the same reason the login page it lands on is
+            server-rendered. */}
+        <form method="post" action="/logout" className="signout">
+          <button type="submit" data-tip="Sign out">
+            <LogOut aria-hidden="true" />
+            <span className="sr-only">Sign out</span>
+          </button>
+        </form>
       </header>
       <main id="main" tabIndex={-1}>
         <Screen route={route} search={search} go={go} />
@@ -341,28 +301,15 @@ function here(
 function NavLink({
   href,
   active,
-  icon: Icon,
   children,
 }: {
   href: string;
   active: Here;
-  icon: IconComponent;
-  // A string, not a node: it has to survive into data-tip as well as into
-  // the hidden label, and only one of those can hold markup.
   children: string;
 }) {
   return (
-    // data-tip is the visible label. It is duplicated in .sr-only rather
-    // than read off the attribute because a tooltip drawn in CSS is invisible
-    // to assistive tech, and the link would otherwise have no accessible name
-    // at all.
-    <a
-      href={href}
-      aria-current={active === null ? undefined : active}
-      data-tip={children}
-    >
-      <Icon aria-hidden="true" />
-      <span className="sr-only">{children}</span>
+    <a href={href} aria-current={active === null ? undefined : active}>
+      {children}
     </a>
   );
 }
@@ -519,6 +466,7 @@ function FleetScreen({
   const base = entity === "containers" ? "/containers" : "/";
   const setParam = paramSetter(base, search, go);
   const range = FLEET_RANGE;
+  const mutes = useMutes();
 
   // The trends follow their bucket width; the host list, the listings and
   // the conditions are claims about right now and keep the minute. Keyed on
@@ -739,6 +687,7 @@ function FleetScreen({
 
   return (
     <FleetPage
+      mutes={mutes}
       rows={rows}
       entity={entity}
       // The other list is a page now, so switching entity is navigation and

@@ -95,9 +95,9 @@ describe("the deviation conditions", () => {
     ).toBe("drivetemp/temp1/sda is 61 C — normally under 46 C");
   });
 
-  // A host-wide kind has no subject to name, so the sentence starts with the
-  // verb rather than with a stray space.
-  it("renders a host-wide kind without a subject", () => {
+  // A host-wide kind has no subject to name, so the sentence names the
+  // quantity: "is 1842" alone says nothing.
+  it("names the quantity of a host-wide kind", () => {
     expect(
       sentence([
         deviationRow("processes", {
@@ -108,7 +108,7 @@ describe("the deviation conditions", () => {
           source: "baseline",
         }),
       ]),
-    ).toBe("is 1842 — normally under 1210");
+    ).toBe("Process count is 1842 — normally under 1210");
   });
 
   // Load raised while a scrub runs says so: the I/O wait is the load.
@@ -122,7 +122,7 @@ describe("the deviation conditions", () => {
           md_sync: ["md1 check"],
         }),
       ]),
-    ).toBe("is 9 — normally under 1.5; md1 check running");
+    ).toBe("Load is 9 — normally under 1.5; md1 check running");
   });
 
   it("names the hardware's own limit when that is what fired", () => {
@@ -162,7 +162,7 @@ describe("the deviation conditions", () => {
 
     const out = hostConditions(rows, CATALOGUE, NOW);
     const load = out.find((c) => c.kind === "load");
-    expect(String(load?.what)).toBe("was 14.2 — normally under 6.1");
+    expect(String(load?.what)).toBe("Load was 14.2 — normally under 6.1");
   });
 
   // No meter, deliberately: a reading against a per-subject threshold is not a
@@ -299,7 +299,9 @@ describe("a load judged on its unexplained part", () => {
           source: "baseline",
         }),
       ]),
-    ).toBe("is 20 — 19 not explained by CPU (normally under 2 at this hour)");
+    ).toBe(
+      "Load is 20 — 19 not explained by CPU (normally under 2 at this hour)",
+    );
   });
 
   // Severity is judged on the smoothed value; the instantaneous one can sit
@@ -316,7 +318,9 @@ describe("a load judged on its unexplained part", () => {
           hour: 13,
         }),
       ]),
-    ).toBe("is 20 — 19 not explained by CPU (normally under 2 at this hour)");
+    ).toBe(
+      "Load is 20 — 19 not explained by CPU (normally under 2 at this hour)",
+    );
   });
 
   it("never prints more unexplained than the load itself", () => {
@@ -330,7 +334,7 @@ describe("a load judged on its unexplained part", () => {
           normal: 2,
         }),
       ]),
-    ).toBe("is 7 — 7 not explained by CPU (normally under 2)");
+    ).toBe("Load is 7 — 7 not explained by CPU (normally under 2)");
   });
 
   it("drops the normal clause when the detail has none", () => {
@@ -338,7 +342,7 @@ describe("a load judged on its unexplained part", () => {
       sentence([
         deviationRow("load", { value: 18.6, load: 20, explained: 1.4 }),
       ]),
-    ).toBe("is 20 — 18.6 not explained by CPU");
+    ).toBe("Load is 20 — 18.6 not explained by CPU");
   });
 
   it("keeps the md arrays at work", () => {
@@ -353,13 +357,13 @@ describe("a load judged on its unexplained part", () => {
         }),
       ]),
     ).toBe(
-      "is 20 — 19 not explained by CPU (normally under 2); md1 check running",
+      "Load is 20 — 19 not explained by CPU (normally under 2); md1 check running",
     );
   });
 
   it("reads a raw-load5 detail as before", () => {
     expect(sentence([deviationRow("load", { value: 6, normal: 2 })])).toBe(
-      "is 6 — normally under 2",
+      "Load is 6 — normally under 2",
     );
   });
 });

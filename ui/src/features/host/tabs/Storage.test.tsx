@@ -10,7 +10,8 @@ import userEvent from "@testing-library/user-event";
 import type { MdArray, MdSync, MetricsResponse } from "../../../lib/api";
 import { ABSENT } from "../../../lib/format";
 import { STORAGE_GROUPS } from "../chartSpecs";
-import { DriveRows, FilesystemTable, MdArrays } from "./Storage";
+import type { DiskThresholds } from "../../fleet/conditions";
+import { DriveRows, FilesystemTable, MdArrays, usedChange } from "./Storage";
 
 const t0 = Date.parse("2026-08-10T00:00:00Z");
 const window = { from: "2026-08-10T00:00:00Z", to: "2026-08-10T00:01:00Z" };
@@ -94,13 +95,15 @@ describe("FilesystemTable", () => {
     expect(firstCells().slice(0, 3)).toEqual(["/", "/media", "/data"]);
   });
 
-  // 96% is red on a 250 GB root and on a 4 TB array alike: the figure
-  // answers "what does this number say", and the bytes beside it say the rest.
-  it("reddens the figure of every mount at 96%, whatever its size", () => {
+  // The hub's rule, both halves of it: 96% of a 250 GB root is nearly out of
+  // room and 96% of a 4 TB array still has 160 GB. Before the catalogue is
+  // there nobody has judged either, and neither is coloured.
+  it("colours a mount by the hub's rule, not by its percentage", () => {
     const at96 = (used: number, free: number) => [t0, used + free, used, free];
-    render(
+    const table = (thresholds?: DiskThresholds) => (
       <FilesystemTable
         rows={mounts.slice(0, 2)}
+        thresholds={thresholds}
         metrics={
           {
             ...sizes,
@@ -111,14 +114,30 @@ describe("FilesystemTable", () => {
             ],
           } as unknown as MetricsResponse
         }
-      />,
+      />
     );
-    for (const label of ["root", "data"]) {
-      const meter = screen
-        .getByText(label, { selector: ".lab" })
-        .closest(".mrow") as HTMLElement;
-      expect(meter.querySelector(".val")).toHaveClass("st-crit");
-    }
+    const used = (container: HTMLElement) =>
+      [...container.querySelectorAll(".fsused")].map((el) => el.className);
+
+    const { container, rerender } = render(table());
+    expect(used(container)).toEqual(["fsused st-ok", "fsused st-ok"]);
+
+    rerender(
+      table({ warnPct: 90, critPct: 95, warnFree: 107e9, critFree: 21e9 }),
+    );
+    expect(used(container)).toEqual(["fsused st-crit", "fsused st-ok"]);
+    expect(
+      container.querySelector<HTMLElement>(".usagebar b")?.style.left,
+    ).toBe("90%");
+  });
+
+  it("measures the change from the first reading of the window", () => {
+    expect(usedChange([10, 12, 15])).toBe(5);
+    expect(usedChange([15, 12, null])).toBeNull();
+    // A mount that only appeared in the last buckets has no change over the
+    // window, and naming one would be a rate nobody measured.
+    expect(usedChange([null, null, null, 4, 5])).toBeNull();
+    expect(usedChange([])).toBeNull();
   });
 
   // The stored gauge: a host that is switched off answers nothing in the

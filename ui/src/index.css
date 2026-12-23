@@ -841,12 +841,11 @@ a:where(:hover) {
     transition: none;
   }
 }
-/* The one being looked at. The accent, not the status hue: this says "this is
-   the filter you are in", which is a fact about the page rather than about
-   the host -- the status hue on the same box already means something else. */
+/* The one being looked at, in the grey every selection in the app takes: a
+   warm accent beside amber warnings read as one more warning. */
 .atile[aria-current] {
-  border-color: var(--accent);
-  background: var(--accent-soft);
+  border-color: var(--muted);
+  background: var(--raised);
 }
 .atile .k {
   font-size: var(--text-label);
@@ -918,30 +917,6 @@ a:where(:hover) {
   border-radius: var(--radius-ui);
   margin-bottom: var(--space-3);
   overflow: hidden;
-}
-/* The severity is a heading over the conditions at that severity, not a word
-   repeated on every row: with three critical rows under it, "Critical" three
-   times is three copies of one fact and the eye stops reading it. Same
-   eyebrow as .grouphead, doing the same job in a smaller container. */
-.attn-sev {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  padding: 8px var(--space-4) 5px;
-  background: var(--bg);
-  border-bottom: 1px solid var(--border);
-  border-top: 1px solid var(--border);
-  font-size: var(--text-micro);
-  font-weight: 600;
-}
-.attn > div:first-child .attn-sev {
-  border-top: 0;
-}
-.attn-sev .n {
-  font-weight: 400;
-  letter-spacing: 0;
-  text-transform: none;
-  color: var(--muted);
 }
 .attn-row {
   display: flex;
@@ -1059,13 +1034,224 @@ a:where(:hover) {
   align-items: center;
   gap: var(--space-3);
 }
-/* In the table the host column's width is its content's minimum: the four
-   readings take the rest of the row in shares (hostColumns' READING_WIDTH),
-   and a column width here would only be squeezed to min-content by them. A
-   name and two location lines must not wrap word by word, so the minimum is
-   set rather than left to the longest word. */
 td .fleet-host {
-  min-width: 15rem;
+  min-width: 0;
+}
+
+/* ── The fleet's host list ────────────────────────────────────────────
+   Two tables with one set of columns: the hosts that need attention in a
+   frame, the healthy ones open under it. Fixed layout, because only widths
+   that ignore the content keep two tables in line (hostColumns' *_WIDTH). */
+.hosttable table {
+  table-layout: fixed;
+}
+.hosttable td {
+  padding-block: 11px;
+}
+.hosttable:not(.flagged) {
+  background: none;
+  border-color: transparent;
+}
+/* The trend is an inline button: without this its line box adds 7px under it
+   and pushes the figure off the line the disk column's figure is on. */
+.hosttable .treading-trend {
+  line-height: 0;
+}
+.hosttable .host-cell,
+.hosttable .host-cell-top {
+  width: 100%;
+}
+.hosttable .host-cell-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* A host and its findings are one block: a rule above the block, none
+   inside it. */
+.hosttable.flagged tbody td {
+  border-bottom: 0;
+}
+.hosttable.flagged tbody tr:not(.rowdetail):not(:first-child) td {
+  border-top: 1px solid var(--border);
+}
+.hosttable.flagged tr:has(+ .rowdetail) td {
+  padding-bottom: 6px;
+}
+.rowdetail td {
+  padding: 0;
+}
+.rowdetail .attn-row {
+  border-bottom: 0;
+  padding-block: 5px;
+}
+.rowdetail:not(:has(+ .rowdetail)) .attn-row {
+  padding-bottom: 12px;
+}
+.finding {
+  flex: 1;
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+}
+.finding:hover .what {
+  color: var(--ink);
+}
+/* The fullest mount: figure, name and what is left over the bar. */
+.diskread {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+.diskread-line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+  font-size: var(--text-micro);
+  color: var(--muted-2);
+  font-variant-numeric: tabular-nums;
+}
+.diskread .dmount {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-2);
+}
+.diskread .dfree {
+  flex: none;
+  margin-left: auto;
+}
+.usagebar {
+  display: block;
+  width: 100%;
+  position: relative;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--track);
+}
+.usagebar i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 3px;
+  background: var(--ok-fill);
+}
+.usagebar.st-warn i {
+  background: var(--st-warn);
+}
+.usagebar.st-crit i {
+  background: var(--st-crit);
+}
+/* Where the hub starts to warn. Past the bar's edges, so it shows on the
+   filled part too. */
+.usagebar b {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 1px;
+  background: var(--muted-2);
+}
+/* Under 900px four columns of figure and trend no longer fit. The row stays a
+   table row and is laid out as a block: the host over its readings, each
+   under its own label, a thin bar standing in for the trend. */
+@media (max-width: 900px) {
+  .hosttable table,
+  .hosttable tbody {
+    display: block;
+  }
+  .hosttable thead,
+  .hosttable thead tr {
+    display: block;
+  }
+  .hosttable thead th {
+    display: none;
+  }
+  .hosttable thead th:first-child {
+    display: block;
+    width: auto !important;
+  }
+  .hosttable tbody tr:not(.rowdetail) {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--space-3) var(--space-4);
+    padding: var(--space-3) var(--space-4);
+    border-bottom: 1px solid var(--border);
+  }
+  .hosttable tbody tr:last-child {
+    border-bottom: 0;
+  }
+  .hosttable.flagged tbody tr:not(.rowdetail) {
+    border-bottom: 0;
+  }
+  .hosttable.flagged tbody tr:not(.rowdetail):not(:first-child) {
+    border-top: 1px solid var(--border);
+  }
+  .hosttable tbody tr:not(.rowdetail) td,
+  .hosttable.flagged tbody tr:not(.rowdetail):not(:first-child) td {
+    display: block;
+    min-width: 0;
+    width: auto !important;
+    padding: 0;
+    border: 0;
+  }
+  .hosttable tbody tr:not(.rowdetail) td:first-child {
+    grid-column: 1 / -1;
+  }
+  .hosttable tbody tr:not(.rowdetail) td:not(:first-child)::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 4px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--text-micro);
+    color: var(--muted);
+  }
+  .hosttable .rowdetail,
+  .hosttable .rowdetail td {
+    display: block;
+  }
+  .hosttable .treading.tr-cell {
+    display: block;
+  }
+  .hosttable .treading.tr-cell.tr-fluid .treading-trend,
+  .hosttable .treading .u {
+    display: none;
+  }
+  .hosttable .treading.tr-cell.tr-fluid .treading-slot {
+    display: block;
+  }
+  .hosttable .treading .fig {
+    display: block;
+  }
+  .hosttable .treading .fig::after {
+    content: "";
+    display: block;
+    height: 6px;
+    margin-top: 7px;
+    border-radius: 3px;
+    background: linear-gradient(var(--ok-fill) 0 0) 0 / var(--pct) 100%
+      no-repeat var(--track);
+  }
+}
+@media (max-width: 640px) {
+  /* The traffic goes: three figures a phone's width can hold, and a rate is
+     the one a reader opens the host for. */
+  .hosttable tbody tr:not(.rowdetail) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .hosttable tbody tr:not(.rowdetail) td:nth-child(5),
+  .hosttable.flagged
+    tbody
+    tr:not(.rowdetail):not(:first-child)
+    td:nth-child(5) {
+    display: none;
+  }
+  .hosttable .diskread .dfree {
+    display: none;
+  }
+  .rowdetail .attn-row {
+    flex-wrap: wrap;
+  }
 }
 /* 22px, against the 14 the same component draws at on the host page. There
    it sits inline before the OS NAME, at the size of the words beside it;
@@ -1126,9 +1312,8 @@ td .fleet-host {
    rule used to lean on the badge beside the name -- "the badge still says the
    word" -- and that badge is gone. What replaced it: the critical mark beside
    the name (SeverityMark; offline draws the same mark a live critical does,
-   see hostMark), and the Last seen column, which prints "2 d 6 h ago" on a
-   row whose every other figure is absent and the word "never" on a host
-   that never reported. The name's colour is the
+   see hostMark), and the line under it, "last seen 2 d 6 h ago" or "never
+   reported". The name's colour is the
    same fact again at the scan distance where nobody has read either yet. */
 .host-cell-name.gone {
   /* The TEXT step of the critical hue, not the fill: --st-crit is a bar
@@ -1695,8 +1880,8 @@ tbody tr:hover .host-cell-name {
   color: var(--ink-2);
 }
 .tabs button[aria-selected="true"] {
-  color: var(--accent);
-  border-bottom-color: var(--accent);
+  color: var(--ink);
+  border-bottom-color: var(--ink);
   font-weight: 500;
 }
 /* Host-detail tabs are real <a> links (middle-click/bookmark must work),
@@ -1720,8 +1905,8 @@ tbody tr:hover .host-cell-name {
   color: var(--ink-2);
 }
 .tabs a[aria-current="page"] {
-  color: var(--accent);
-  border-bottom-color: var(--accent);
+  color: var(--ink);
+  border-bottom-color: var(--ink);
   font-weight: 500;
 }
 /* 268: five charts plus four 12px gaps fit --page-max (5 x 268 + 48 =
@@ -2382,14 +2567,6 @@ tbody tr:hover .host-cell-name {
   font-size: var(--text-micro);
   color: var(--muted);
 }
-/* A rule between the destinations and the one ACTION, because they are
-   different kinds of thing sitting in the same row of squares. */
-.topbar-sep {
-  flex: none;
-  width: 1px;
-  height: 22px;
-  background: var(--border-strong);
-}
 /* The bar's action, drawn as the app's other filter-row controls are: the
    plain .btn, on --surface inside a --border-strong frame. It shipped as
    .btn.primary -- an accent-filled block -- which made the loudest thing in
@@ -2420,35 +2597,24 @@ tbody tr:hover .host-cell-name {
   align-items: center;
   flex: none;
 }
-/* One run, left to right. Settings and sign out used to sit in a second group
-   pushed to the FOOT of the rail with a rule above them, because Settings is
-   the only destination here that is not about the fleet. That distinction
-   survived while the rail had words; glyphs and no words could not carry it,
-   and what was left was two icons marooned at the bottom of an empty column,
-   far enough from the other four to read as a different control rather than
-   as the rest of the same list. */
 .navgroup {
   display: flex;
   align-items: center;
   gap: 2px;
 }
-/* A square, not a row: with the label gone there is nothing for a text
-   baseline to align to, so the glyph is centred in a fixed box. 36px in a
-   52px bar leaves 8px above and below, the same breathing room the rail's
-   padded row had. */
+/* The destinations by name; sign out, a control and no destination, as a
+   glyph in a square at the end of the bar. */
 .nav a,
-.nav button {
+.signout button {
   display: grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
-  padding: 0;
+  height: 32px;
+  padding: 0 11px;
   border-radius: var(--radius-sm);
+  font-size: var(--text-label);
   color: var(--ink-2);
-  /* A control, and one holding a glyph rather than a word: it answers the
-     pointer with a ground and a hue below, and there is nothing here for an
-     underline to sit under. Stated rather than inherited from `a`, which the
-     hover underline now outranks. */
+  /* A control: it answers the pointer with a ground below. Stated rather
+     than inherited from `a`, which the hover underline now outranks. */
   text-decoration: none;
   position: relative;
   /* Same 120ms ease .atile uses -- this app has one hover timing. */
@@ -2457,25 +2623,27 @@ tbody tr:hover .host-cell-name {
     color 120ms ease;
 }
 .nav a:hover,
-.nav button:hover {
+.signout button:hover {
   background: var(--surface-2);
   color: var(--ink);
 }
-/* 20px, not the 16px this was while a label carried the meaning. A glyph
-   standing alone is the whole target and the whole name, and at 16px in a
-   36px box it read as an afterthought in the middle of empty space. The
-   stroke is iconoir's own 1.5: the set replaced lucide (run at 1.75 here)
-   for its thin, open look, and thickening it would undo exactly that.
-   Stated rather than inherited so it stays a choice. A CSS property beats
-   the presentation attribute
-   iconoir sets, so this wins without threading a prop through every call
-   site. */
-.nav a svg,
-.nav button svg {
+.signout {
+  flex: none;
+  margin-left: calc(-1 * var(--space-2));
+}
+.signout button {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: inherit;
+  cursor: pointer;
+}
+.signout svg {
   width: 20px;
   height: 20px;
   stroke-width: 1.5;
-  flex: none;
 }
 /* Where you are: the fill, and nothing else. An accent bar under the current
    glyph was tried and removed -- in a bar whose one coloured thing is Add
@@ -2490,34 +2658,16 @@ tbody tr:hover .host-cell-name {
   background: var(--raised);
   color: var(--ink);
 }
-/* Sign out is the one bar item that is a control rather than a destination,
-   because clearing the session is a POST. It is stripped back to the shape of
-   the links beside it -- same box, same icon size, same hover -- so the bar
-   reads as one list and not as five links and a button. */
-.nav button {
-  border: 0;
-  background: none;
-  font-family: inherit;
-  cursor: pointer;
-}
-
-/* The label, now that the bar does not show one. Drawn in CSS rather than
-   with the title attribute: the native tooltip waits about a second, which is
-   too slow to answer "which of these is Events". It is decorative by
-   necessity -- generated content is not reliably announced -- so every item
-   also carries the same word in .sr-only, which is what names the link.
-   :focus-visible is not a nicety here: a keyboard user tabbing the bar has
-   no hover to fall back on.
-
-   Below the item, not beside it: in a horizontal bar there is no room to the
-   right of one, and the last item is a few px from the window edge. */
-.nav a::after,
-.nav button::after {
+/* Sign out's label. Drawn in CSS rather than with the title attribute: the
+   native tooltip waits about a second. Decorative by necessity -- generated
+   content is not reliably announced -- so the button also carries the word
+   in .sr-only. Anchored by its right edge: the button is a few px from the
+   window's, and even an invisible bubble past it scrolls the page. */
+.signout button::after {
   content: attr(data-tip);
   position: absolute;
-  left: 50%;
+  right: 0;
   top: calc(100% + var(--space-2));
-  transform: translateX(-50%);
   white-space: nowrap;
   background: var(--raised);
   color: var(--ink);
@@ -2530,23 +2680,14 @@ tbody tr:hover .host-cell-name {
   transition: opacity 90ms ease;
   z-index: 10;
 }
-.nav a:hover::after,
-.nav a:focus-visible::after,
-.nav button:hover::after,
-.nav button:focus-visible::after {
+.signout button:hover::after,
+.signout button:focus-visible::after {
   opacity: 1;
-}
-/* The form exists only to carry the method and action. display:contents keeps
-   it out of the layout so the button sits in .navgroup's flex column exactly
-   as a link would. */
-.navform {
-  display: contents;
 }
 @media (prefers-reduced-motion: reduce) {
   .nav a,
-  .nav button,
-  .nav a::after,
-  .nav button::after {
+  .signout button,
+  .signout button::after {
     transition: none;
   }
 }
@@ -2595,6 +2736,27 @@ tbody tr:hover .host-cell-name {
   font-weight: 500;
   letter-spacing: -0.01em;
   line-height: 1.2;
+}
+/* The hosts page's head: the answer, how fresh it is, and the list's own
+   controls at the right. */
+.fleethead {
+  align-items: flex-end;
+  margin-bottom: var(--space-4);
+}
+.fleetline {
+  margin: 4px 0 0;
+  font-size: var(--text-label);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.fleetline a {
+  color: inherit;
+}
+.listcontrols {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
 }
 .card {
   background: var(--surface);
@@ -2894,12 +3056,6 @@ tbody tr:hover .host-cell-name {
 .hcard .host-cell-name {
   font-size: var(--text-body);
 }
-.hcard-seen {
-  flex: none;
-  font-size: var(--text-micro);
-  color: var(--muted);
-  white-space: nowrap;
-}
 /* Each reading is a band of the card, ruled off from the one above. */
 .hcard .treading.tr-card {
   padding-top: var(--space-2);
@@ -2958,8 +3114,8 @@ tbody tr:hover .host-cell-name {
   border-left: 0;
 }
 .seg button[aria-pressed="true"] {
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--raised);
+  color: var(--ink);
   font-weight: 500;
 }
 
@@ -3115,7 +3271,7 @@ table {
 }
 /* A column label is the quietest thing in a table, not the loudest. It shipped
    at Label 14px, which put it 2px above every other uppercase eyebrow in the
-   UI (.grouphead, .attn-sev, .grouprow .gbytes, .sysstrip dt are all Micro) and
+   UI (.grouphead, .grouprow .gbytes, .sysstrip dt are all Micro) and
    the header rail the first thing the eye landed on. It was never actually
    BIGGER than the data -- td inherited the body size, which was 15px then and
    is 14px now -- but caps set every glyph at cap height, which is taller than
@@ -3288,57 +3444,6 @@ svg.spark {
 .kv.wide dt:nth-last-of-type(-n + 2),
 .kv.wide dd:nth-last-of-type(-n + 2) {
   border-bottom: 0;
-}
-
-/* The host's facts, one line under its name: read once when the page opens
-   and then scrolled past, so plain text with no frame.
-
-   Inline, not flex: flex items copy as one per line, and the line is text a
-   reader pastes into a ticket. Each fact is an unbreakable inline-block
-   carrying its own trailing " · ", so the line breaks only BETWEEN facts and
-   a wrapped row opens on a fact. The opposite of the rail (.srail), whose
-   dot leads the figure after it: the rail drops its dots under 640px, this
-   line keeps them and wraps.
-
-   Only the text clips, not the dot: a CPU model too long for the page
-   ellipsizes and keeps its separator. The separator has a FIXED width so the
-   text can reserve exactly that much -- two en spaces are 1em by definition,
-   the dot fits in the rest. Not inline-flex, which would shrink the text
-   for free: flex items copy as one per line, the very thing this undoes. */
-.hostfacts {
-  margin: 0 0 var(--space-4);
-  font-size: var(--text-label);
-  color: var(--muted);
-}
-.hostfacts .fact {
-  display: inline-block;
-  max-width: 100%;
-  vertical-align: top;
-  white-space: nowrap;
-}
-.hostfacts .txt {
-  display: inline-block;
-  max-width: 100%;
-  vertical-align: top;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.hostfacts .fact:not(:last-child) .txt {
-  max-width: calc(100% - var(--fact-sep));
-}
-.hostfacts .sep {
-  display: inline-block;
-  width: var(--fact-sep);
-  vertical-align: top;
-  text-align: center;
-}
-.hostfacts {
-  --fact-sep: 1.5em;
-}
-/* --muted-2, the colour of the rail's middot: --border-strong drew it barely
-   visible. */
-.hostfacts .sep {
-  color: var(--muted-2);
 }
 
 /* The Limits card, at the foot of the System tab.
@@ -3647,26 +3752,160 @@ svg.spark {
   color: var(--st-crit-text);
 }
 
-/* The host overview: four readings across, as the host's card on the main
-   page draws them, then the events beside the filesystems. Two a row below
-   1100px and one below 760px; a grid item's min-width is reset because the
-   trends inside are drawn at the width they measure. */
-.readings {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--space-3);
+/* The host overview: four readings stacked over one time axis, then the
+   filesystems beside the events and the machine (ReadingLanes.tsx). */
+.lanes {
+  --lane-head: 244px;
+  position: relative;
   margin-bottom: var(--space-4);
-}
-.reading {
-  min-width: 0;
-  padding: var(--space-3);
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-ui);
 }
+.lanes-title {
+  margin: 0;
+  padding: 0 var(--space-4);
+  height: 34px;
+  line-height: 34px;
+  font-size: var(--text-label);
+  font-weight: 500;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.lane {
+  display: grid;
+  grid-template-columns: var(--lane-head) minmax(0, 1fr);
+  border-top: 1px solid var(--border);
+}
+.lane-head {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 0 var(--space-4);
+}
+.lane-head .k {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-label);
+  font-weight: 500;
+  color: var(--ink);
+}
+.lane-head .fig {
+  font-size: 24px;
+}
+.lane-head .fig.absent {
+  color: var(--muted-2);
+}
+/* Not a flex column's own child rule: the enlarged chart opened out of the
+   plot carries a .u of its own, and this must not reach it. */
+.lane-head > .u {
+  font-size: var(--text-micro);
+  line-height: 1.3;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.lane-plot {
+  position: relative;
+  min-width: 0;
+  height: 92px;
+}
+.lane-rule {
+  position: absolute;
+  inset-inline: 0;
+  border-top: 1px dashed var(--muted-2);
+  pointer-events: none;
+}
+.lanes-axis {
+  position: relative;
+  height: 26px;
+  margin-left: var(--lane-head);
+  border-top: 1px solid var(--border);
+  font-size: var(--text-micro);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.lanes-axis span {
+  position: absolute;
+  top: 5px;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+/* From the title's row, where the labels stand, down to the axis. */
+.lanes-layer {
+  position: absolute;
+  inset: 0 0 26px var(--lane-head);
+  pointer-events: none;
+}
+.lanes-mark,
+.lanes-cursor {
+  position: absolute;
+  bottom: 0;
+  width: 0;
+  border-left: 1px solid var(--ink);
+}
+.lanes-mark {
+  top: 9px;
+  border-left: 1px dashed var(--muted-2);
+}
+.lanes-mark.warning {
+  border-left-color: var(--st-warn);
+}
+.lanes-mark.critical {
+  border-left-color: var(--st-crit);
+}
+.lanes-cursor {
+  top: 34px;
+}
+.lanes-mark span {
+  position: absolute;
+  top: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-micro);
+  line-height: 16px;
+  color: var(--ink-2);
+}
+.lanes-mark span.right {
+  left: 6px;
+}
+.lanes-mark span.left {
+  right: 6px;
+}
+.fsused {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 140px;
+}
+.fsused .usagebar {
+  flex: 1;
+}
+.fspct {
+  min-width: 3em;
+  text-align: right;
+  color: var(--ink);
+}
+.fsused.st-warn .fspct {
+  color: var(--st-warn-text);
+}
+.fsused.st-crit .fspct {
+  color: var(--st-crit-text);
+}
+.ovside {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.ovside .kv dd {
+  overflow-wrap: anywhere;
+}
 .ovgrid {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  grid-template-columns: minmax(0, 1fr) 400px;
   gap: var(--space-3);
   align-items: start;
   margin-bottom: var(--space-4);
@@ -3675,16 +3914,43 @@ svg.spark {
   min-width: 0;
 }
 @media (max-width: 1099px) {
-  .readings {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
   .ovgrid {
     grid-template-columns: minmax(0, 1fr);
   }
 }
-@media (max-width: 760px) {
-  .readings {
+/* A phone has no room for a column of names beside the plots: each lane's
+   name and figure go on a line over it. The lines through the plots pass
+   behind that line, and their labels have no row to stand in. */
+@media (max-width: 640px) {
+  .lanes {
+    --lane-head: 0px;
+  }
+  .lane {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .lane-head {
+    position: relative;
+    z-index: 1;
+    flex-direction: row;
+    align-items: baseline;
+    justify-content: flex-start;
+    gap: var(--space-2);
+    padding-block: var(--space-2);
+    background: var(--surface);
+  }
+  .lane-head .fig {
+    font-size: 20px;
+  }
+  .lane-head > .u {
+    flex: 1;
+    min-width: 0;
+    text-align: right;
+  }
+  .lanes-mark {
+    top: 34px;
+  }
+  .lanes-mark span {
+    display: none;
   }
 }
 /* The Events card: time, a severity mark, the log's sentence. */
@@ -4002,6 +4268,10 @@ svg.spark {
 /* The same button around a sparkline rather than a panel: in a table cell or
    a flex row, the full-width rule above would stretch a 110px chart across
    the whole column and push the reading beside it out of line. */
+/* A value in a table cell opens its chart where the column aligns it. */
+td > .chartwrap.as-button {
+  text-align: inherit;
+}
 .chartwrap.as-button.inline {
   display: inline-flex;
   width: auto;
@@ -4382,17 +4652,35 @@ svg.spark {
   white-space: nowrap;
 }
 
-@media (max-width: 700px) {
-  /* The bar is already horizontal at every width; what has to give here is
-     what it HOLDS. The label goes off Add host -- the "+" is the same target
-     in the same frame, and the words cost more than the five glyphs beside
-     them -- and the wordmark keeps its place, because a bar that drops its
-     own name reads as a fragment. */
+/* Between the full bar and the two-line one: the search gives up its words. */
+@media (max-width: 940px) {
+  .searchbox-label,
+  .searchbox .kbd {
+    display: none;
+  }
+  .searchbox {
+    flex: none;
+    width: 36px;
+    justify-content: center;
+    padding: 0;
+  }
+}
+
+/* ── The bar takes a second line ───────────────────────────────────────
+   The five words and everything beside them need about 720px. Under that the
+   nav gets a row of its own and nothing is dropped but Add host's words: the
+   "+" is the same target in the same frame. */
+@media (max-width: 760px) {
   .btn.addhost {
-    padding-left: var(--space-2);
-    padding-right: var(--space-2);
-    font-size: 0;
-    gap: 0;
+    padding-inline: var(--space-2);
+  }
+  /* Off the screen but not out of the link's name. */
+  .addhost span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
   .addhost svg {
     width: 18px;
@@ -4405,109 +4693,34 @@ svg.spark {
   }
   .topbar {
     gap: var(--space-2);
+    height: auto;
+    flex-wrap: wrap;
+    padding-block: var(--space-2);
   }
-  /* Except the last one, which is a few px from the window edge: centred on
-     it, half the bubble hangs off the right of the viewport. An invisible
-     pseudo-element still counts toward scrollable overflow, so that is a
-     permanent sliver of horizontal scroll on every narrow window, not just
-     while someone is pointing at it. Anchored by its right edge instead. */
-  .addhost::after,
-  .navform > button::after {
-    left: auto;
-    right: 0;
-    transform: none;
+  /* Ordered, not just wrapped: in source order the nav would push what
+     follows it onto a third line. */
+  .topbar .nav {
+    order: 2;
+    flex: 1 0 100%;
+    margin-inline: -8px;
   }
-  /* The search keeps its glyph and loses its words, the same trade Add host
-     makes two rules up: the label was the hint, and the palette behind the
-     glyph says the same thing in full the moment it opens. */
-  .searchbox-label,
-  .searchbox .kbd {
-    display: none;
+  .navgroup {
+    width: 100%;
   }
-  .searchbox {
-    flex: none;
-    width: 36px;
-    justify-content: center;
-    padding: 0;
+  .nav a {
+    padding-inline: 8px;
   }
   .app > main {
     padding-block: var(--space-4) 64px;
   }
 }
-
-/* ── The bar takes a second line ───────────────────────────────────────
-   Every item in the bar is fixed-width -- six 36px squares, a wordmark and a
-   button -- so below about 450px they add up to more than the window and the
-   PAGE scrolls sideways, which is the one thing this file says a layout must
-   never do. Measured at 320px it overflowed by 67px.
-
-   The threshold tracks the wordmark: it went to 480 while the name was 32px
-   and the bar's own floor 448, and sits at 460 with the name at 24px, where
-   the floor measures 435. 460 rather than 435 exactly: a media query
-   measures the VIEWPORT and the bar gets the viewport minus a classic
-   scrollbar, another ~15px, so a threshold set on the floor still overflows
-   by a hair on the first width above it -- measured at a 440px viewport,
-   435 of bar in 425 of room. .topbar may be narrower than its content
-   (min-width:0), but these fixed items do not shrink: they spill past its
-   edge and the page scrolls all the same.
-
-   Nothing is dropped to fix it: the glyphs get a row of their own, spread
-   across it, with the wordmark and the action on the line above. That is what
-   the rail did at this width too, for the same reason. */
-@media (max-width: 460px) {
-  .topbar {
-    height: auto;
-    flex-wrap: wrap;
-    padding-block: var(--space-2);
-    row-gap: var(--space-2);
-  }
-  /* Ordered, not just wrapped: source order puts the nav between the spacer
-     and the action, so a nav claiming a whole line pushed Add host onto a
-     THIRD one. The action moves up beside the wordmark and the glyphs take
-     the line below both. */
-  .topbar .nav {
-    order: 2;
-    flex: 1 0 100%;
-  }
-  .addhost {
-    order: 1;
+/* 320px: five words with 8px either side are 20px more than the row. */
+@media (max-width: 360px) {
+  .nav a {
+    padding-inline: 5px;
   }
   .navgroup {
-    width: 100%;
-    justify-content: space-between;
     gap: 0;
-  }
-  /* Row one is wordmark, search, action; the search is the only elastic
-     thing on it, so it takes what the other two leave -- which at this width
-     is enough for the words again, so the label the 700px rule dropped comes
-     back rather than leaving a wide box with a glyph adrift in it. */
-  .searchbox {
-    order: 1;
-    /* A small basis, not auto: a wrapping flex row moves an item that does
-       not fit to the next line rather than shrinking it, and at 320px the
-       label's own width was enough to send the search -- and the action
-       after it -- onto a third row. Sized from below and grown into the
-       space instead. */
-    flex: 1 1 90px;
-    width: auto;
-    justify-content: flex-start;
-    padding: 0 8px 0 9px;
-  }
-  .searchbox-label {
-    display: block;
-  }
-  /* The spacer has to go with it. It is order 0 and flex: 1, so it took the
-     whole of row one and pushed the search and the action onto lines of
-     their own -- three rows of bar over a 375px phone. The search does the
-     spacer's job here: it is the elastic thing between the name and the
-     action. */
-  .topbar .spacer {
-    display: none;
-  }
-  /* It separated the destinations from the action; they are on different
-     lines now, which says it without a rule. */
-  .topbar-sep {
-    display: none;
   }
 }
 
@@ -4559,10 +4772,8 @@ svg.spark {
 }
 
 /* ── Below the mobile breakpoint ───────────────────────────────────────
-   The fleet keeps its table at every width now -- the card grid that used to
-   replace it here is gone, and .tablewrap scrolls the six columns sideways
-   inside their own box rather than moving the page. What lives here is
-   everything else that has to give at this width. */
+   What has to give at this width, bar the fleet's host list: its compact
+   rows stand beside .hosttable's own rules. */
 @media (max-width: 640px) {
   .app > main {
     padding-block: var(--space-3) 64px;
@@ -4603,9 +4814,6 @@ svg.spark {
     margin-left: 0;
     justify-content: flex-start;
   }
-  /* The bar holds five glyphs, a wordmark and a "+" at this width and does
-     not wrap: wrapping it would push the page's first line of content half a
-     screen down on the narrowest window there is. */
   .pagehead {
     gap: var(--space-2);
   }

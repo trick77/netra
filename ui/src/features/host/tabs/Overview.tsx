@@ -1,13 +1,13 @@
 // The Overview tab: what this machine is doing right now, plus what needs
 // attention.
 //
-// The four readings the host's card on the main page shows -- CPU, memory,
-// the fullest filesystem, traffic -- drawn by the very cells that card uses,
-// so a reading here cannot disagree with the one a page up. Beside them the
-// window's events, the likely causes, and every mount; the heaviest
-// containers on a host that runs any. Everything else is a chart or a row on
-// the tab that owns its subject.
-import type { ReactNode } from "react";
+// The four readings the host's row on the main page shows -- CPU, memory,
+// the fullest filesystem, traffic -- drawn by the very cells that row uses,
+// so a reading here cannot disagree with the one a page up, and stacked over
+// one time axis (ReadingLanes). Under them every mount, the window's events
+// and the machine itself; the heaviest containers on a host that runs any.
+// Everything else is a chart or a row on the tab that owns its subject.
+import { Fragment, type ReactNode } from "react";
 import { AttentionBand } from "../../../ui/AttentionBand";
 import type {
   ConditionRow,
@@ -35,16 +35,12 @@ import {
   rangeLabel,
   type Range,
 } from "../../../lib/range";
-import { messageOf, NOTIFICATION_EVENT_TYPE } from "../../events/message";
+import { NOTIFICATION_EVENT_TYPE } from "../../events/message";
+import { foldPackageRuns, type EventItem } from "../packageRuns";
+import { ReadingLanes } from "./ReadingLanes";
 import { AlertMute } from "../AlertMute";
 import { MUTABLE_EVENT_TYPES, type MuteTarget } from "../mutes";
 import type { Mutes } from "../useMutes";
-import {
-  CpuCell,
-  DiskCell,
-  MemoryCell,
-  TrafficCell,
-} from "../../fleet/hostColumns";
 import { buildRows, hostTrendsFrom } from "../../fleet/hostTrends";
 import { FilesystemTable } from "./Storage";
 // The kind vocabulary and the disk thresholds it carries, both the hub's.
@@ -54,6 +50,7 @@ import { FilesystemTable } from "./Storage";
 import {
   deviationReading,
   diskThresholds,
+  driveSentence,
   EMPTY_CATALOGUE,
   fields,
   kindLabel,
@@ -76,6 +73,8 @@ import {
 export interface Attention {
   severity: Severity;
   what: ReactNode;
+  /** The figure behind the sentence, printed quieter. */
+  detail?: string;
   /**
    * When this started -- host_conditions.opened_ts, walked once when the hub
    * opened the condition.
@@ -250,9 +249,8 @@ export function needsAttention(input: {
     // measured rather than a statement about this minute.
     out.push({
       ...carry(row),
-      what: `${mount} ${reporting ? "is" : "was"} ${percent(pct)} full${
-        free === null ? "" : ` — ${bytes(free)} free`
-      }${staleNote(row, now)}`,
+      what: `${mount} ${reporting ? "is" : "was"} ${percent(pct)} full${staleNote(row, now)}`,
+      ...(free === null ? {} : { detail: `${bytes(free)} left` }),
     });
   }
 
@@ -268,7 +266,7 @@ export function needsAttention(input: {
     const text = str(detail.text) ?? "";
     out.push({
       ...carry(row),
-      what: `${device} — ${text}${staleNote(row, now)}`,
+      what: `${driveSentence(device, text)}${staleNote(row, now)}`,
       // Deliberately none. SMART attributes are counters with no zero
       // baseline, sampled hourly: the first non-zero reading netra holds is
       // when netra started LOOKING, not when the sector went bad.
@@ -391,38 +389,42 @@ function flapping(unit: Unit): boolean {
   return unit.restarts_1h >= FLAP_THRESHOLD;
 }
 
-/** U+2002 around the facts' middot: a plain space reads cramped beside it.
- * Spelled as a code point because the literal trips no-irregular-whitespace. */
-const EN_SPACE = String.fromCharCode(0x2002);
-
 /**
- * The machine in one line: what it is, where it is, whose it is.
+ * The machine: what it is, where it is, whose it is.
  *
- * Read once when the page opens and then scrolled past, so it is one line of
- * plain text rather than a card or a collapsed strip. A fact the agent never
- * reported is simply not written: a dash is a placeholder for a value that
- * should be there, and a VPS that never reported a cpu_model is not missing
- * anything.
+ * Read once, so it stands last beside the page's readings. A fact the agent
+ * never reported is simply not written: a dash is a placeholder for a value
+ * that should be there, and a VPS that never reported a cpu_model is not
+ * missing anything.
  */
-function factsOf(host: HostDetail): string[] {
-  const out: string[] = [];
-  if (host.os_name !== null) out.push(osLabel(host.os_name));
-  if (host.kernel !== null) out.push(host.kernel);
-  if (host.arch !== null) out.push(host.arch);
-  if (host.cpu_model !== null) out.push(host.cpu_model);
-  if (host.cores !== null)
-    out.push(
-      host.threads !== null && host.threads !== host.cores
-        ? // A comma, not a middot: the dot separates facts on this line,
-          // and cores and threads are one fact.
-          `${host.cores} cores, ${host.threads} threads`
-        : `${host.cores} ${host.cores === 1 ? "core" : "cores"}`,
-    );
-  if (host.memory_total !== null) out.push(binaryBytes(host.memory_total));
-  for (const part of [host.location, host.provider, host.facility])
-    if (typeof part === "string" && part !== "") out.push(part);
-  if (host.agent_version !== null) out.push(`agent ${host.agent_version}`);
-  return out;
+function machineOf(host: HostDetail): { name: string; value: string }[] {
+  const cores =
+    host.cores === null
+      ? null
+      : host.threads !== null && host.threads !== host.cores
+        ? `${host.cores} cores, ${host.threads} threads`
+        : `${host.cores} ${host.cores === 1 ? "core" : "cores"}`;
+  const join = (...parts: (string | null | undefined)[]) =>
+    parts.filter((part) => typeof part === "string" && part !== "").join(", ");
+  return [
+    {
+      name: "System",
+      value: join(host.os_name === null ? null : osLabel(host.os_name)),
+    },
+    { name: "Kernel", value: join(host.kernel, host.arch) },
+    { name: "Processor", value: join(host.cpu_model, cores) },
+    {
+      name: "Memory",
+      value: join(
+        host.memory_total === null ? null : binaryBytes(host.memory_total),
+      ),
+    },
+    {
+      name: "Location",
+      value: join(host.location, host.provider, host.facility),
+    },
+    { name: "Agent", value: join(host.agent_version) },
+  ].filter((fact) => fact.value !== "");
 }
 
 /** How many events the Overview's card lists before it hands over to the
@@ -477,20 +479,18 @@ export interface OverviewProps {
  */
 function EventsCard({
   events,
+  items,
   hostId,
   range,
   mutes,
 }: {
   events: readonly Event[] | null | undefined;
+  /** The same events as the page tells them, newest first. */
+  items: readonly EventItem[];
   hostId: number;
   range?: Range;
   mutes?: Mutes;
 }) {
-  // Notifications are left to the Events tab: each follows the event it
-  // reports, and here they would take half the slots meant for causes.
-  const sorted = (events ?? [])
-    .filter((e) => e.type !== NOTIFICATION_EVENT_TYPE)
-    .sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts));
   // Whether the hub's page was full, counted before the filter.
   const full =
     range !== undefined && (events?.length ?? 0) >= EVENT_LIMITS[range];
@@ -498,7 +498,7 @@ function EventsCard({
     <Panel label="Events" title="Events">
       {events === null || events === undefined ? (
         <p className="note">No events have been read yet.</p>
-      ) : sorted.length === 0 ? (
+      ) : items.length === 0 ? (
         <p className="note">
           Nothing happened on this host in the{" "}
           {range ? rangeLabel(range) : "window"}.
@@ -506,11 +506,11 @@ function EventsCard({
       ) : (
         <>
           <ul className="evlist">
-            {sorted.slice(0, EVENTS_SHOWN).map((e) => (
+            {items.slice(0, EVENTS_SHOWN).map(({ event: e, text }) => (
               <li key={e.id}>
                 <When iso={e.ts} />
                 <EventGlyph severity={e.severity} />
-                <span>{messageOf(e)}</span>
+                <span>{text}</span>
                 {mutes !== undefined &&
                   e.severity === "critical" &&
                   MUTABLE_EVENT_TYPES.includes(e.type) && (
@@ -527,13 +527,13 @@ function EventsCard({
               </li>
             ))}
           </ul>
-          {sorted.length > EVENTS_SHOWN && (
+          {items.length > EVENTS_SHOWN && (
             <a className="more" href={`/hosts/${hostId}/events`}>
               {/* A full page is the hub's limit, not the window's count:
                   there may be more than it returned. */}
               {full
-                ? `Over ${sorted.length - EVENTS_SHOWN} more on the Events tab`
-                : `${sorted.length - EVENTS_SHOWN} more on the Events tab`}
+                ? `Over ${items.length - EVENTS_SHOWN} more on the Events tab`
+                : `${items.length - EVENTS_SHOWN} more on the Events tab`}
             </a>
           )}
         </>
@@ -589,7 +589,8 @@ export function Overview({
   // The host's row from the fleet page, built the way the fleet builds it,
   // so the four readings below are the fleet's own cells: one figure and
   // one trend each, the same severity rule, the same fullest mount. A
-  // reading here and on the host card one page up cannot disagree.
+  // reading here and on the host's row one page up cannot disagree.
+  const thresholds = diskThresholds(catalogue);
   const row = buildRows(
     [host],
     new Map([
@@ -603,9 +604,14 @@ export function Overview({
         ),
       ],
     ]),
-    diskThresholds(catalogue),
+    thresholds,
   )[0]!;
-  const facts = factsOf(host);
+  const machine = machineOf(host);
+  // Notifications are left to the Events tab: each follows the event it
+  // reports, and here they would take half the slots meant for causes.
+  const items = foldPackageRuns(
+    (events ?? []).filter((e) => e.type !== NOTIFICATION_EVENT_TYPE),
+  );
   // The cells' enlarged charts open at the page's range.
   const at: Range = range ?? "1h";
   const docker = containerBands(containerTrends(containerMetrics), "cpu");
@@ -666,56 +672,11 @@ export function Overview({
           })}
         </p>
       )}
-      {/* The machine in one line, under the name: what it is, where it is.
-          Its uptime is in the page's header. */}
-      {facts.length > 0 && (
-        <section aria-label="System">
-          {/* The dot is text, not a ::before: a copied line then reads
-              "Debian 13 · 6.12 · amd64" rather than a fact per line. It
-              ends the fact before it, like punctuation, and so do both en
-              spaces: a wrapped line ends on a dot and opens on the next
-              fact, never on a dot or an indent. */}
-          <p className="hostfacts">
-            {facts.map((fact, i) => (
-              <span key={i} className="fact" title={fact}>
-                <span className="txt">{fact}</span>
-                {i < facts.length - 1 && (
-                  <span className="sep" aria-hidden="true">
-                    {`${EN_SPACE}·${EN_SPACE}`}
-                  </span>
-                )}
-              </span>
-            ))}
-          </p>
-        </section>
-      )}
+      <ReadingLanes row={row} range={at} items={items} />
 
-      {/* The four readings the host's card on the main page shows, drawn by
-          the same cells: CPU, memory, the fullest filesystem and traffic. */}
-      <div className="readings">
-        <div className="reading">
-          <CpuCell row={row} range={at} layout="card" current />
-        </div>
-        <div className="reading">
-          <MemoryCell row={row} range={at} layout="card" />
-        </div>
-        <div className="reading">
-          <DiskCell row={row} range={at} layout="card" />
-        </div>
-        <div className="reading">
-          <TrafficCell row={row} range={at} layout="card" />
-        </div>
-      </div>
-
-      {/* What happened, beside where the disks stand: the likely causes next
-          to the most common thing to go and fix. */}
+      {/* Where the disks stand, the most common thing to go and fix, beside
+          what happened and what this machine is. */}
       <div className="ovgrid">
-        <EventsCard
-          events={events}
-          hostId={host.id}
-          range={range}
-          mutes={mutes}
-        />
         {/* A card like the Events card beside it: one box title style. */}
         <Panel label="Filesystems" title="Filesystems" className="fstable">
           <FilesystemTable
@@ -724,8 +685,30 @@ export function Overview({
             range={range}
             lastSeen={host.last_seen}
             fetchFamily={fetchFamily}
+            thresholds={thresholds}
           />
         </Panel>
+        <div className="ovside">
+          <EventsCard
+            events={events}
+            items={items}
+            hostId={host.id}
+            range={range}
+            mutes={mutes}
+          />
+          {machine.length > 0 && (
+            <Panel label="Machine" title="Machine">
+              <dl className="kv">
+                {machine.map((fact) => (
+                  <Fragment key={fact.name}>
+                    <dt>{fact.name}</dt>
+                    <dd>{fact.value}</dd>
+                  </Fragment>
+                ))}
+              </dl>
+            </Panel>
+          )}
+        </div>
       </div>
 
       {/* The heaviest containers, the same panel the Containers tab leads

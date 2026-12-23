@@ -530,8 +530,8 @@ export function containerGroupCells(
 
   // The figure a row prints, minus the trend: there is no series to sum, and
   // a heading is a reading of now rather than a history. Everything else is
-  // identical -- the same figure, the same 70/95, the same denominator --
-  // which is the entire point of putting it in the column.
+  // identical -- the same figure, the same denominator -- which is the
+  // entire point of putting it in the column.
   return {
     cpu:
       cpuPct === null || threads === null ? null : (
@@ -728,11 +728,8 @@ function nameOf(row: ContainerRow): string {
  * The fleet host row's own reading (TrendReading) rather than a shape of
  * this list's own, so a host and its containers read alike.
  *
- * The figure judges 70/95 like every other reading in the app, the
- * share-of-host case included, because a figure answers "what does this
- * number say". The row's RAIL is what stays limit-only (see
- * containerSeverity) -- holding 64 % of a box you were given warns in the
- * figure without striping the row.
+ * The figure takes a severity only against the container's own limit, the
+ * same rule the row's rail follows (containerSeverity), so the two agree.
  */
 function MemoryCell({
   row,
@@ -760,10 +757,24 @@ function MemoryCell({
       : null;
 
   const known = pct !== null && under !== null;
+  // Judged against the container's OWN limit only: reaching it is a kill. A
+  // share of the host's memory is the host's business and stays neutral.
+  const severity =
+    pct === null
+      ? null
+      : ownLimit !== null
+        ? severityFromPercent(pct)
+        : ("ok" as const);
   return (
     <TrendReading
       figure={
-        known ? <Figure pct={pct} label={`Memory now, ${nameOf(row)}`} /> : null
+        known ? (
+          <Figure
+            pct={pct}
+            label={`Memory now, ${nameOf(row)}`}
+            severity={severity ?? "ok"}
+          />
+        ) : null
       }
       under={known ? under : undefined}
       trend={(width, height) => (
@@ -781,7 +792,7 @@ function MemoryCell({
           max={ownLimit ?? memMax}
           range={range}
           ranges={ranges}
-          color={trendColor(pct)}
+          color={trendColor(severity)}
           width={width}
           height={height}
         />
@@ -799,9 +810,8 @@ function MemoryCell({
  * comparable across a mixed fleet, and it is exactly what the fleet host row
  * does with cpu_total.
  *
- * With NO denominator the raw figure still prints, without a severity: a
- * container at 300 % of one core has no 70/95 to be judged against, while
- * the raw percentage remains a true thing to say.
+ * With NO denominator the raw percent of one core still prints: it remains
+ * a true thing to say. Neither form carries a severity.
  */
 function CpuCell({
   row,
@@ -828,9 +838,7 @@ function CpuCell({
         pct !== null ? (
           <Figure pct={pct} label={`CPU now, ${nameOf(row)}`} />
         ) : busy !== null ? (
-          // No denominator: the raw percent of one core is still true, but
-          // it has no 70/95 to be judged by, so it carries no severity.
-          <Figure pct={busy} label={`CPU now, ${nameOf(row)}`} unjudged />
+          <Figure pct={busy} label={`CPU now, ${nameOf(row)}`} />
         ) : null
       }
       under={pct !== null && threads !== null ? ofCores(threads) : undefined}
@@ -843,7 +851,7 @@ function CpuCell({
           max={cpuMax}
           range={range}
           ranges={ranges}
-          color={trendColor(pct)}
+          color={trendColor(pct === null ? null : "ok")}
           width={width}
           height={height}
         />

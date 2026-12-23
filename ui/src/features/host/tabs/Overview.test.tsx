@@ -180,61 +180,43 @@ function renderOverview(over: Partial<Parameters<typeof Overview>[0]> = {}) {
   );
 }
 
-/** The one-line facts under the name. */
+/** The Machine card, as "name: value" per row. */
 function facts() {
-  return [
-    ...screen
-      .getByRole("region", { name: "System" })
-      .querySelectorAll(".hostfacts .txt"),
-  ].map((s) => s.textContent);
+  return screen.queryAllByRole("term").map(
+    // The value is the term's own row's, not the next one in the document.
+    (term) => `${term.textContent}: ${term.nextElementSibling?.textContent}`,
+  );
 }
-
-describe("Overview facts line", () => {
-  // Text, not a ::before: a copied line reads as one line, dots included.
-  it("separates the facts with a middot that copies with them", () => {
-    renderOverview();
-    const line = screen
-      .getByRole("region", { name: "System" })
-      .querySelector(".hostfacts")!.textContent!;
-    const en = String.fromCharCode(0x2002);
-    expect(line.split(`${en}·${en}`)).toEqual(facts());
-  });
-});
 
 describe("Overview system facts", () => {
   // GOOS is a build constant, so an agent that could not read /etc/os-release
   // falls back to it and the page used to print the compiler's token.
   it("names the operating system rather than printing GOOS", () => {
     renderOverview({ host: { ...host, os_name: "linux" } });
-    expect(facts()).toContain("Linux");
+    expect(facts()).toContain("System: Linux");
   });
 
   it("does not title-case its way to Darwin and Freebsd", () => {
     renderOverview({ host: { ...host, os_name: "darwin" } });
-    expect(facts()).toContain("macOS");
+    expect(facts()).toContain("System: macOS");
   });
 
   // ~32 GiB of MemTotal. Decimally this reads "33.3 GB", which is above the
   // capacity the machine actually has.
   it("states installed memory in the binary units it was sold in", () => {
     renderOverview({ host: { ...host, memory_total: 33_260_000_000 } });
-    expect(facts()).toContain("31 GiB");
+    expect(facts()).toContain("Memory: 31 GiB");
   });
 
-  // One line, read once when the page opens: what the machine is and where.
-  it("states the machine in one line, where it is included", () => {
+  it("states what the machine is and where", () => {
     renderOverview();
     expect(facts()).toEqual([
-      "Ubuntu 24.04",
-      "6.8.0-31-generic",
-      "amd64",
-      "EPYC 7003",
-      "4 cores, 8 threads",
-      "7.5 GiB",
-      "Roubaix, France",
-      "OVH",
-      "RBX2",
-      "agent 0.4.1",
+      "System: Ubuntu 24.04",
+      "Kernel: 6.8.0-31-generic, amd64",
+      "Processor: EPYC 7003, 4 cores, 8 threads",
+      "Memory: 7.5 GiB",
+      "Location: Roubaix, France, OVH, RBX2",
+      "Agent: 0.4.1",
     ]);
   });
 
@@ -255,16 +237,16 @@ describe("Overview system facts", () => {
       },
     });
     expect(facts()).toEqual([
-      "Ubuntu 24.04",
-      "amd64",
-      "1 core",
-      "7.5 GiB",
-      "agent 0.4.1",
+      "System: Ubuntu 24.04",
+      "Kernel: amd64",
+      "Processor: 1 core",
+      "Memory: 7.5 GiB",
+      "Agent: 0.4.1",
     ]);
     expect(facts().join(" ")).not.toContain(ABSENT);
   });
 
-  it("writes no line at all for a host that reported nothing", () => {
+  it("draws no card at all for a host that reported nothing", () => {
     renderOverview({
       host: {
         ...host,
@@ -280,7 +262,8 @@ describe("Overview system facts", () => {
         agent_version: null,
       },
     });
-    expect(screen.queryByRole("region", { name: "System" })).toBeNull();
+    expect(screen.queryByText("Machine")).toBeNull();
+    expect(facts()).toEqual([]);
   });
 });
 
@@ -304,12 +287,17 @@ describe("Overview", () => {
   // The four readings the host's card on the main page shows, drawn by the
   // same cells -- so a reading here cannot disagree with the one a page up.
   it("leads with the main page's four readings", () => {
-    const { container } = renderOverview({ netMetrics });
-    const readings = container.querySelectorAll(".readings > .reading");
-    expect(readings).toHaveLength(4);
-    expect(
-      [...readings].map((r) => r.querySelector(".k")?.textContent),
-    ).toEqual(["CPU", "Memory", "Filesystem", "Traffic"]);
+    renderOverview({ netMetrics });
+    const lanes = screen
+      .getByRole("region", { name: "Readings" })
+      .querySelectorAll(".lane .k");
+    // The filesystem's lane is named for the mount it draws.
+    expect([...lanes].map((k) => k.textContent)).toEqual([
+      "CPU",
+      "Memory",
+      "/",
+      "Traffic",
+    ]);
   });
 
   // The CPU figure is the host's current reading (12), not the series' last
@@ -341,7 +329,7 @@ describe("Overview", () => {
   // The band is read first: above the facts and the readings, never among
   // them.
   it("puts the band above the readings", () => {
-    const { container } = renderOverview({
+    renderOverview({
       units: [
         {
           id: 1,
@@ -354,7 +342,7 @@ describe("Overview", () => {
       ],
     });
     const band = screen.getByRole("region", { name: /needs attention/i });
-    const readings = container.querySelector(".readings")!;
+    const readings = screen.getByRole("region", { name: "Readings" });
     expect(
       band.compareDocumentPosition(readings) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
@@ -870,14 +858,14 @@ describe("the attention band and the host's drives", () => {
     expect(testee).toEqual([
       {
         severity: "critical",
-        what: "sda — 3 pending sectors",
+        what: "sda has 3 pending sectors",
         since: null,
         sinceAtLeast: false,
         mute: { kind: "drive", subject: "sda", open: true },
       },
       {
         severity: "critical",
-        what: "sdb — 12 reallocated sectors",
+        what: "sdb has 12 reallocated sectors",
         since: null,
         sinceAtLeast: false,
         mute: { kind: "drive", subject: "sdb", open: true },

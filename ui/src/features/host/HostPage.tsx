@@ -40,7 +40,11 @@ import { When } from "../../ui/When";
 import { duration } from "../../lib/format";
 import { hostStatus } from "../../lib/host";
 import { CONTAINER_TREND_COLUMNS } from "../../lib/containers";
-import { catalogueOf, EMPTY_CATALOGUE } from "../fleet/conditions";
+import {
+  catalogueOf,
+  diskThresholds,
+  EMPTY_CATALOGUE,
+} from "../fleet/conditions";
 import { ChartCursorProvider } from "../../ui/charts/cursor";
 import {
   clampRange,
@@ -658,6 +662,7 @@ export function HostPage({
               filesystemMetrics,
               diskIoMetrics,
               smartMetrics,
+              conditions,
             ] = await Promise.all([
               orNull(getFilesystems(hostId)),
               // The physical disks under those mounts. orNull, like every
@@ -679,8 +684,11 @@ export function HostPage({
               // on the hub buckets it to a coarser step (familyStep), or a
               // month of every attribute ran into maxPoints.
               metrics("smart"),
+              // For the catalogue: the disk rule each mount is judged by.
+              orNull(getConditions()),
             ]);
             return {
+              conditions,
               filesystems,
               drives,
               arrays,
@@ -1131,6 +1139,11 @@ export function HostPage({
               filesystem={data.filesystemMetrics}
               diskIo={data.diskIoMetrics}
               filesystems={data.filesystems}
+              diskThresholds={
+                data.conditions
+                  ? diskThresholds(catalogueOf(data.conditions.kinds))
+                  : null
+              }
               lastSeen={host.last_seen}
               pending={pending}
               range={drawn}

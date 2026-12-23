@@ -50,12 +50,11 @@ export interface ContainerChartProps {
    * own page could not express. */
   ranges?: readonly Range[];
   /**
-   * The cell's severity hue, for the INLINE sparkline only.
+   * The cell's hue, for the INLINE sparkline only.
    *
    * Unset keeps the metric's own colour, which is what the container detail
-   * page's panels want. A LIST passes trendColor(), so the silhouette, the bar
-   * under it and the figure beside it are one reading rather than three marks
-   * that happen to share a row -- see trendColor in ui/Meter.
+   * page's panels want. A LIST passes trendColor(), so the silhouette and the
+   * figure beside it are one reading -- see trendColor in ui/Meter.
    *
    * Deliberately not applied to the enlarged series below. That is
    * hostColumns' own rule, verbatim: a dialog is a chart someone opened to

@@ -38,7 +38,9 @@ import { griddedValues, latestValue } from "../../../lib/metrics";
 import { fsUsePercent } from "../../../lib/bands";
 import { currentFilesystems } from "../../../lib/host";
 import { Table, type Column } from "../../../ui/Table";
-import { Meter, trendColor } from "../../../ui/Meter";
+import { Meter, SEVERITY_CLASS, trendColor } from "../../../ui/Meter";
+import { UsageBar } from "../../../ui/UsageBar";
+import { diskSeverityFor, type DiskThresholds } from "../../fleet/conditions";
 import { Sparkline } from "../../../ui/charts/Sparkline";
 import { Chart } from "../../../ui/charts/Chart";
 import { Enlargeable, type DetailData } from "../../../ui/charts/Enlargeable";
@@ -66,14 +68,33 @@ interface FsRow {
   pct: number | null;
   inodes: number | null;
   trend: (number | null)[];
+  /** Bytes more in use than when the window began. */
+  change: number | null;
 }
 
 const TREND_WIDTH = 140;
 const TREND_HEIGHT = 24;
 
 /**
+ * How many more bytes a mount uses than when the window began, or null when
+ * the window does not reach back that far: a mount first seen this morning
+ * has no change over a week, only one since this morning.
+ */
+export function usedChange(used: readonly (number | null)[]): number | null {
+  const now = latestValue(used);
+  const first = used.findIndex((v) => v !== null);
+  if (now === null || first === -1 || first > used.length / 10) return null;
+  return now - used[first]!;
+}
+
+/** "+1.2 GB", "−300 MB", "0 B". */
+function signedBytes(n: number): string {
+  return n > 0 ? `+${bytes(n)}` : n < 0 ? `−${bytes(-n)}` : bytes(0);
+}
+
+/**
  * One row per mount: how full, how much is left, how big, how many inodes,
- * and the Use% over the window. Fullest first: the row a reader opens the
+ * and what the window changed. Fullest first: the row a reader opens the
  * tab for is the one at the top.
  */
 export function FilesystemTable({
@@ -82,6 +103,8 @@ export function FilesystemTable({
   range,
   lastSeen,
   fetchFamily,
+  thresholds = null,
+  trend: withTrend = false,
 }: {
   /** The inventory, or null when it has not been read. */
   rows: readonly Filesystem[] | null;
@@ -96,6 +119,10 @@ export function FilesystemTable({
    * stopped reporting while the host kept talking (currentFilesystems).
    */
   lastSeen?: string | null;
+  /** The hub's disk rule. Null draws every mount neutral. */
+  thresholds?: DiskThresholds | null;
+  /** Draw the Use% over the window as a column of its own. */
+  trend?: boolean;
 }) {
   const index = new Map(
     (metrics?.series ?? []).map((s, i) => [s.key.filesystem, i]),
@@ -126,6 +153,7 @@ export function FilesystemTable({
         pct: gaugePct,
         inodes: null,
         trend: [],
+        change: null,
       };
     // The latest bucket, a gap included, and the stored gauge where it is
     // empty: a mount that stopped reporting mid-window has no reading NOW,
@@ -147,10 +175,53 @@ export function FilesystemTable({
           ? (used / total) * 100
           : null,
       trend,
+      change: usedChange(griddedValues(metrics, i, "used")),
     };
   });
 
   const spec = specForSlug("host-filesystem")!;
+  const severityOf = (row: FsRow) =>
+    row.pct === null
+      ? "ok"
+      : (diskSeverityFor(row.pct, row.free, thresholds) ?? "ok");
+  /** The mount's Use% over the window, behind whatever stands for it. */
+  const enlarge = (row: FsRow, children: ReactNode) => {
+    const band = (values: (number | null)[]) => ({
+      name: row.mountpoint ?? row.label,
+      color: trendColor(row.pct === null ? null : severityOf(row)),
+      values,
+    });
+    return (
+      <Enlargeable
+        title={`${spec.title}: ${row.mountpoint ?? row.label}`}
+        series={[band(row.trend)]}
+        min={0}
+        max={100}
+        filled
+        fmt={spec.fmt}
+        window={metrics?.window ?? null}
+        range={range}
+        ranges={RAIL_RANGES}
+        fetchSeries={
+          fetchFamily
+            ? async (next: Range) => {
+                const res = await fetchFamily("filesystem", next);
+                const j = res.series.findIndex(
+                  (s) => s.key.filesystem === row.label,
+                );
+                return {
+                  series: j === -1 ? [] : [band(fsUsePercent(res, j))],
+                  window: res.window ?? null,
+                };
+              }
+            : undefined
+        }
+        label={`${row.mountpoint ?? row.label}: open the chart`}
+      >
+        {children}
+      </Enlargeable>
+    );
+  };
   const columns: Column<FsRow>[] = [
     {
       key: "mount",
@@ -172,10 +243,15 @@ export function FilesystemTable({
         row.pct === null ? (
           ABSENT
         ) : (
-          // Meter's 70/95, the fleet disk cell's and the Overview's rule.
-          <div className="usage-cell">
-            <Meter value={row.pct} max={100} label={row.label} />
-          </div>
+          <span className={`fsused ${SEVERITY_CLASS[severityOf(row)]}`}>
+            <UsageBar
+              pct={row.pct}
+              severity={severityOf(row)}
+              warnAt={thresholds?.warnPct ?? null}
+              label={row.label}
+            />
+            <span className="fspct">{percent(row.pct)}</span>
+          </span>
         ),
       sortValue: (row) => row.pct,
     },
@@ -194,6 +270,21 @@ export function FilesystemTable({
       sortValue: (row) => row.size,
     },
     {
+      // A bar says how full; whether that is about to matter is how fast it
+      // got there.
+      key: "change",
+      header:
+        range === undefined
+          ? "Change"
+          : `In ${range.replace(/^(\d+)(\D+)$/, "$1 $2")}`,
+      align: "right",
+      cell: (row) => {
+        const text = row.change === null ? ABSENT : signedBytes(row.change);
+        return row.trend.length === 0 ? text : enlarge(row, text);
+      },
+      sortValue: (row) => row.change,
+    },
+    {
       key: "inodes",
       header: "Inodes",
       align: "right",
@@ -202,65 +293,27 @@ export function FilesystemTable({
       cell: (row) => (row.inodes === null ? ABSENT : percent(row.inodes)),
       sortValue: (row) => row.inodes,
     },
-    {
+  ];
+  if (withTrend)
+    columns.push({
       key: "trend",
       header: "Trend",
       cell: (row) =>
-        row.trend.length === 0 ? null : (
-          <Enlargeable
-            title={`${spec.title}: ${row.mountpoint ?? row.label}`}
-            series={[
-              {
-                name: row.mountpoint ?? row.label,
-                color: trendColor(row.pct),
-                values: row.trend,
-              },
-            ]}
-            min={0}
-            max={100}
-            filled
-            fmt={spec.fmt}
-            window={metrics?.window ?? null}
-            range={range}
-            ranges={RAIL_RANGES}
-            fetchSeries={
-              fetchFamily
-                ? async (next: Range) => {
-                    const res = await fetchFamily("filesystem", next);
-                    const j = res.series.findIndex(
-                      (s) => s.key.filesystem === row.label,
-                    );
-                    return {
-                      series:
-                        j === -1
-                          ? []
-                          : [
-                              {
-                                name: row.mountpoint ?? row.label,
-                                color: trendColor(row.pct),
-                                values: fsUsePercent(res, j),
-                              },
-                            ],
-                      window: res.window ?? null,
-                    };
-                  }
-                : undefined
-            }
-            label={`${row.mountpoint ?? row.label}: open the chart`}
-          >
-            <Sparkline
-              values={row.trend}
-              width={TREND_WIDTH}
-              height={TREND_HEIGHT}
-              min={0}
-              max={100}
-              color={trendColor(row.pct)}
-              label={`${row.label} use over time`}
-            />
-          </Enlargeable>
-        ),
-    },
-  ];
+        row.trend.length === 0
+          ? null
+          : enlarge(
+              row,
+              <Sparkline
+                values={row.trend}
+                width={TREND_WIDTH}
+                height={TREND_HEIGHT}
+                min={0}
+                max={100}
+                color={trendColor(row.pct === null ? null : severityOf(row))}
+                label={`${row.label} use over time`}
+              />,
+            ),
+    });
 
   // The table alone: the caller gives it its frame -- a card beside the
   // Events card on the Overview, a section head on the Storage tab. A bare

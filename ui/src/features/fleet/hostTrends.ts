@@ -350,6 +350,8 @@ export function fullestFilesystem(
     mount: winner.mount,
     pct: winner.pct,
     free: winner.free,
+    severity: winner.severity,
+    thresholds,
     // The winner's OWN Use% over the window, taken by the index that won --
     // not matched back out of filesystemBands by name, which drops the mounts
     // that reported nothing and so does not index alike. This is the series

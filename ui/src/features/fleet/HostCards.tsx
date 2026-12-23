@@ -6,7 +6,6 @@ import {
   CpuCell,
   DiskCell,
   HostCell,
-  LastSeenCell,
   MemoryCell,
   TrafficCell,
   hostColumns,
@@ -49,7 +48,7 @@ export interface HostCardsProps {
  * The fleet as one card per host: the second view, beside the table.
  *
  * The card's parts ARE the table's cells -- HostCell, the four readings in
- * their card layout, LastSeenCell -- so the two views cannot say different
+ * their card layout -- so the two views cannot say different
  * things about a host. That was the reason the earlier card grid was
  * removed: it was a second rendering kept in step by hand. A card buys the
  * trends the card's whole width, which is where they become readable; the
@@ -90,9 +89,6 @@ export function HostCards({
                 findings={findings}
                 now={now}
               />
-              <span className="hcard-seen">
-                <LastSeenCell row={row} now={now} />
-              </span>
             </header>
             <CpuCell row={row} range={range} layout="card" />
             <MemoryCell row={row} range={range} layout="card" />

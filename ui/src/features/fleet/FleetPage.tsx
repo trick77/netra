@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import {
   ApiError,
   getConditions,
@@ -9,7 +9,7 @@ import {
   type ConditionsResponse,
   type Host,
 } from "../../lib/api";
-import { ABSENT, byterate } from "../../lib/format";
+import { ABSENT, byterate, duration } from "../../lib/format";
 import { Input, Select } from "../../ui/Control";
 import { Segmented } from "../../ui/Segmented";
 import { StatFigure, StatRail } from "../../ui/StatRail";
@@ -42,8 +42,9 @@ import {
 import { HostTable } from "./HostTable";
 import { CARD_SORTS, HostCards, type CardSort } from "./HostCards";
 import { FLEET_VIEW_KEY, readPref, writePref } from "../../lib/prefs";
-import { hostLocation, type HostRow } from "./hostColumns";
-import { isReporting } from "../../lib/host";
+import { hostLocation, marksOf, type HostRow } from "./hostColumns";
+import type { Mutes } from "../host/useMutes";
+import { heardAgoMs, isReporting } from "../../lib/host";
 import { buildRows } from "./hostTrends";
 import { FLEET_RANGE } from "./ranges";
 
@@ -202,6 +203,9 @@ export interface FleetPageProps {
    * prevent, so it is said rather than looked like. */
   conditionError?: string | null;
   onEntityChange?: (entity: Entity) => void;
+  /** The fleet's mutes, for the finding rows. Without them no row offers a
+   * mute. */
+  mutes?: Mutes;
 }
 
 export function FleetPage({
@@ -218,6 +222,7 @@ export function FleetPage({
   conditionError: injectedConditionError,
   now = new Date(),
   onEntityChange,
+  mutes,
 }: FleetPageProps) {
   const [localEntity, setLocalEntity] = useState<Entity>(controlledEntity);
   const [localAttention, setLocalAttention] = useState<FleetFilter>(
@@ -539,6 +544,72 @@ export function FleetPage({
   // is where you expect it. A column click (table) or the Sort control
   // (cards) takes over from there.
 
+  // The hosts the table puts first, counted over the whole fleet and not over
+  // what a filter left: the title is about the fleet.
+  const markFor = marksOf(hostRows, rowSeverity, rowSporadic, now);
+  const needAttention = hostRows.filter((row) => markFor(row) !== null).length;
+  // Whether anybody has said what is wrong. Without an answer the title must
+  // not call the fleet healthy.
+  const judged =
+    (conditionError === null || conditionError === undefined) &&
+    (injectedConditions !== undefined ||
+      conditionRows !== undefined ||
+      fetchedConditions !== null);
+  const traffic = fleetTraffic(hostRows, now);
+
+  const filterLabel = entity === "hosts" ? "Filter hosts" : "Filter containers";
+  const listControls = (
+    <div className="listcontrols">
+      {entity === "hosts" && hostRows.length > 0 ? (
+        <>
+          {/* A card grid has no headers to click, so its order is a control;
+              the table keeps sorting by its columns. */}
+          {view === "cards" ? (
+            <label className="sortpick">
+              <span>Sort</span>
+              <Select
+                value={cardSort}
+                aria-label="Sort hosts"
+                onChange={(e) => setCardSort(e.target.value as CardSort)}
+              >
+                {CARD_SORTS.map((s) => (
+                  <option key={s.value} value={s.value}>
+                    {s.label}
+                  </option>
+                ))}
+              </Select>
+            </label>
+          ) : null}
+          <Segmented
+            className="viewpick"
+            // The default first: the table is what a fresh browser shows.
+            options={[
+              { value: "table", label: "Table" },
+              { value: "cards", label: "Cards" },
+            ]}
+            value={view}
+            onChange={(next) => setView(next as FleetView)}
+          />
+        </>
+      ) : null}
+      <div className="filterbox">
+        <Input
+          ref={filterRef}
+          type="search"
+          value={filter}
+          placeholder={filterLabel}
+          aria-label={filterLabel}
+          onChange={(e) => setFilter(e.target.value)}
+        />
+        {/* The key that focuses it (useSlashToFocus), said where the field
+            is. aria-hidden: it is a hint about the keyboard. */}
+        <span className="kbd" aria-hidden="true">
+          /
+        </span>
+      </div>
+    </div>
+  );
+
   return (
     // A named wrapper rather than a fragment: what is scoped to .fleet is the
     // list's own spacing and the toolbar above it. The list itself is the
@@ -583,74 +654,76 @@ export function FleetPage({
           people stop reading, which is the same reason the band it replaced
           was not a green card. */}
 
-      {/* The page says what it is, and what narrows it sits on the same line.
-          The heading used to be a sentence -- "5 hosts, 1 needs attention" --
-          which under a bar that already names the product said the fleet's
-          size a second time and then said what the chips below it say. It
-          names the LIST now, which is also what makes the two lists two
-          pages: each is a title and a URL rather than one route read two
-          ways. "Hosts", not "All hosts": the chips and the filter narrow
-          this list in place, and a heading that said "All" stood over a
-          filtered one. */}
-      <div className="pagehead">
-        <h1>{entity === "containers" ? "Containers" : "Hosts"}</h1>
-      </div>
-
-      {/* The ambient figures, on a rail rather than in cards. They were three
-          cards with 28px numbers sitting directly under three ATTENTION cards
-          with 28px numbers -- six cards of equal weight, so the fleet's
-          problems and its inventory shouted the same and nothing said which
-          to read first. The attention row is what this page is for; these are
-          context for it, and are set as context. See StatRail. */}
-      <StatRail>
-        {/* The first two figures count a set that has a page of its own, so
-            they are links to it -- the same two destinations the bar's first
-            two glyphs carry. Real hrefs, which is what keeps them
-            bookmarkable and what makes cmd-click work. */}
-        <StatFigure
-          value={reporting}
-          // Pluralised: a one-host fleet read "of 1 hosts reporting".
-          label={`of ${hostRows.length} host${
-            hostRows.length === 1 ? "" : "s"
-          } reporting`}
-          href="/"
-          onSelect={() => setEntity("hosts")}
-        />
-        {/* On both pages now. It used to be dropped on the containers view
-              because the heading there had just counted them; the heading
-              counts nothing any more, so this is the only thing on either
-              page that says how many containers the fleet runs -- including
-              the absent marker when nobody has answered yet. */}
-        <StatFigure
-          value={containersKnown ? containerRows.length : ABSENT}
-          label="containers"
-          href="/containers"
-          onSelect={() => setEntity("containers")}
-        />
-        {/* No href: fleet traffic is a rate, not a set, so there is no list
-            of it to go to. A figure that looks clickable and does nothing is
-            worse than one that plainly is not. */}
-        <StatFigure
-          value={fleetTraffic(hostRows, now)}
-          // "in + out", the words this app already uses for the two
-          // directions: Graphs.tsx names its bands that ("not rx and tx --
-          // the direction is the point of this chart"), and both traffic
-          // sparklines announce themselves as "Traffic in and out over
-          // time".
-          //
-          // The "right now" that used to qualify this is gone with the card
-          // that had room for it. It stays true -- the number is a gauge off
-          // host_current, not the latest bucket of a range -- and the rail
-          // has no line for a qualifier that repeats for all three figures.
-          label="in + out"
-        />
-        {/* "12 s since last check" used to close this rail. It is gone: the
-              page repolls on its own every POLL_MS, so the figure counted up
-              to a minute and reset forever, and a reader who never has to act
-              on it stops reading the line it sits in. What it was really
-              confirming -- that the check RAN -- is said by the readings
-              themselves going stale, and by a host's own "last seen". */}
-      </StatRail>
+      {/* The hosts page opens with the answer: how many hosts need someone.
+          The line under it says once how fresh that answer is, which is why
+          no row repeats an age unless its host is behind. The containers
+          page names its list and keeps the figure rail. */}
+      {entity === "hosts" ? (
+        <div className="pagehead fleethead">
+          <div className="fleetsum">
+            <h1>{fleetTitle(hostRows.length, needAttention, judged)}</h1>
+            {hostRows.length > 0 ? (
+              <p className="fleetline">
+                {freshness(hostRows, now)}{" "}
+                {containersKnown ? (
+                  <>
+                    <a
+                      href="/containers"
+                      onClick={(event) => {
+                        if (!plainClick(event)) return;
+                        event.preventDefault();
+                        setEntity("containers");
+                      }}
+                    >
+                      {containerRows.length} container
+                      {containerRows.length === 1 ? "" : "s"}
+                    </a>
+                    {traffic === ABSENT ? "." : `, ${traffic} in and out.`}
+                  </>
+                ) : traffic === ABSENT ? null : (
+                  `${traffic} in and out.`
+                )}
+              </p>
+            ) : null}
+          </div>
+          <div className="spacer" />
+          {listControls}
+        </div>
+      ) : (
+        <>
+          <div className="pagehead">
+            <h1>Containers</h1>
+          </div>
+          <StatRail>
+            <StatFigure
+              value={reporting}
+              // Pluralised: a one-host fleet read "of 1 hosts reporting".
+              label={`of ${hostRows.length} host${
+                hostRows.length === 1 ? "" : "s"
+              } reporting`}
+              href="/"
+              onSelect={() => setEntity("hosts")}
+            />
+            <StatFigure
+              value={containersKnown ? containerRows.length : ABSENT}
+              label="containers"
+              href="/containers"
+              onSelect={() => setEntity("containers")}
+            />
+            {/* No href: fleet traffic is a rate, not a set, so there is no
+                list of it to go to. */}
+            <StatFigure value={traffic} label="in + out" />
+          </StatRail>
+        </>
+      )}
+      {mutes !== undefined &&
+        [mutes.loadError, ...mutes.liftErrors].map((text, i) =>
+          text === null ? null : (
+            <p className="note" role="alert" key={i}>
+              {i === 0 ? `The mutes could not be read: ${text}` : text}
+            </p>
+          ),
+        )}
 
       {/* What is wrong, in sentences, above the inventory rather than
           distributed through it. The same band the host page's Overview draws
@@ -679,13 +752,10 @@ export function FleetPage({
         />
       ) : null}
 
-      {/* The row of controls that sit over the list: the attention chips on
-          the left, the view and the filter on the right. All of them narrow
-          or shape the same list, so they share the line directly above it.
-          The toolbar is drawn whether or not there are chips -- an empty left
-          half is a row with the filter in it, which is the row the list
-          needs, and a control that moves up a block on a healthy fleet is a
-          control the reader has to find twice.
+      {/* The attention chips, and on the containers page the filter beside
+          them. The hosts page has its controls in the head, and gets chips
+          only once there is a choice to make: over one flagged host they
+          repeat the finding printed right under them.
 
           The chips ARE the filter: one per kind, clicking the chosen one
           again shows everything. An All / Critical / Warning segment sat here
@@ -699,82 +769,30 @@ export function FleetPage({
           different rows, and a line showing both at once would be counting
           two things in one row of chips. `as` on the way out: AttentionCounts
           is structural over any kind, and what comes back is one of the
-          kinds this page just handed it.
-
-          The key that focuses the filter is said where the field is. "/" has
-          focused it since useSlashToFocus was written and nothing on screen
-          mentioned it, which makes a shortcut a thing you either already know
-          or never learn. aria-hidden: it is a hint about the keyboard, and a
-          screen-reader user reaching this field has not typed "/" to get
-          here. */}
-      <div className="toolbar">
-        {entity === "hosts" && shown.length > 0 ? (
+          kinds this page just handed it. */}
+      {entity === "containers" ? (
+        <div className="toolbar">
+          {containerTiles.length > 0 ? (
+            <AttentionCounts
+              kinds={containerTiles}
+              active={containerKind}
+              href={(next) => attentionHref(next as FleetFilter)}
+              onSelect={(next) => setAttention(next as FleetFilter)}
+            />
+          ) : null}
+          <div className="spacer" />
+          {listControls}
+        </div>
+      ) : shown.length > 0 && (groups.length > 1 || !filtered) ? (
+        <div className="toolbar">
           <AttentionCounts
             kinds={hostTiles}
             active={activeKind}
             href={(next) => attentionHref(next as FleetFilter)}
             onSelect={(next) => setAttention(next as FleetFilter)}
           />
-        ) : null}
-        {entity === "containers" && containerTiles.length > 0 ? (
-          <AttentionCounts
-            kinds={containerTiles}
-            active={containerKind}
-            href={(next) => attentionHref(next as FleetFilter)}
-            onSelect={(next) => setAttention(next as FleetFilter)}
-          />
-        ) : null}
-        <div className="spacer" />
-        {entity === "hosts" && hostRows.length > 0 ? (
-          <>
-            {/* A card grid has no headers to click, so its order is a
-                control; the table keeps sorting by its columns. */}
-            {view === "cards" ? (
-              <label className="sortpick">
-                <span>Sort</span>
-                <Select
-                  value={cardSort}
-                  aria-label="Sort hosts"
-                  onChange={(e) => setCardSort(e.target.value as CardSort)}
-                >
-                  {CARD_SORTS.map((s) => (
-                    <option key={s.value} value={s.value}>
-                      {s.label}
-                    </option>
-                  ))}
-                </Select>
-              </label>
-            ) : null}
-            <Segmented
-              className="viewpick"
-              // The default first: the table is what a fresh browser shows.
-              options={[
-                { value: "table", label: "Table" },
-                { value: "cards", label: "Cards" },
-              ]}
-              value={view}
-              onChange={(next) => setView(next as FleetView)}
-            />
-          </>
-        ) : null}
-        <div className="filterbox">
-          <Input
-            ref={filterRef}
-            type="search"
-            value={filter}
-            placeholder={
-              entity === "hosts" ? "Filter hosts" : "Filter containers"
-            }
-            aria-label={
-              entity === "hosts" ? "Filter hosts" : "Filter containers"
-            }
-            onChange={(e) => setFilter(e.target.value)}
-          />
-          <span className="kbd" aria-hidden="true">
-            /
-          </span>
         </div>
-      </div>
+      ) : null}
 
       {entity === "hosts" && !filtered ? (
         // Says what was left out, and how to stop leaving it out. The band's
@@ -860,6 +878,7 @@ export function FleetPage({
           severity={rowSeverity}
           sporadic={rowSporadic}
           findings={rowFindings}
+          mutes={mutes}
           now={now}
           filtered={hostRows.length > 0}
         />
@@ -892,6 +911,53 @@ export function FleetPage({
       )}
     </div>
   );
+}
+
+/** A left click with no modifier: everything else belongs to the browser. */
+function plainClick(event: MouseEvent): boolean {
+  return (
+    !event.defaultPrevented &&
+    event.button === 0 &&
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !event.shiftKey &&
+    !event.altKey
+  );
+}
+
+/**
+ * The hosts page's title: how many hosts need someone. "Hosts" while there is
+ * no answer to give -- no hosts, or nobody could be asked what is wrong.
+ */
+export function fleetTitle(
+  hosts: number,
+  needAttention: number,
+  judged: boolean,
+): string {
+  if (hosts === 0 || !judged) return "Hosts";
+  if (hosts === 1)
+    return needAttention === 1
+      ? "1 host needs attention"
+      : "1 host, nothing needs attention";
+  if (needAttention === 0) return `All ${hosts} hosts are healthy`;
+  return `${needAttention} of ${hosts} hosts ${
+    needAttention === 1 ? "needs" : "need"
+  } attention`;
+}
+
+/** How fresh the fleet is, said once: the oldest report among the hosts that
+ * are reporting. */
+export function freshness(rows: readonly HostRow[], now: Date): string {
+  const ages = rows
+    .filter((row) => isReporting(row, now))
+    .map((row) => heardAgoMs(row, now) ?? 0);
+  if (ages.length === 0) return "No host is reporting.";
+  const oldest = `the last ${duration(Math.max(1, Math.round(Math.max(...ages) / 1000)))}`;
+  if (ages.length < rows.length)
+    return `${ages.length} of ${rows.length} are reporting, within ${oldest}.`;
+  return rows.length === 1
+    ? `It reported within ${oldest}.`
+    : `All ${rows.length} reported within ${oldest}.`;
 }
 
 // An ApiError's status is the difference between "the hub said no" and "the

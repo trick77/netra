@@ -918,7 +918,9 @@ describe("a host that cannot collect containers at all", () => {
 
     // No host thread count on this fixture: the raw figure, no severity.
     expect(container.querySelector(".treading .fig")?.textContent).toBe("34%");
-    expect(container.querySelector(".treading .fig")?.className).toBe("fig");
+    expect(container.querySelector(".treading .fig")?.className).toBe(
+      "fig st-ok",
+    );
   });
 
   // The meter says how close to the limit; it never said what the limit IS,

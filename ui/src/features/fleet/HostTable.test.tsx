@@ -70,8 +70,8 @@ describe("HostTable", () => {
     expect(screen.getAllByRole("row")[2]).toBe(first);
   });
 
-  // A host with a mark goes first, under its own heading, and a fleet with
-  // nothing wrong gets no headings at all.
+  // A host with a mark goes first, in a table of its own, and a fleet with
+  // nothing wrong is one table with no split at all.
   it("groups hosts that need attention ahead of healthy ones", () => {
     const { container, rerender } = render(
       <HostTable
@@ -84,10 +84,11 @@ describe("HostTable", () => {
       />,
     );
 
-    const heads = [...container.querySelectorAll(".grouprow")].map(
-      (r) => r.textContent,
-    );
-    expect(heads).toEqual(["Needs attention1", "Healthy1"]);
+    const heads = () =>
+      screen
+        .getAllByRole("table")
+        .map((t) => within(t).getAllByRole("columnheader")[0]!.textContent);
+    expect(heads()).toEqual(["Needs attention", "Healthy"]);
     const names = [...container.querySelectorAll(".host-cell-name")].map(
       (a) => a.textContent,
     );
@@ -100,7 +101,72 @@ describe("HostTable", () => {
         severity={() => null}
       />,
     );
-    expect(container.querySelector(".grouprow")).toBeNull();
+    expect(heads()).toEqual(["Host"]);
+  });
+
+  // Each finding is a row of its own under the host it belongs to, and says
+  // on the spot how to stop being told about it. Without a mute target (two
+  // full disks in one line) there is no single thing to mute.
+  it("prints each finding under its host, with a mute where one applies", () => {
+    const finding = {
+      hostId: "2",
+      hostname: "db-01",
+      severity: "warning" as const,
+      since: "2026-08-10T13:00:00Z",
+      evidence: null,
+      tab: "storage" as const,
+    };
+    const { container } = render(
+      <HostTable
+        rows={[
+          makeRow({ id: 1, hostname: "web-01" }),
+          makeRow({ id: 2, hostname: "db-01" }),
+        ]}
+        range="24h"
+        now={new Date()}
+        severity={(row) => (row.id === 2 ? "warning" : null)}
+        findings={(row) =>
+          row.id !== 2
+            ? []
+            : [
+                {
+                  ...finding,
+                  kind: "disk",
+                  label: "Filesystem nearly full",
+                  what: "/var is 91% full",
+                  mute: { kind: "disk", subject: "var", open: true },
+                },
+                {
+                  ...finding,
+                  kind: "drive",
+                  label: "Drive errors",
+                  what: "sda has 2 pending sectors (+1 more)",
+                },
+              ]
+        }
+        mutes={{
+          mutes: [],
+          loadError: null,
+          liftErrors: [],
+          lifting: new Set(),
+          lift: async () => {},
+          add: () => {},
+          refresh: () => {},
+        }}
+      />,
+    );
+
+    const details = [
+      ...container.querySelectorAll<HTMLElement>("tr.rowdetail"),
+    ];
+    expect(details).toHaveLength(2);
+    expect(details[0]!.previousElementSibling).toHaveTextContent("db-01");
+    expect(details[0]).toHaveTextContent("/var is 91% full");
+    expect(
+      within(details[0]!).getByRole("button", { name: /^mute/i }),
+    ).toBeInTheDocument();
+    expect(details[1]).toHaveTextContent("sda has 2 pending sectors");
+    expect(within(details[1]!).queryByRole("button")).toBeNull();
   });
 
   // The group follows the mark, not only the conditions: a host the row

@@ -41,6 +41,27 @@ describe("Table", () => {
     expect(dimmed[0]!.textContent).toBe(ABSENT);
   });
 
+  it("keeps a row's details under it through a sort", () => {
+    const { container } = render(
+      <Table
+        columns={[{ ...columns[1]!, sortValue: (r: Row) => r.cpu }]}
+        rows={rows}
+        rowKey={(r) => r.id}
+        rowDetails={(r) =>
+          r.id === "h2" ? [{ key: "note", content: "running hot" }] : []
+        }
+      />,
+    );
+    const lines = () =>
+      [...container.querySelectorAll("tbody tr")].map((tr) => tr.textContent);
+    expect(lines()).toEqual(["12%", "87%", "running hot", "45%"]);
+
+    fireEvent.click(screen.getByRole("button", { name: /cpu/i }));
+    const sorted = lines();
+    expect(sorted[sorted.indexOf("87%") + 1]).toBe("running hot");
+    expect(sorted).not.toEqual(["12%", "87%", "running hot", "45%"]);
+  });
+
   it("renders one <tr> per row in tbody", () => {
     render(<Table columns={columns} rows={rows} rowKey={(r) => r.id} />);
     const body = screen.getByRole("table").querySelector("tbody")!;

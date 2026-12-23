@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { currentFilesystems, hostStatus, isReporting } from "./host";
+import { currentFilesystems, hostStatus, isLagging, isReporting } from "./host";
 import type { Filesystem } from "./api";
 
 const now = new Date("2026-08-11T12:00:00Z");
@@ -50,6 +50,23 @@ describe("hostStatus", () => {
   it("answers the reporting tile's question with the same rule", () => {
     expect(isReporting({ last_seen: ago(10) }, now)).toBe(true);
     expect(isReporting({ last_seen: ago(600) }, now)).toBe(false);
+  });
+});
+
+describe("isLagging", () => {
+  // Two intervals: the page polls once a minute too, so a healthy host is
+  // routinely more than one old.
+  it("starts past two scrape intervals, before the host counts as gone", () => {
+    expect(isLagging({ last_seen: ago(120) }, now)).toBe(false);
+    expect(isLagging({ last_seen: ago(121) }, now)).toBe(true);
+    expect(isReporting({ last_seen: ago(121) }, now)).toBe(true);
+  });
+
+  it("judges on the hub's clock, and calls a never-seen host behind", () => {
+    expect(isLagging({ last_seen: ago(300), received_at: ago(10) }, now)).toBe(
+      false,
+    );
+    expect(isLagging({ last_seen: null }, now)).toBe(true);
   });
 });
 

@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useId,
   useMemo,
   useState,
@@ -226,6 +227,16 @@ export interface TableProps<T> {
    * pinned row sits at the top of its group rather than of the whole table.
    */
   pinFirst?: (row: T) => boolean;
+  /**
+   * Full-width rows printed under a row, inside the same body: what a list
+   * has to say about ONE row that no column can hold, such as a host's
+   * findings. They travel with their row through every sort. An empty list
+   * draws nothing.
+   */
+  rowDetails?: (row: T) => readonly { key: string; content: ReactNode }[];
+  /** Extra classes on the wrapper, for a table that lays itself out apart
+   * from the rest (the fleet's host list). */
+  className?: string;
 }
 
 export type SortState = { key: string; dir: "asc" | "desc" };
@@ -245,6 +256,8 @@ export function Table<T>({
   groupBy,
   defaultSort,
   pinFirst,
+  rowDetails,
+  className,
 }: TableProps<T>) {
   // Uncontrolled: every caller wants the same click-to-sort behaviour, and
   // threading identical state through each of them buys nothing. defaultSort
@@ -385,7 +398,7 @@ export function Table<T>({
   // page with them; the rule existed in the stylesheet with nothing emitting
   // the class.
   return (
-    <div className="tablewrap">
+    <div className={className ? `tablewrap ${className}` : "tablewrap"}>
       <table>
         <thead>
           <tr>
@@ -533,13 +546,16 @@ export function Table<T>({
     // the row, and index.css paints it as an inset shadow on the first cell so
     // it needs no column of its own and cannot shift the layout.
     const severity = rowSeverity?.(row) ?? null;
-    return (
+    const key = rowKey ? rowKey(row, index) : index;
+    const main = (
       <tr
-        key={rowKey ? rowKey(row, index) : index}
+        key={key}
         className={severity === null ? undefined : `rail rail-${severity}`}
       >
         {columns.map((col, i) => (
-          <td key={col.key} style={cellStyle(col)}>
+          // data-label: what a narrow layout without a header row prints
+          // over the cell.
+          <td key={col.key} style={cellStyle(col)} data-label={col.header}>
             {/* The word the colour stands for, for a reader who gets no
                 colour. The rail is a hue and nothing else, and the row's own
                 badge cannot be relied on to carry the severity: a fleet host
@@ -553,6 +569,18 @@ export function Table<T>({
           </td>
         ))}
       </tr>
+    );
+    const details = rowDetails?.(row) ?? [];
+    if (details.length === 0) return main;
+    return (
+      <Fragment key={key}>
+        {main}
+        {details.map((detail) => (
+          <tr key={detail.key} className="rowdetail">
+            <td colSpan={columns.length}>{detail.content}</td>
+          </tr>
+        ))}
+      </Fragment>
     );
   }
 }
