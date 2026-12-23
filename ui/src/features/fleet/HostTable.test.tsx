@@ -3,6 +3,7 @@
 // definition is that adding a column there is what puts it on the page.
 import { describe, expect, it } from "vitest";
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { HostTable } from "./HostTable";
 import { hostColumns, type HostRow } from "./hostColumns";
 
@@ -102,6 +103,47 @@ describe("HostTable", () => {
       />,
     );
     expect(heads()).toEqual(["Host"]);
+  });
+
+  // Two tables, one list: a header orders the hosts below it too.
+  it("sorts both tables from either header", async () => {
+    const user = userEvent.setup();
+    const host = (id: number, hostname: string, cpu: number) =>
+      makeRow({ id, hostname, reporting: [cpu] });
+    const { container } = render(
+      <HostTable
+        rows={[
+          host(1, "a-bad", 80),
+          host(2, "b-bad", 20),
+          host(3, "a-ok", 70),
+          host(4, "b-ok", 10),
+        ]}
+        range="24h"
+        severity={(row) => (row.id <= 2 ? "warning" : null)}
+      />,
+    );
+    const names = () =>
+      [...container.querySelectorAll(".host-cell-name")].map(
+        (a) => a.textContent,
+      );
+    expect(names()).toEqual(["a-bad", "b-bad", "a-ok", "b-ok"]);
+
+    const [flagged, healthy] = screen.getAllByRole("table");
+    await user.click(within(flagged!).getByRole("button", { name: "CPU" }));
+    expect(names()).toEqual(["b-bad", "a-bad", "b-ok", "a-ok"]);
+    await user.click(within(healthy!).getByRole("button", { name: "CPU" }));
+    expect(names()).toEqual(["a-bad", "b-bad", "a-ok", "b-ok"]);
+  });
+
+  // The dialog leaves the table, so no rule for the table's rows reaches its
+  // text or its stats.
+  it("opens an enlarged chart outside the table", async () => {
+    const user = userEvent.setup();
+    const { container } = render(<HostTable rows={[makeRow()]} range="24h" />);
+    await user.click(
+      screen.getByRole("button", { name: "Enlarge CPU for web-01" }),
+    );
+    expect(container).not.toContainElement(screen.getByRole("dialog"));
   });
 
   // Each finding is a row of its own under the host it belongs to, and says

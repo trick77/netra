@@ -94,7 +94,7 @@ describe("ChartDetail, stacked", () => {
   // Enlarging a chart must not change what it is. A stacked panel that opened
   // into overlaid lines would be a different claim about the same data.
   it("keeps the stacked mark when a panel is enlarged", () => {
-    const { container } = render(
+    const { baseElement } = render(
       <ChartDetail
         title="Memory"
         series={series}
@@ -104,21 +104,21 @@ describe("ChartDetail, stacked", () => {
       />,
     );
 
-    expect(container.querySelectorAll("path[data-band]")).toHaveLength(2);
+    expect(baseElement.querySelectorAll("path[data-band]")).toHaveLength(2);
   });
 
   // Without an explicit max the ceiling is derived, and for a stack the
   // largest single value is the wrong question: the stack is as tall as the
   // running TOTAL, so a peak of 30 would draw a 35-tall stack out of the box.
   it("derives a ceiling from the running total, not the largest single value", () => {
-    const { container } = render(
+    const { baseElement } = render(
       <ChartDetail title="Memory" series={series} stacked onClose={() => {}} />,
     );
 
     // The y-axis labels name the ceiling the geometry used. They are SVG
     // text inside the plot, so the topmost is the one with the smallest y.
     const labels = Array.from(
-      container.querySelectorAll('[data-axis-label="y"]'),
+      baseElement.querySelectorAll('[data-axis-label="y"]'),
     ).sort((a, b) => Number(a.getAttribute("y")) - Number(b.getAttribute("y")));
     // The tick chooser rounds to a readable step, so the top label is the
     // highest nice value UNDER the ceiling rather than the ceiling itself.

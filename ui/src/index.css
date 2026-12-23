@@ -951,15 +951,15 @@ a:where(:hover) {
 .host-findings a:hover .what {
   color: var(--ink);
 }
+/* Wraps rather than cutting: the end of the line is the figure and the age,
+   and a card has nowhere else to read them. */
 .host-findings .attn-line {
+  align-items: flex-start;
   gap: 6px;
 }
 .host-findings .attn-line .what,
 .host-findings .attn-line .since {
   font-size: var(--text-micro);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 /* One finding: dot, sentence, age (AttentionLine). The band's rows and the
    fleet host cell's findings are this same line. */
@@ -1434,9 +1434,6 @@ tbody tr:hover .host-cell-name {
   display: inline-block;
   min-width: 53px;
 }
-/* Direct children only: the enlarged chart (Enlargeable renders ChartDetail
-   inside the trend, not in a portal) carries a .u of its own in its header,
-   and a descendant rule would restyle the dialog's unit. */
 .treading > .u,
 .treading-head > .u,
 .group-reading > .u {
@@ -3799,8 +3796,6 @@ svg.spark {
 .lane-head .fig.absent {
   color: var(--muted-2);
 }
-/* Not a flex column's own child rule: the enlarged chart opened out of the
-   plot carries a .u of its own, and this must not reach it. */
 .lane-head > .u {
   font-size: var(--text-micro);
   line-height: 1.3;
@@ -4495,19 +4490,6 @@ svg.spark {
    protecting. */
 .tablewrap svg.spark {
   max-width: none;
-}
-/* But the enlarge dialog is not a table cell. It renders in place rather than
-   in a portal, so .cd-back and the figure inside it are .tablewrap
-   descendants and the rule above unclamps the 1000px detail chart too. At a
-   1024px viewport (iPad Pro portrait) .cd-fig computes to 750 while the svg
-   still draws at 1000: it runs over the range rail beside it and past the
-   dialog's own edge, and .cd grows a horizontal scrollbar. The reasoning
-   above does not apply here -- the dialog is a fixed overlay with no row to
-   hold open, and the rail is the thing that must not be covered -- so inside
-   it charts scale to fit again. */
-.tablewrap .cd svg.spark {
-  max-width: 100%;
-  height: auto;
 }
 /* Axis labels, drawn INSIDE the chart image as SVG text rather than beside
    it as HTML. That is what keeps a label glued to the gridline it names at

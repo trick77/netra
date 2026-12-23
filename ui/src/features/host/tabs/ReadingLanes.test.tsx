@@ -96,6 +96,20 @@ describe("ReadingLanes", () => {
     expect(screen.getByRole("heading")).toHaveTextContent("Readings now");
   });
 
+  // The dialog is the lanes' child to React, and its moves bubble there. The
+  // pointer went from the lanes into it without a leave of its own.
+  it("goes back to now while an enlarged chart is open over it", () => {
+    render(<ReadingLanes row={makeRow()} range="6h" />);
+    fireEvent.pointerMove(lanes(), { clientX: 2 + (WIDTH - 4) * 0.25 });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Enlarge CPU for web-01" }),
+    );
+    fireEvent.pointerMove(screen.getByRole("dialog"), { clientX: 300 });
+    expect(document.querySelector(".lanes-title")).toHaveTextContent(
+      "Readings now",
+    );
+  });
+
   // What went wrong and what was changed on the machine. An ordinary restart
   // is neither, and a line for each would bury the ones that matter.
   it("draws a line for trouble and for package runs, for nothing else", () => {

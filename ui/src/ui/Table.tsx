@@ -237,9 +237,22 @@ export interface TableProps<T> {
   /** Extra classes on the wrapper, for a table that lays itself out apart
    * from the rest (the fleet's host list). */
   className?: string;
+  /** A useState<SortCycle> the caller holds, for one list drawn as several
+   * tables: a click in either header then orders both. defaultSort is
+   * ignored beside it. */
+  sharedSort?: readonly [SortCycle, (next: SortCycle) => void];
 }
 
 export type SortState = { key: string; dir: "asc" | "desc" };
+
+/** The order on screen, and the direction the current column's cycle of
+ * clicks began in (see toggle). */
+export interface SortCycle {
+  sort: SortState | null;
+  start: SortState["dir"];
+}
+
+export const UNSORTED: SortCycle = { sort: null, start: "asc" };
 
 /** What each rail hue means, in a word. Only the two severities a rail is
  * ever drawn for -- see rowSeverity. */
@@ -258,16 +271,18 @@ export function Table<T>({
   pinFirst,
   rowDetails,
   className,
+  sharedSort,
 }: TableProps<T>) {
-  // Uncontrolled: every caller wants the same click-to-sort behaviour, and
-  // threading identical state through each of them buys nothing. defaultSort
-  // seeds it once; a caller that changes the prop later is not answered,
-  // because by then the order on screen is the reader's, not the caller's.
-  const [sort, setSort] = useState<SortState | null>(defaultSort ?? null);
-  // Which direction the current column's cycle began in. See toggle.
-  const [cycleStart, setCycleStart] = useState<SortState["dir"]>(
-    defaultSort?.dir ?? "asc",
-  );
+  // The table's own unless the caller shares one: nearly every caller wants
+  // the same click-to-sort behaviour, and threading identical state through
+  // each of them buys nothing. defaultSort seeds it once; a caller that
+  // changes the prop later is not answered, because by then the order on
+  // screen is the reader's, not the caller's.
+  const own = useState<SortCycle>({
+    sort: defaultSort ?? null,
+    start: defaultSort?.dir ?? "asc",
+  });
+  const [{ sort, start: cycleStart }, setCycle] = sharedSort ?? own;
 
   // Whether each group is open, seeded once per key and then owned by the
   // reader.
@@ -370,18 +385,20 @@ export function Table<T>({
   // name order, and oldest-first would cost three clicks.
   const toggle = (key: string) => {
     if (sort === null || sort.key !== key) {
-      setCycleStart("asc");
-      setSort({ key, dir: "asc" });
+      setCycle({ sort: { key, dir: "asc" }, start: "asc" });
       return;
     }
     if (sort.dir === cycleStart) {
-      setSort({ key, dir: cycleStart === "asc" ? "desc" : "asc" });
+      setCycle({
+        sort: { key, dir: cycleStart === "asc" ? "desc" : "asc" },
+        start: cycleStart,
+      });
       return;
     }
     // Last stop clears it, back to the order the caller gave -- which for the
     // fleet is the server's own ordering, and is a state a reader otherwise
     // cannot get back to without a reload.
-    setSort(null);
+    setCycle({ sort: null, start: "asc" });
   };
 
   const cellStyle = (col: Column<T>): CSSProperties | undefined => {
