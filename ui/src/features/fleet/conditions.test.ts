@@ -11,6 +11,7 @@ import {
   groupByHost,
   groupByKind,
   hostConditions,
+  driveSentence,
   isConditionKind,
   kindLabel,
   kindSeverity,
@@ -581,7 +582,7 @@ describe("drive conditions", () => {
     const [condition] = hostConditions([drive()], CATALOGUE, NOW);
     expect(condition!.severity).toBe("critical");
     expect(condition!.label).toBe("Drive errors");
-    expect(condition!.what).toBe("sda — 2 pending sectors");
+    expect(condition!.what).toBe("sda has 2 pending sectors");
     expect(condition!.tab).toBe("storage");
   });
 
@@ -617,7 +618,26 @@ describe("drive conditions", () => {
     // The acute finding leads: everything that escalates is critical, so
     // severity alone cannot say whether an unreadable sector or a counter that
     // is merely climbing is the one to name.
-    expect(conditions[0]!.what).toBe("sdb — 2 pending sectors (+2 more)");
+    expect(conditions[0]!.what).toBe("sdb has 2 pending sectors (+2 more)");
+    // Two drives behind one line: a mute on it would silence one of them and
+    // read as both.
+    expect(conditions[0]!.mute).toBeUndefined();
+  });
+
+  it("offers the one drive's own mute", () => {
+    const [condition] = hostConditions([drive()], CATALOGUE, NOW);
+    expect(condition!.mute).toEqual({
+      kind: "drive",
+      subject: "sda",
+      open: true,
+    });
+  });
+
+  // Not every finding is a count of something the drive "has".
+  it("sets a finding that is no count apart with a colon", () => {
+    expect(driveSentence("sda", "SMART self-assessment failed")).toBe(
+      "sda: SMART self-assessment failed",
+    );
   });
 
   // SMART attributes are counters with no zero baseline, sampled hourly: the

@@ -63,9 +63,14 @@ export const READING_SPARK_WIDTH = 112;
  * is what sets the length on a wide window, not the column.
  */
 export const READING_SPARK_MAX = 128;
+/** The shortest: what a fleet column leaves just above the width at which
+ * the host list gives up its columns (.hosttable). */
+export const READING_SPARK_MIN = 48;
 export const READING_SPARK_HEIGHT = 30;
 /** The trend under a host card's reading, drawn at the card's own width. */
 export const READING_CARD_HEIGHT = 36;
+/** One lane of the host Overview's shared time axis. */
+export const LANE_HEIGHT = 92;
 
 /**
  * How a reference rule is drawn -- the dashed line marking a ceiling, such

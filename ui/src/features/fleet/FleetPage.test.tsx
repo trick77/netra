@@ -6,7 +6,7 @@ import { catalogueOf } from "./conditions";
 import { ABSENT } from "../../lib/format";
 import type { HostRow } from "./hostColumns";
 import type { ContainerRow } from "./FleetContainers";
-import { FleetPage, buildHostRows } from "./FleetPage";
+import { FleetPage, buildHostRows, fleetTitle, freshness } from "./FleetPage";
 
 const NOW = new Date("2026-08-10T14:00:00Z");
 
@@ -69,9 +69,9 @@ function tile(href: string): HTMLElement {
   return document.querySelector<HTMLElement>(`.srail a[href="${href}"]`)!;
 }
 
-/** One segment of the figure rail, found by the phrase that finishes it. */
-function figure(label: RegExp): HTMLElement {
-  return screen.getByText(label).closest<HTMLElement>(".s")!;
+/** The line under the hosts page's title. */
+function headLine(): string {
+  return document.querySelector(".fleetline")?.textContent ?? "";
 }
 
 function renderPage(props: Parameters<typeof FleetPage>[0] = {}) {
@@ -172,28 +172,15 @@ describe("FleetPage entity tabs", () => {
   // The host is named ONCE, by the group it heads. A Host column beside it
   // restated that heading on every row -- eighty-four rows saying what four
   // headings say, in the widest table on the page.
-  // The heading names the LIST, and that is all it does. It used to be a
-  // sentence stating the set and what was wrong with it -- "2 hosts, 1 needs
-  // attention" -- which said the fleet's size twice over the figure line
-  // under it and said what is wrong twice over the chips under that. What is
-  // wrong is the chips' job, and they have their own tests.
-  it("states the list it is showing", () => {
-    const hosts = renderPage();
-    expect(
-      screen.getByRole("heading", { level: 1, name: "Hosts" }),
-    ).toBeInTheDocument();
-    hosts.unmount();
-
+  it("names the container list it is showing", () => {
     renderPage({ entity: "containers" });
     expect(
       screen.getByRole("heading", { level: 1, name: "Containers" }),
     ).toBeInTheDocument();
   });
 
-  // The title is fixed, so a fleet with something wrong on it must not be
-  // able to change it -- the whole reason the sentence went is that a heading
-  // that moves is a heading nobody trusts to name the page.
-  it("keeps the same heading on a fleet that needs attention", () => {
+  // The hosts page opens with its answer: how many hosts need someone.
+  it("opens with how many hosts need attention", () => {
     renderPage({
       rows: [makeRow({ id: 1 }), makeRow({ id: 2, hostname: "db-01" })],
       conditionRows: [cond(2, "db-01")],
@@ -201,8 +188,20 @@ describe("FleetPage entity tabs", () => {
     });
 
     expect(
-      screen.getByRole("heading", { level: 1, name: "Hosts" }),
+      screen.getByRole("heading", {
+        level: 1,
+        name: "1 of 2 hosts needs attention",
+      }),
     ).toBeInTheDocument();
+  });
+
+  it("claims nothing about a fleet nobody has judged", () => {
+    expect(fleetTitle(3, 0, false)).toBe("Hosts");
+    expect(fleetTitle(0, 0, true)).toBe("Hosts");
+    expect(fleetTitle(3, 0, true)).toBe("All 3 hosts are healthy");
+    expect(fleetTitle(3, 2, true)).toBe("2 of 3 hosts need attention");
+    expect(fleetTitle(1, 1, true)).toBe("1 host needs attention");
+    expect(fleetTitle(1, 0, true)).toBe("1 host, nothing needs attention");
   });
 
   it("names the host in the group header and not again on every row", () => {
@@ -402,9 +401,33 @@ describe("FleetPage header", () => {
     expect(screen.queryByRole("list", { name: /by kind/i })).toBeNull();
   });
 
+  // Over a single host in trouble there is nothing to filter: its findings
+  // are printed right under it.
+  it("draws no chips while only one host is in trouble", () => {
+    renderPage({
+      conditionRows: [cond(1, "web-01"), fullDisk(1, "web-01")],
+      catalogue: CATALOGUE,
+    });
+
+    expect(screen.queryByRole("list", { name: /by kind/i })).toBeNull();
+    expect(screen.getByText("3 failed units")).toBeInTheDocument();
+  });
+
   it("counts what is wrong by kind", () => {
     renderPage({
+      rows: [makeRow(), makeRow({ id: 2, hostname: "nas-01" })],
       conditions: [
+        {
+          hostId: "2",
+          hostname: "nas-01",
+          kind: "drive",
+          severity: "critical",
+          label: "Drive errors",
+          what: "sda has 2 pending sectors",
+          since: null,
+          evidence: null,
+          tab: "storage",
+        },
         {
           hostId: "1",
           hostname: "web-01",
@@ -419,14 +442,13 @@ describe("FleetPage header", () => {
       ],
     });
 
-    // The kind and its host count, not the host's own sentence: unfiltered,
-    // this page is still the monitoring list and the sentence is one click
-    // away. That IS the change -- fifty warned hosts cannot each get a line.
     const counts = screen.getByRole("list", { name: /by kind/i });
     expect(
-      within(counts).getByText(/Filesystem nearly full/),
+      within(counts).getByRole("link", { name: /Filesystem nearly full, 1/ }),
     ).toBeInTheDocument();
-    expect(within(counts).getByText("1")).toBeInTheDocument();
+    expect(
+      within(counts).getByRole("link", { name: /Drive errors, 1/ }),
+    ).toBeInTheDocument();
   });
 
   it("counts only hosts that have actually reported recently", () => {
@@ -442,31 +464,39 @@ describe("FleetPage header", () => {
       ],
     });
 
-    const reporting = figure(/hosts reporting/);
-    expect(within(reporting).getByText("1")).toBeInTheDocument();
-    expect(within(reporting).getByText(/of 3/)).toBeInTheDocument();
+    expect(headLine()).toContain("1 of 3 are reporting, within the last 30 s.");
   });
 
-  // The rail's phrase agrees with the all-clear sentence above it, which
-  // already says "All 1 host reporting".
+  // The oldest report, not the newest: "within" has to hold for all of them.
+  it("says how fresh the fleet is by its oldest report", () => {
+    const rows = [
+      makeRow({ last_seen: "2026-08-10T13:59:55Z" }),
+      makeRow({ id: 2, last_seen: "2026-08-10T13:59:20Z" }),
+    ];
+    expect(freshness(rows, NOW)).toBe("All 2 reported within the last 40 s.");
+    expect(freshness(rows.slice(1), NOW)).toBe(
+      "It reported within the last 40 s.",
+    );
+    expect(freshness([makeRow({ last_seen: null })], NOW)).toBe(
+      "No host is reporting.",
+    );
+  });
+
+  // The containers page keeps the figure rail.
   it("says host, not hosts, for a fleet of one", () => {
-    renderPage({ rows: [makeRow()] });
+    renderPage({ rows: [makeRow()], entity: "containers" });
 
     expect(screen.getByText(/of 1 host reporting/)).toBeInTheDocument();
   });
 
-  function trafficTile(): HTMLElement {
-    return figure(/in \+ out/);
-  }
-
   // Absent is not zero: a host that has reported no rate has an unknown
   // throughput, not a throughput of nothing.
-  it("renders unknown fleet traffic as absent, never as zero", () => {
+  it("leaves unknown fleet traffic out, never prints it as zero", () => {
     renderPage({
       rows: [makeRow({ net_rx_bytes: null, net_tx_bytes: null })],
     });
 
-    expect(within(trafficTile()).getByText(ABSENT)).toBeInTheDocument();
+    expect(headLine()).toMatch(/1 container\.$/);
   });
 
   // rx_bytes/tx_bytes are BYTES per second, so bitrate() labelled this figure
@@ -478,9 +508,7 @@ describe("FleetPage header", () => {
       rows: [makeRow({ net_rx_bytes: 1_000_000, net_tx_bytes: 1_000_000 })],
     });
 
-    const tile = trafficTile();
-    expect(within(tile).getByText(/2 MB\/s/)).toBeInTheDocument();
-    expect(tile.textContent).not.toMatch(/Mb\/s/);
+    expect(headLine()).toContain("1 container, 2 MB/s in and out.");
   });
 
   // The reported bug. This number is a RATE, and it used to be read off the
@@ -501,7 +529,7 @@ describe("FleetPage header", () => {
       ],
     });
 
-    expect(within(trafficTile()).getByText(/2 MB\/s/)).toBeInTheDocument();
+    expect(headLine()).toContain(", 2 MB/s in and out.");
   });
 
   // A gauge has no grid and no trailing bucket, so a host whose last scrape
@@ -520,7 +548,7 @@ describe("FleetPage header", () => {
       ],
     });
 
-    expect(within(trafficTile()).getByText(/2 MB\/s/)).toBeInTheDocument();
+    expect(headLine()).toContain(", 2 MB/s in and out.");
   });
 
   // The gauge does not go absent when an agent dies -- host_current keeps
@@ -544,14 +572,14 @@ describe("FleetPage header", () => {
       ],
     });
 
-    expect(within(trafficTile()).getByText(/2 MB\/s/)).toBeInTheDocument();
+    expect(headLine()).toContain(", 2 MB/s in and out.");
   });
 
   // And a fleet where every host has gone quiet has an UNKNOWN throughput,
   // not one of zero: skipping the last host must reach the absent marker
   // rather than falling through to "0 b/s", which reads as a fleet that is
   // up and idle.
-  it("renders an entirely offline fleet as absent, never as zero", () => {
+  it("states no traffic for an entirely offline fleet, never zero", () => {
     renderPage({
       rows: [
         makeRow({
@@ -562,7 +590,7 @@ describe("FleetPage header", () => {
       ],
     });
 
-    expect(within(trafficTile()).getByText(ABSENT)).toBeInTheDocument();
+    expect(headLine()).toBe("No host is reporting. 1 container.");
   });
 });
 
@@ -651,10 +679,7 @@ describe("FleetPage data fetching", () => {
     render(<FleetPage now={NOW} />);
 
     await waitFor(() => expect(screen.getByText("web-01")).toBeInTheDocument());
-    // Two lines: the country breaks off the end of the location -- see
-    // hostLocationLines.
-    expect(screen.getByText("OVH \u00b7 Roubaix")).toBeInTheDocument();
-    expect(screen.getByText("France")).toBeInTheDocument();
+    expect(screen.getByText("OVH \u00b7 Roubaix, France")).toBeInTheDocument();
 
     const urls = fetchMock.mock.calls.map(([u]) => String(u));
     expect(urls.filter((u) => u.endsWith("/api/v1/sites"))).toHaveLength(0);
@@ -792,8 +817,10 @@ describe("FleetPage data fetching", () => {
       />,
     );
 
-    const counts = screen.getByRole("list", { name: /by kind/i });
-    expect(within(counts).getByText(/Failed units/)).toBeInTheDocument();
+    expect(screen.getByText("3 failed units")).toBeInTheDocument();
+    expect(
+      screen.getByRole("columnheader", { name: /needs attention/i }),
+    ).toBeInTheDocument();
   });
 
   // The point of the counts line, in one assertion: the number of entries is
@@ -806,16 +833,19 @@ describe("FleetPage data fetching", () => {
         rows={Array.from({ length: 12 }, (_, i) =>
           makeRow({ id: i + 1, hostname: `web-${i + 1}` }),
         )}
-        conditionRows={Array.from({ length: 12 }, (_, i) =>
-          cond(i + 1, `web-${i + 1}`, { detail: { count: 1 } }),
-        )}
+        conditionRows={[
+          ...Array.from({ length: 12 }, (_, i) =>
+            cond(i + 1, `web-${i + 1}`, { detail: { count: 1 } }),
+          ),
+          fullDisk(1, "web-1"),
+        ]}
         catalogue={CATALOGUE}
         now={NOW}
       />,
     );
 
     const counts = screen.getByRole("list", { name: /by kind/i });
-    expect(within(counts).getAllByRole("listitem")).toHaveLength(1);
+    expect(within(counts).getAllByRole("listitem")).toHaveLength(2);
     expect(within(counts).getByText("12")).toBeInTheDocument();
   });
 
@@ -828,8 +858,9 @@ describe("FleetPage data fetching", () => {
         rows={[
           makeRow({ id: 1, hostname: "web-01" }),
           makeRow({ id: 2, hostname: "db-01" }),
+          makeRow({ id: 3, hostname: "nas-01" }),
         ]}
-        conditionRows={[cond(2, "db-01")]}
+        conditionRows={[cond(2, "db-01"), fullDisk(3, "nas-01")]}
         catalogue={CATALOGUE}
         now={NOW}
       />,
@@ -952,8 +983,8 @@ describe("FleetPage data fetching", () => {
   it("lets the page decide where a filter link points", () => {
     render(
       <FleetPage
-        rows={[makeRow({ id: 1, hostname: "web-01" })]}
-        conditionRows={[cond(1, "web-01")]}
+        rows={[makeRow({ id: 1 }), makeRow({ id: 2, hostname: "db-01" })]}
+        conditionRows={[cond(1, "web-01"), fullDisk(2, "db-01")]}
         catalogue={CATALOGUE}
         attentionHref={(next) =>
           next === "all" ? "/containers" : `/containers?attn=${next}`
@@ -984,13 +1015,17 @@ describe("FleetPage data fetching", () => {
           makeRow({ id: 1, hostname: "web-01" }),
           makeRow({ id: 2, hostname: "db-01" }),
         ]}
-        conditionRows={[cond(2, "db-01"), fullDisk(2, "db-01")]}
+        conditionRows={[
+          cond(1, "web-01"),
+          cond(2, "db-01"),
+          fullDisk(2, "db-01"),
+        ]}
         catalogue={CATALOGUE}
         now={NOW}
       />,
     );
 
-    // One host in trouble, two kinds of condition on it: a chip for each.
+    // Two hosts in trouble, two kinds of condition between them.
     const counts = screen.getByRole("list", { name: /by kind/i });
     expect(within(counts).getAllByRole("listitem")).toHaveLength(2);
   });
@@ -1006,8 +1041,9 @@ describe("FleetPage data fetching", () => {
         rows={[
           makeRow({ id: 1, hostname: "web-01" }),
           makeRow({ id: 2, hostname: "db-01" }),
+          makeRow({ id: 3, hostname: "nas-01" }),
         ]}
-        conditionRows={[cond(2, "db-01")]}
+        conditionRows={[cond(2, "db-01"), fullDisk(3, "nas-01")]}
         catalogue={CATALOGUE}
         now={NOW}
       />,
@@ -1064,7 +1100,7 @@ describe("FleetPage data fetching", () => {
     // The troubled host leads, under "Needs attention"; the healthy one
     // follows under "Healthy".
     const rows = [
-      ...container.querySelectorAll("tbody tr:not(.grouprow)"),
+      ...container.querySelectorAll("tbody tr:not(.rowdetail)"),
     ].reverse();
     expect(rows[1].querySelector(".host-cell-name")?.textContent).toBe("db-01");
     // No rail on either row any more -- the mark is the whole of it, so a
@@ -1091,13 +1127,16 @@ describe("FleetPage data fetching", () => {
 });
 
 describe("FleetPage stat figures as controls", () => {
-  it("switches to the containers list when the Containers figure is clicked", async () => {
+  it("switches to the containers list from the count under the title", async () => {
     const user = userEvent.setup();
     renderPage();
 
     expect(screen.getByPlaceholderText(/filter hosts/i)).toBeInTheDocument();
 
-    await user.click(tile("/containers"));
+    const link = screen.getByRole("link", { name: "1 container" });
+    // A real link, so middle-click and bookmarking work.
+    expect(link).toHaveAttribute("href", "/containers");
+    await user.click(link);
 
     expect(
       screen.getByPlaceholderText(/filter containers/i),
@@ -1113,21 +1152,8 @@ describe("FleetPage stat figures as controls", () => {
     expect(screen.getByPlaceholderText(/filter hosts/i)).toBeInTheDocument();
   });
 
-  // Real links, so middle-click, cmd-click and bookmarking work without this
-  // component reimplementing any of them. The hrefs match the tabs' own.
-  it("gives the navigable figures the same hrefs as the tabs", () => {
-    renderPage();
-
-    expect(tile("/")).not.toBeNull();
-    expect(tile("/containers")).not.toBeNull();
-  });
-
-  // The heading on the containers tab has just counted the containers; the
-  // figure would restate that number directly under its own sentence.
-  // It used to be dropped here, because the heading on this list had just
-  // counted the containers and the figure would have restated that number
-  // directly under its own sentence. The heading counts nothing now, so this
-  // is the only place either page says how many there are.
+  // The containers page's title counts nothing, so its figure does. Real
+  // links, with the tabs' own hrefs.
   it("keeps the containers figure on the containers list", () => {
     renderPage({ entity: "containers" });
 
@@ -1147,7 +1173,7 @@ describe("FleetPage stat figures as controls", () => {
   // Fleet traffic is a rate, not a set: there is no list of it to go to, and
   // a tile that looks clickable and does nothing is worse than an inert one.
   it("leaves the fleet traffic figure inert", () => {
-    renderPage();
+    renderPage({ entity: "containers" });
 
     expect(screen.getByText(/in \+ out/).closest("a")).toBeNull();
   });

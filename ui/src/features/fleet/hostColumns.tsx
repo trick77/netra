@@ -2,18 +2,13 @@
 // Column<HostRow>[] this file produces and owns no idea of its own about
 // "what a host row looks like", so a column added here is a column the fleet
 // shows; there is no second place one could go missing from.
-//
-// `width` is set for one reason: a table at 100% hands its spare width out
-// across every column, and on a wide page that opened gaps between each
-// figure and the next -- the main reason the list looked loose. The host
-// column gets a fixed width, Last seen its content, and the four readings
-// share what is left with their trends growing into it up to a cap
-// (READING_WIDTH, READING_SPARK_MAX), and the rest is even space between
-// the columns.
-import { CONTENT_WIDTH, type Column } from "../../ui/Table";
+import type { ReactNode } from "react";
+import type { Column } from "../../ui/Table";
+import { UsageBar } from "../../ui/UsageBar";
+import { indexAt } from "../../ui/charts/cursor";
 import { SeverityMark, type MarkKind } from "../../ui/SeverityMark";
 import { AttentionLine } from "../../ui/AttentionBand";
-import type { Condition } from "./conditions";
+import type { Condition, DiskSeverity, DiskThresholds } from "./conditions";
 import { When } from "../../ui/When";
 import { OsIcon } from "../../ui/OsIcon";
 import type { Band } from "../../ui/charts/StackedSparkline";
@@ -34,7 +29,12 @@ import {
   percent,
 } from "../../lib/format";
 import type { Host } from "../../lib/api";
-import { hostStatus, isReporting, type HostStatus } from "../../lib/host";
+import {
+  hostStatus,
+  isLagging,
+  isReporting,
+  type HostStatus,
+} from "../../lib/host";
 import { RAIL_RANGES, rangeLabel, type Range } from "../../lib/range";
 import { Enlargeable, type DetailData } from "../../ui/charts/Enlargeable";
 import { filesystemBands, memoryBands } from "../../lib/bands";
@@ -133,6 +133,11 @@ export type HostRow = Host & {
     // whether the mount is worth surfacing: 90% of a 6.7 TB array is 674 GB
     // free. Null is "not known", which falls back to the percentage alone.
     free?: number | null;
+    /** What the hub's rule makes of the two together, and the rule itself.
+     * Both null until the catalogue lands: the mount then draws neutral and
+     * without a warning mark rather than guessing one. */
+    severity?: DiskSeverity;
+    thresholds?: DiskThresholds | null;
     /** THIS mount's Use% over the window, one value per bucket, gaps kept as
      * null -- the line the Disk cell draws over its bar. Optional because the
      * hand-built row literals across the tests predate it: a row without it
@@ -199,65 +204,6 @@ export function hostLocation(row: {
 }
 
 /**
- * The same line, broken for the fleet table: the place on one line and
- * whatever followed its last comma on the next.
- *
- * Only the fleet list wraps it. The host page has one host to describe and
- * the room to say it in a sentence, whereas the table repeats this under
- * every hostname in the widest text column of the row -- so
- * "OVH · Roubaix, France" was the string deciding how wide the Host column
- * had to be, and it ellipsised away on the fleets where it lost that
- * argument.
- *
- * The LAST comma, not the first: "Roubaix, Hauts-de-France, France" has to
- * put France under the rest, and splitting at the first comma would have put
- * the region on the country's line. The comma itself goes -- the break has
- * already done the separating, and a comma at the end of a line is
- * punctuation with nothing after it.
- *
- * Everything else is still printed verbatim. A location with no comma
- * ("basement", "AWS eu-west-1a") stays one line, and so does one whose comma
- * has nothing after it: the split has to be an improvement on the string the
- * operator typed, or not happen at all.
- */
-export function hostLocationLines(row: {
-  provider?: string | null;
-  location?: string | null;
-}): { head: string; tail: string | null } | null {
-  const provider = reported(row.provider);
-  const location = reported(row.location);
-  if (provider === null && location === null) return null;
-
-  let place = location;
-  let tail: string | null = null;
-  if (location !== null) {
-    const comma = location.lastIndexOf(",");
-    const before = comma === -1 ? "" : location.slice(0, comma).trim();
-    const after = comma === -1 ? "" : location.slice(comma + 1).trim();
-    // Both halves have to survive the trim, not just be there: a location of
-    // " , France" has a comma with an index above zero and something after
-    // it, and splitting it would open the cell with a blank line -- or, with
-    // a provider set, with "OVH · " and a separator pointing at nothing.
-    if (before !== "" && after !== "") {
-      place = before;
-      tail = after;
-    }
-  }
-
-  return {
-    head: [provider, place].filter((part) => part !== null).join(" · "),
-    tail,
-  };
-}
-
-// Same truthy-string test hostLocation makes, and for the same reason: both
-// fields are optional on Host, so a row built before they existed has to draw
-// a hostname with no location rather than throw.
-function reported(value: string | null | undefined): string | null {
-  return typeof value === "string" && value !== "" ? value : null;
-}
-
-/**
  * What the one mark beside a hostname says, or null when the row has nothing
  * to report.
  *
@@ -288,7 +234,7 @@ function reported(value: string | null | undefined): string | null {
  *     still says "was 96 % full", and the host page holds the rest.
  *
  *     It briefly drew NOTHING here, on the argument that the red hostname and
- *     the Last seen column say it twice already. They do, and it was still
+ *     the row's age say it twice already. They do, and it was still
  *     wrong: severity may not ride on colour alone, an age is not a severity,
  *     and the counts line above the table goes on counting a silent host as
  *     critical -- so "Critical 3" pressed above three rows, one of which
@@ -297,8 +243,8 @@ function reported(value: string | null | undefined): string | null {
  *   sporadic -- a host that answers but keeps dropping scrapes. It is the
  *     same severity as the generic warning below and gets the same mark; what
  *     keeps it from being flattened into "warning" is its word, which is now
- *     the accessible name, and the Last seen column ticking past a scrape
- *     interval while the row keeps drawing figures. Judged by the HUB, over a
+ *     the accessible name, and the row's "last seen" appearing while it
+ *     keeps drawing figures. Judged by the HUB, over a
  *     fixed window -- counting it here off row.reporting made the mark a fact
  *     about the reader's range picker as much as about the host.
  *   warning
@@ -386,10 +332,8 @@ export function HostCell({
 }: {
   row: HostRow;
   /**
-   * What is wrong with this host, printed under the name as one line each:
-   * the finding's name and how long it has been true, linked to the host tab
-   * that shows it. The chips above the list count findings across the fleet;
-   * this says which host each one is on, which the chips never did.
+   * What is wrong with this host, printed under the name as one line each.
+   * Cards only: the table prints them as rows under the host's.
    */
   findings?: FindingsOf;
   /** The instant the page is reading itself at. undefined is the wall clock,
@@ -433,7 +377,7 @@ export function HostCell({
   // under every hostname said it a second time in the row's longest string,
   // and os-release runs long enough that it had to be truncated to stay on
   // one line. The host page names the release in full.
-  const location = hostLocationLines(row);
+  const location = hostLocation(row);
   // Null on almost every row -- healthy is the majority state. See hostMark
   // for which of a host's several truths it picks, and why only one.
   const mark = hostMark(status, worst?.(row) ?? null, sporadic?.(row) ?? false);
@@ -507,18 +451,26 @@ export function HostCell({
           agent, so a fleet says where it is with nobody maintaining a table
           of places.
 
-          The country goes on its own line, and the two lines are set tight
-          against the name to pay for the height -- see the .fleet-host rules
-          in index.css. On one line "OVH · Roubaix, France" ellipsised away on
-          any fleet whose Host column was not the widest thing on the page,
-          which lost the country on exactly the rows that reported one. */}
+          One line, cut with an ellipsis where the column is narrow: a second
+          line for the country cost height on every row. The hover has the
+          whole of it. */}
         {location !== null && (
-          <>
-            <div className="host-cell-site">{location.head}</div>
-            {location.tail !== null && (
-              <div className="host-cell-site">{location.tail}</div>
+          <div className="host-cell-site" title={location}>
+            {location}
+          </div>
+        )}
+        {/* Only on a host that has missed a scrape. The page head says once
+            how fresh the fleet is; an age on every row repeated it. */}
+        {isLagging(row, now) && (
+          <div className="host-cell-site">
+            {row.last_seen === null ? (
+              "never reported"
+            ) : (
+              <>
+                last seen <When iso={row.last_seen} now={now} />
+              </>
             )}
-          </>
+          </div>
         )}
         <Findings row={row} findings={findings?.(row) ?? []} now={now} />
       </div>
@@ -527,12 +479,39 @@ export function HostCell({
 }
 
 /**
- * The host's findings under its name: one AttentionLine each -- the same
- * line the host page's attention band draws -- naming the finding rather
- * than the band's whole sentence (a hostname column has no room for "sdc --
- * 15 pending sectors"); the sentence is the line's tooltip and one click
- * away on the tab the link opens.
+ * One of a host's findings as the line the host page's attention band draws,
+ * linked to the tab that shows it.
  */
+export function FindingLine({
+  row,
+  finding,
+  now,
+}: {
+  row: HostRow;
+  finding: Condition;
+  now: Date;
+}) {
+  return (
+    <a
+      className="finding"
+      href={`/hosts/${row.id}/${finding.tab ?? "overview"}`}
+    >
+      <AttentionLine
+        row={{
+          severity: finding.severity,
+          what: finding.what,
+          detail: finding.detail,
+          since: finding.since,
+          sinceAtLeast: finding.sinceAtLeast,
+        }}
+        now={now}
+      />
+    </a>
+  );
+}
+
+/** A card's findings, under the hostname. The table gives each a row of its
+ * own instead (HostTable). */
 function Findings({
   row,
   findings,
@@ -548,35 +527,11 @@ function Findings({
     <ul className="host-findings">
       {findings.map((finding) => (
         <li key={finding.kind}>
-          <a href={`/hosts/${row.id}/${finding.tab ?? "overview"}`}>
-            <AttentionLine
-              row={{
-                severity: finding.severity,
-                what: findingName(row, finding),
-                since: finding.since,
-                sinceAtLeast: finding.sinceAtLeast,
-              }}
-              now={at}
-              title={
-                typeof finding.what === "string" ? finding.what : undefined
-              }
-            />
-          </a>
+          <FindingLine row={row} finding={finding} now={at} />
         </li>
       ))}
     </ul>
   );
-}
-
-// The finding's name, as the catalogue gives it -- except a host that has
-// never reported, whose "silent" condition the catalogue would call
-// "Stopped reporting": a host that never started has not stopped, and
-// fleetConditions keeps that distinction in the sentence it writes.
-function findingName(row: HostRow, finding: Condition): string {
-  if (finding.kind === "silent" && row.last_seen === null) {
-    return "Has never reported";
-  }
-  return finding.label;
 }
 
 // The silhouette is scaled to 100, never to its own peak. Without a ceiling
@@ -597,9 +552,22 @@ export interface ReadingProps {
   /** In a table cell, let the trend take the column's width (TrendReading's
    * `fluid`). */
   fluid?: boolean;
+  /** The moment to read the figure at (epoch ms), from a lane's cursor. Null
+   * or absent is now. The trend keeps the colour of now either way. */
+  at?: number | null;
 }
 
 const none = () => null;
+
+/** A series' value at a moment, null in a gap or outside the window. */
+function valueAt(
+  row: HostRow,
+  values: readonly (number | null)[],
+  at: number,
+): number | null {
+  const i = indexAt(at, row.window, values.length);
+  return i === null ? null : (values[i] ?? null);
+}
 
 function coreCount(threads: number | null): string | undefined {
   return threads === null ? undefined : ofCores(threads);
@@ -613,7 +581,7 @@ function coreCount(threads: number | null): string | undefined {
 // the room, and "which core is pinned" is the question someone opens it to
 // ask.
 //
-// The colour is the cell's own severity, not --cpu-1; see trendColor().
+// Neutral, always: the hub has no rule for a busy CPU. See trendColor().
 
 export function CpuCell({
   row,
@@ -621,6 +589,7 @@ export function CpuCell({
   layout = "cell",
   fluid = false,
   current = false,
+  at = null,
 }: ReadingProps & {
   /** Print host_current's cpu_total rather than the series' last bucket.
    * The host Overview's range goes to 12mo, whose last bucket is yesterday's
@@ -695,7 +664,7 @@ export function CpuCell({
         // steady at 40% as a flat line along the bottom of the box.
         min={0}
         max={CPU_PERCENT_MAX}
-        color={trendColor(busy)}
+        color={trendColor(busy === null ? null : "ok")}
         width={width}
         height={height}
         label={`CPU trend, ${rangeLabel(range)}`}
@@ -703,12 +672,17 @@ export function CpuCell({
     </Enlargeable>
   );
 
+  const shown = at === null ? busy : valueAt(row, row.reporting, at);
   return (
     <TrendReading
       layout={layout}
       fluid={fluid}
       label="CPU"
-      figure={busy === null ? null : <Figure pct={busy} label="CPU now" />}
+      figure={
+        shown === null ? null : (
+          <Figure pct={shown} label={at === null ? "CPU now" : "CPU"} />
+        )
+      }
       under={busy === null ? undefined : coreCount(row.threads)}
       trend={trend}
     />
@@ -735,9 +709,8 @@ export function CpuCell({
 // ceiling.
 const MEM_HEADROOM = 1.08;
 
-// The row draws mem_used as one silhouette, in its own severity colour (see
-// trendColor), and NOT the
-// five-band stack any more. The stack's top edge is "not free" -- used,
+// The row draws mem_used as one neutral silhouette (see trendColor), and NOT
+// the five-band stack any more. The stack's top edge is "not free" -- used,
 // shared, ARC, buffers, cached -- which on a Linux host that caches
 // everything is nearly the whole box, so every row was a near-full brick
 // beside a figure saying 30%: the shape and the number disagreed about the
@@ -752,6 +725,7 @@ export function MemoryCell({
   range,
   layout = "cell",
   fluid = false,
+  at = null,
 }: ReadingProps) {
   if (row.mem_total === null) {
     // No known ceiling means no scale to draw the stack against. Drawing one
@@ -766,9 +740,9 @@ export function MemoryCell({
     // a reading of zero. The host cell already carries the "stopped
     // reporting" badge that explains the empty row. A card keeps the label,
     // so its four readings stay in the same places on every card.
-    return layout === "card" ? (
-      <TrendReading layout="card" label="Memory" figure={null} trend={none} />
-    ) : null;
+    return layout === "cell" ? null : (
+      <TrendReading layout={layout} label="Memory" figure={null} trend={none} />
+    );
   }
   const total = row.mem_total;
   // mem_used, NOT the height of the stack beside it. The stack partitions
@@ -818,7 +792,7 @@ export function MemoryCell({
         // avoid.
         min={0}
         max={total * MEM_HEADROOM}
-        color={trendColor(used === null ? null : (used / total) * 100)}
+        color={trendColor(used === null ? null : "ok")}
         width={width}
         height={height}
         // No legend, like every other cell in this row. A previous review
@@ -831,14 +805,18 @@ export function MemoryCell({
     </Enlargeable>
   );
 
+  const shown = at === null ? used : valueAt(row, row.memUsed ?? [], at);
   return (
     <TrendReading
       layout={layout}
       fluid={fluid}
       label="Memory"
       figure={
-        used === null ? null : (
-          <Figure pct={(used / total) * 100} label="Memory now" />
+        shown === null ? null : (
+          <Figure
+            pct={(shown / total) * 100}
+            label={at === null ? "Memory now" : "Memory"}
+          />
         )
       }
       // binaryBytes, like the enlarged chart's own axis: a stack read
@@ -880,10 +858,13 @@ export function TrafficCell({
   range,
   layout = "cell",
   fluid = false,
+  at = null,
 }: ReadingProps) {
   const live = isReporting(row);
-  const rx = live ? row.net_rx_bytes : null;
-  const tx = live ? row.net_tx_bytes : null;
+  const rx =
+    at !== null ? valueAt(row, row.rx, at) : live ? row.net_rx_bytes : null;
+  const tx =
+    at !== null ? valueAt(row, row.tx, at) : live ? row.net_tx_bytes : null;
   // A page, not a dialog. This cell's chart -- every interface summed into
   // one in/out pair -- now has a spec and a slug of its own
   // (host-traffic, chartSpecs.ts), drawn from the same sumSeries the cell
@@ -971,6 +952,26 @@ export function TrafficCell({
     </Enlargeable>
   );
 
+  if (layout === "lane") {
+    return (
+      <TrendReading
+        layout="lane"
+        label="Traffic"
+        figure={rx === null ? null : <RateFigure rate={rx} />}
+        under={
+          rx === null && tx === null
+            ? undefined
+            : `${rx === null ? "" : "in"}${
+                tx === null
+                  ? ""
+                  : `${rx === null ? "" : ", "}${byterate(tx)} out`
+              }`
+        }
+        trend={trend}
+      />
+    );
+  }
+
   return (
     <TrendReading
       layout={layout}
@@ -988,6 +989,16 @@ export function TrafficCell({
       }
       trend={trend}
     />
+  );
+}
+
+/** A rate set like a percentage's Figure: the unit a step smaller. */
+function RateFigure({ rate }: { rate: number }) {
+  const [value, ...unit] = byterate(rate).split(" ");
+  return (
+    <span className="fig">
+      {value} <small>{unit.join(" ")}</small>
+    </span>
   );
 }
 
@@ -1058,6 +1069,7 @@ export function DiskCell({
   range,
   layout = "cell",
   fluid = false,
+  at = null,
 }: ReadingProps) {
   if (row.fullest === null) {
     // A host that has reported no filesystems has no fullest one. Drawing a
@@ -1074,16 +1086,17 @@ export function DiskCell({
     // machine is off, so there was a true reading to show and the row showed
     // nothing. fullestFilesystem reads the hub's stored gauge now and the case
     // no longer reaches here.
-    return layout === "card" ? (
+    return layout === "cell" ? null : (
       <TrendReading
-        layout="card"
+        layout={layout}
         label="Filesystem"
         figure={null}
         trend={none}
       />
-    ) : null;
+    );
   }
-  const { mount, pct, free, series } = row.fullest;
+  const { mount, pct, free, series, thresholds } = row.fullest;
+  const severity = row.fullest.severity ?? "ok";
   const values = series ?? [];
 
   // The same ONE mount at another range, never the whole host's filesystems:
@@ -1118,7 +1131,7 @@ export function DiskCell({
   // host off all day, where the gauge still supplies the figure -- draws no
   // chart rather than an enlargeable box of gaps.
   const hasReading = values.some((v) => v !== null);
-  const trend = (width: number, height: number) =>
+  const enlargeable = (chart: ReactNode) =>
     !hasReading ? null : (
       <Enlargeable
         title={`Filesystem · ${mount} · ${row.hostname}`}
@@ -1151,17 +1164,78 @@ export function DiskCell({
         ranges={RAIL_RANGES}
         fetchSeries={fetchSeries}
       >
-        <Sparkline
-          values={values}
-          min={0}
-          max={DISK_PERCENT_MAX}
-          color={trendColor(pct)}
-          width={width}
-          height={height}
-          label={`Filesystem trend for ${mount}, ${rangeLabel(range)}`}
-        />
+        {chart}
       </Enlargeable>
     );
+  const trend = (width: number, height: number) =>
+    enlargeable(
+      <Sparkline
+        values={values}
+        min={0}
+        max={DISK_PERCENT_MAX}
+        color={trendColor(severity)}
+        width={width}
+        height={height}
+        label={`Filesystem trend for ${mount}, ${rangeLabel(range)}`}
+      />,
+    );
+
+  // A row draws the bar instead of the trend. A filesystem's day is a flat
+  // line, and the question down a column is how close each one is to where
+  // the hub warns; the bar answers that and opens the same chart.
+  if (layout === "cell") {
+    const bar = (
+      <UsageBar
+        pct={pct}
+        severity={severity}
+        warnAt={thresholds?.warnPct ?? null}
+      />
+    );
+    return (
+      <div className="diskread">
+        <div className="diskread-line">
+          <Figure pct={pct} label={`Filesystem ${mount}`} severity={severity} />
+          <span className="dmount" title={mount}>
+            {mount}
+          </span>
+          {free == null ? null : (
+            <span className="dfree">{bytes(free)} left</span>
+          )}
+        </div>
+        {enlargeable(bar) ?? bar}
+      </div>
+    );
+  }
+
+  if (layout === "lane") {
+    const shown = at === null ? pct : valueAt(row, values, at);
+    return (
+      <TrendReading
+        layout="lane"
+        label={mount}
+        figure={
+          shown === null ? null : (
+            <Figure
+              pct={shown}
+              label={`Filesystem ${mount}`}
+              // Judged now or not at all: the bytes left at an earlier
+              // moment are not at hand, and the rule needs both.
+              severity={at === null ? severity : "ok"}
+            />
+          )
+        }
+        // Both halves of the rule: a big mount passes the percentage with
+        // hundreds of gigabytes left and rightly draws no warning.
+        under={
+          thresholds == null
+            ? undefined
+            : `warns at ${percent(thresholds.warnPct)} if under ${bytes(thresholds.warnFree)} left`
+        }
+        rule={thresholds?.warnPct ?? null}
+        trend={trend}
+      />
+    );
+  }
 
   // The mount and what is left go on the line under the figure: the mount is
   // which disk the reading is about, and bytes left is what the percentage
@@ -1170,16 +1244,16 @@ export function DiskCell({
   // unset when the host reported no size -- and prints nothing rather than a
   // dash.
   //
-  // The figure takes the plain 70/95, the rule every reading in this table
-  // is drawn by. What decides whether the mount is worth acting on is
-  // hostConditions(), which judges it on the compound rule (full AND little
-  // left) and keeps a big volume with headroom out of the attention counts.
+  // The severity is the hub's compound rule (full AND little left), so a big
+  // volume with headroom stays neutral here as it does in the counts.
   return (
     <TrendReading
       layout={layout}
       fluid={fluid}
       label="Filesystem"
-      figure={<Figure pct={pct} label={`Filesystem ${mount}`} />}
+      figure={
+        <Figure pct={pct} label={`Filesystem ${mount}`} severity={severity} />
+      }
       under={
         <>
           <span className="dmount">{mount}</span>
@@ -1191,35 +1265,6 @@ export function DiskCell({
       trend={trend}
     />
   );
-}
-
-/**
- * How long ago the hub last heard from this host.
- *
- * The column exists because the fleet stopped saying it in words. "offline"
- * used to sit beside the hostname and answer a question it could not
- * actually answer -- offline since when? A minute past the threshold and
- * four days dead drew the identical chip, and the difference between those
- * two is the whole of what a reader wants at that moment. An age answers it
- * and needs no threshold to do so, which is also why it is on EVERY row and
- * not only the silent ones: a healthy fleet reading "18 s ago" down the
- * column is the fleet telling you the scrape loop is alive, and a row that
- * has drifted to "4 m ago" is visible here before any threshold has fired
- * and before the name goes red.
- *
- * `When` does the formatting and carries the look (.age): every seen-at
- * column in the app renders through it, and its header says why. The one
- * thing this cell adds is `never` -- a host record can exist having never
- * reported once, and When's doc says why that is a word rather than the
- * dash.
- *
- * `now` is the page's clock, the same instant hostMark judges the row's
- * severity against. A cell reading its own would let one row's name go red
- * against a different millisecond than the one its Last seen was measured
- * from; identical in a browser, not in a test.
- */
-export function LastSeenCell({ row, now }: { row: HostRow; now?: Date }) {
-  return <When iso={row.last_seen} now={now} never />;
 }
 
 // The Uptime column and its cell are gone from this list. Uptime is a fact
@@ -1234,23 +1279,14 @@ export function LastSeenCell({ row, now }: { row: HostRow; now?: Date }) {
 // (HostPage.tsx, RECENT_BOOT_S), which is where a reader who has asked
 // about one machine can act on it.
 
-// CPU, Memory, Filesystem and Traffic share the row in these shares, and each
-// trend grows into its column up to READING_SPARK_MAX (TrendReading's
-// `fluid`), so the four trends in a row share one time scale. Only Traffic
-// used to grow, and it drew the same 24 hours at nearly four times the CPU
-// trend's width.
-//
-// The shares fill the row on purpose: 3 x 24 + 27 + Last seen's 1%
-// (CONTENT_WIDTH) is exactly 100. Under 100%, the auto layout handed the
-// leftover to the host column, the one without a share, and the names
-// drifted away from their readings on a wide screen; over 100%, browsers
-// disagree on which column gives. Host and Last seen take their minimum
-// (td .fleet-host sets the host's in CSS).
-//
-// Traffic's share is larger because its figure is: two stacked rates, about
-// 50px wider than a percentage, and the trend is what is left of the column.
-const READING_WIDTH = "24%";
-const TRAFFIC_WIDTH = "27%";
+// Every column has its share, and the table is laid out fixed (.hosttable):
+// the hosts that need attention and the healthy ones are two tables, and
+// only shares that ignore the content keep their columns in line. Traffic's
+// is larger because its figure is two stacked rates.
+const HOST_WIDTH = "19%";
+const READING_WIDTH = "18.5%";
+const DISK_WIDTH = "21.5%";
+const TRAFFIC_WIDTH = "22.5%";
 
 export function hostColumns(
   range: Range,
@@ -1262,21 +1298,17 @@ export function hostColumns(
   sporadic?: (row: HostRow) => boolean,
   /** See HostCell's own `now` -- the clock `worst` was derived against. */
   now?: Date,
-  /** See HostCell's own `findings`. */
-  findings?: FindingsOf,
+  /** The first column's header: which hosts these are, when the list is
+   * split in two. */
+  hostHeader = "Host",
 ): Column<HostRow>[] {
   return [
     {
       key: "host",
-      header: "Host",
+      header: hostHeader,
+      width: HOST_WIDTH,
       cell: (row) => (
-        <HostCell
-          row={row}
-          worst={worst}
-          sporadic={sporadic}
-          findings={findings}
-          now={now}
-        />
+        <HostCell row={row} worst={worst} sporadic={sporadic} now={now} />
       ),
       sortValue: (row) => row.hostname,
     },
@@ -1323,10 +1355,10 @@ export function hostColumns(
       // drive while the cell reports a mount. The attention band directly
       // above this column says "Filesystem nearly full" and the chart this
       // cell opens is titled "Filesystem usage", which is also what Observium
-      // calls it. Singular: the cell reports the ONE mount worth acting on.
-      header: "Filesystem",
-      width: READING_WIDTH,
-      cell: (row) => <DiskCell row={row} range={range} fluid />,
+      // calls it. The cell reports the ONE mount worth acting on.
+      header: "Fullest filesystem",
+      width: DISK_WIDTH,
+      cell: (row) => <DiskCell row={row} range={range} />,
       // The percentage of the mount the cell NAMES -- sorting on anything the
       // row does not show would order the list by a number nobody can see.
       // Which is why this is no longer strictly "fullest first": the row
@@ -1361,36 +1393,6 @@ export function hostColumns(
         const tx = row.net_tx_bytes;
         if (rx === null && tx === null) return null;
         return (rx ?? 0) + (tx ?? 0);
-      },
-    },
-    // Last, at the right end of the row, and the only column after Traffic.
-    // It is the row's quietest fact: on a healthy fleet every line of it says
-    // the same thing, seconds, and nobody reads it until something else has
-    // already drawn the eye. Put beside the hostname it explains it would
-    // have been the second thing scanned on every row to answer a question
-    // asked on almost none of them, and it would have split the identity from
-    // the block of gauges the list exists to be scanned by.
-    {
-      key: "seen",
-      header: "Last seen",
-      width: CONTENT_WIDTH,
-      cell: (row) => <LastSeenCell row={row} now={now} />,
-      // The INSTANT, the way the container list's Last seen column sorts the
-      // same field. It sorted the raw ISO string for one commit, on the claim
-      // that every last_seen is UTC so lexicographic order is chronological
-      // order -- nothing enforces that claim: read/host.go marshals a
-      // *time.Time with whatever offset the driver hands back, and one row
-      // arriving at +02:00 would sort into the wrong place through Table's
-      // string branch. Two spellings of one column is also how the two drift.
-      //
-      // Null and an unparseable date both go to the unknown group (see
-      // Column.sortValue), which is where a host nobody has ever heard from
-      // belongs: it is not the longest-silent host on the page, and flipping
-      // the arrow must not promote it to the top.
-      sortValue: (row) => {
-        if (row.last_seen === null) return null;
-        const ms = Date.parse(row.last_seen);
-        return Number.isNaN(ms) ? null : ms;
       },
     },
   ];

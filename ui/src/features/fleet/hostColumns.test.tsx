@@ -10,18 +10,19 @@ import { areaPath, linePath } from "../../ui/charts/geometry";
 import {
   READING_SPARK_HEIGHT,
   READING_SPARK_MAX,
+  READING_SPARK_MIN,
   READING_SPARK_WIDTH,
 } from "../../ui/charts/size";
-import { hostColumns, type HostRow } from "./hostColumns";
+import { DiskCell, HostCell, hostColumns, type HostRow } from "./hostColumns";
 import { ABSENT, absolute } from "../../lib/format";
 import { SEVERITY_COLOR, STALE_TREND_COLOR } from "../../ui/Meter";
 
 // The table's reading cells are fluid: their trend is as wide as the column
-// gives it, between READING_SPARK_WIDTH and READING_SPARK_MAX. A path is
+// gives it, between READING_SPARK_MIN and READING_SPARK_MAX. A path is
 // checked against the width the chart was actually drawn at.
 function drawnWidth(container: HTMLElement): number {
   const width = Number(container.querySelector("svg")!.getAttribute("width"));
-  expect(width).toBeGreaterThanOrEqual(READING_SPARK_WIDTH);
+  expect(width).toBeGreaterThanOrEqual(READING_SPARK_MIN);
   expect(width).toBeLessThanOrEqual(READING_SPARK_MAX);
   return width;
 }
@@ -61,11 +62,10 @@ function makeRow(overrides: Partial<HostRow> = {}): HostRow {
   };
 }
 
-// The location under the hostname, one string per line it renders on -- the
-// country sits on a second .host-cell-site of its own, so asserting the first
-// one alone would pass on a cell that had silently dropped it.
+// The location under the hostname. The titled line only: the fixture's host is
+// long silent, so the cell also says when it was last seen.
 function siteLines(container: HTMLElement): string[] {
-  return [...container.querySelectorAll(".host-cell-site")].map(
+  return [...container.querySelectorAll(".host-cell-site[title]")].map(
     (el) => el.textContent ?? "",
   );
 }
@@ -83,43 +83,24 @@ describe("hostColumns", () => {
   // it ran through the middle of the three that have both; the gauges are the
   // block a reader scans for what needs acting on, and they now run
   // uninterrupted.
-  // Last seen sits at the right end, after Traffic: it is the row's quietest
-  // fact, and beside the hostname it would have split the identity from the
-  // block of gauges the list is scanned by -- see the column's own note.
-  it("yields Host, CPU, Memory, Filesystem, Traffic, Last seen in that exact order", () => {
+  // No Last seen column: the page head says how fresh the fleet is, and a row
+  // says an age only when its host has missed a scrape.
+  it("yields Host, CPU, Memory, Fullest filesystem, Traffic in that exact order", () => {
     const cols = hostColumns("1h");
     expect(cols.map((c) => c.header)).toEqual([
       "Host",
       "CPU",
       "Memory",
-      "Filesystem",
+      "Fullest filesystem",
       "Traffic",
-      "Last seen",
     ]);
   });
 
-  // The four readings share the row, so their trends keep close to one time
-  // scale; Traffic alone used to take all the spare width. The shares fill
-  // the row, so the host column (no width, a CSS minimum) and Last seen
-  // (CONTENT_WIDTH) stay at their minimum.
-  it("shares the row between the four readings", () => {
-    const widths = Object.fromEntries(
-      hostColumns("1h").map((c) => [c.header, c.width]),
-    );
-    expect(widths).toEqual({
-      Host: undefined,
-      CPU: "24%",
-      Memory: "24%",
-      Filesystem: "24%",
-      Traffic: "27%",
-      "Last seen": "1%",
-    });
-  });
-
-  it("consumes the range parameter (build fails silently otherwise via noUnusedParameters)", () => {
-    // Both calls must succeed and be independent column arrays.
-    expect(hostColumns("1h")).toHaveLength(6);
-    expect(hostColumns("24h")).toHaveLength(6);
+  // The hosts that need attention and the healthy ones are two tables, kept
+  // in line by nothing but these shares.
+  it("gives every column a share, and fills the row with them", () => {
+    const shares = hostColumns("1h").map((c) => parseFloat(c.width ?? ""));
+    expect(shares.reduce((a, b) => a + b, 0)).toBe(100);
   });
 
   // The accessors are separate from the cell on purpose -- a cell is a
@@ -134,7 +115,7 @@ describe("hostColumns", () => {
       });
 
       const host = cols.find((c) => c.header === "Host")!;
-      const disk = cols.find((c) => c.header === "Filesystem")!;
+      const disk = cols.find((c) => c.key === "disk")!;
       expect(host.sortValue!(row)).toBe("web-01");
       // The percentage, not bytes: sorting on size would put the biggest
       // disk first rather than the one closest to filling up.
@@ -144,7 +125,7 @@ describe("hostColumns", () => {
     // Unknown must not sort as zero, or a host whose filesystems were never
     // read would rank as the emptiest disk on the page.
     it("gives a host with no filesystems no disk sort value at all", () => {
-      const disk = hostColumns("1h").find((c) => c.header === "Filesystem")!;
+      const disk = hostColumns("1h").find((c) => c.key === "disk")!;
 
       expect(disk.sortValue!(makeRow({ fullest: null }))).toBeNull();
     });
@@ -281,7 +262,7 @@ describe("hostColumns", () => {
     // The percentage cannot say on its own whether a mount is in trouble:
     // 90% of a 6.7 TB array is 674 GB free and 90% of a 4 GB root is not.
     it("prints the mount, how full it is, and what is left", () => {
-      const disk = hostColumns("1h").find((c) => c.header === "Filesystem")!;
+      const disk = hostColumns("1h").find((c) => c.key === "disk")!;
       const { container } = render(
         <>
           {disk.cell(
@@ -303,37 +284,74 @@ describe("hostColumns", () => {
       );
     });
 
-    // The trend's fill and the figure beside it are the same reading, so
-    // they take the same severity.
-    it("colours the percentage with the fill's own severity", () => {
-      const disk = hostColumns("1h").find((c) => c.header === "Filesystem")!;
+    // The hub's verdict and nothing else: it warns when a mount is full AND
+    // little is left, so 96% of an array with terabytes free is no colour.
+    it("colours the figure and the bar by the hub's rule, not the percentage", () => {
+      const disk = hostColumns("1h").find((c) => c.key === "disk")!;
       const crit = render(
-        <>{disk.cell(makeRow({ fullest: { mount: "/", pct: 96 } }))}</>,
+        <>
+          {disk.cell(
+            makeRow({
+              fullest: { mount: "/", pct: 96, severity: "critical" },
+            }),
+          )}
+        </>,
       );
       expect(crit.container.querySelector(".fig.st-crit")).toBeInTheDocument();
+      expect(
+        crit.container.querySelector(".usagebar.st-crit"),
+      ).toBeInTheDocument();
       crit.unmount();
 
-      const calm = render(
-        <>{disk.cell(makeRow({ fullest: { mount: "/", pct: 21 } }))}</>,
+      const roomy = render(
+        <>
+          {disk.cell(
+            makeRow({ fullest: { mount: "/", pct: 96, severity: null } }),
+          )}
+        </>,
       );
-      // Ok is a severity like any other and carries its class; the class
-      // draws it in plain ink (see .fig.st-ok).
-      expect(calm.container.querySelector(".fig")?.className).toBe("fig st-ok");
+      expect(roomy.container.querySelector(".fig")?.className).toBe(
+        "fig st-ok",
+      );
     });
 
-    // Fixed 0-100, like CPU: with the bar gone the trend's height is the
-    // only mark that says how full the mount is, so a fitted axis would draw
-    // a 30% disk and a 95% one alike.
-    it("draws the trend against 0-100, not the window's own extent", () => {
-      const disk = hostColumns("1h").find((c) => c.header === "Filesystem")!;
+    // Where the hub starts to warn, and no mark while nobody has said where.
+    it("marks the hub's threshold on the bar once it is known", () => {
+      const cell = (fullest: HostRow["fullest"]) =>
+        render(<DiskCell row={makeRow({ fullest })} range="1h" />).container;
+      const thresholds = {
+        warnPct: 85,
+        critPct: 95,
+        warnFree: 1e11,
+        critFree: 2e10,
+      };
+      expect(
+        cell({ mount: "/", pct: 40, thresholds }).querySelector<HTMLElement>(
+          ".usagebar b",
+        )?.style.left,
+      ).toBe("85%");
+      expect(
+        cell({ mount: "/", pct: 40 }).querySelector(".usagebar b"),
+      ).toBeNull();
+    });
+
+    // Fixed 0-100, like CPU, on the card: the trend's height says how full
+    // the mount is, so a fitted axis would draw a 30% disk and a 95% one
+    // alike.
+    it("draws a card's trend against 0-100, not the window's own extent", () => {
       const series = [66, 68, 71];
       const { container } = render(
-        <>{disk.cell(makeRow({ fullest: { mount: "/", pct: 71, series } }))}</>,
+        <DiskCell
+          row={makeRow({ fullest: { mount: "/", pct: 71, series } })}
+          range="1h"
+          layout="card"
+        />,
       );
+      const svg = container.querySelector("svg")!;
       const expected = linePath(
         series,
-        drawnWidth(container),
-        READING_SPARK_HEIGHT,
+        Number(svg.getAttribute("width")),
+        Number(svg.getAttribute("height")),
         0,
         100,
         2,
@@ -347,7 +365,7 @@ describe("hostColumns", () => {
     // host reported no size -- and an absent fact prints nothing, never a
     // dash. Same rule the readings and the location line follow.
     it("says nothing about free space when the host did not report it", () => {
-      const disk = hostColumns("1h").find((c) => c.header === "Filesystem")!;
+      const disk = hostColumns("1h").find((c) => c.key === "disk")!;
       const { container } = render(
         <>{disk.cell(makeRow({ fullest: { mount: "/", pct: 40 } }))}</>,
       );
@@ -357,80 +375,52 @@ describe("hostColumns", () => {
   });
 
   describe("host cell", () => {
-    // What is wrong with the host, under its name: the finding's name and
-    // age, the full sentence as a tooltip, and a link to the tab showing it.
+    // What is wrong with the host, under its name on a card: the sentence,
+    // its figure and its age, as a link to the tab showing it.
     it("prints each finding under the name, linked to its tab", () => {
-      const col = hostColumns(
-        "1h",
-        () => "critical",
-        undefined,
-        new Date("2026-08-10T14:00:00Z"),
-        () => [
-          {
-            hostId: "1",
-            hostname: "web-01",
-            kind: "drive",
-            severity: "critical",
-            label: "Drive errors",
-            what: "sdc — 15 pending sectors",
-            since: null,
-            evidence: null,
-            tab: "storage",
-          },
-          {
-            hostId: "1",
-            hostname: "web-01",
-            kind: "disk",
-            severity: "warning",
-            label: "Filesystem nearly full",
-            what: "/var is 91% full",
-            since: "2026-08-10T13:00:00Z",
-            evidence: null,
-            tab: "storage",
-          },
-        ],
-      ).find((c) => c.header === "Host")!;
       const { container } = render(
-        <>{col.cell(makeRow({ last_seen: "2026-08-10T13:59:50Z" }))}</>,
+        <HostCell
+          row={makeRow({ last_seen: "2026-08-10T13:59:50Z" })}
+          worst={() => "critical"}
+          now={new Date("2026-08-10T14:00:00Z")}
+          findings={() => [
+            {
+              hostId: "1",
+              hostname: "web-01",
+              kind: "drive",
+              severity: "critical",
+              label: "Drive errors",
+              what: "sdc has 15 pending sectors",
+              since: null,
+              evidence: null,
+              tab: "storage",
+            },
+            {
+              hostId: "1",
+              hostname: "web-01",
+              kind: "disk",
+              severity: "warning",
+              label: "Filesystem nearly full",
+              what: "/var is 91% full",
+              detail: "3.1 GB left",
+              since: "2026-08-10T13:00:00Z",
+              evidence: null,
+              tab: "storage",
+            },
+          ]}
+        />,
       );
 
       const lines = [...container.querySelectorAll(".host-findings li")];
       expect(lines.map((l) => l.textContent)).toEqual([
-        "Drive errors",
-        "Filesystem nearly full · since 1 h ago",
+        "sdc has 15 pending sectors",
+        "/var is 91% full 3.1 GB left, for 1 h",
       ]);
       expect(lines[0]!.querySelector("a")?.getAttribute("href")).toBe(
         "/hosts/1/storage",
       );
-      expect(lines[0]!.querySelector(".attn-line")?.getAttribute("title")).toBe(
-        "sdc — 15 pending sectors",
-      );
-      expect(lines[0]!.querySelector(".dot")?.className).toContain("st-crit");
-      expect(lines[1]!.querySelector(".dot")?.className).toContain("st-warn");
-    });
-
-    // The catalogue names the silent kind "Stopped reporting"; a host that
-    // never started has not stopped.
-    it("names a never-reported host's silent finding for what it is", () => {
-      const col = hostColumns("1h", undefined, undefined, undefined, () => [
-        {
-          hostId: "1",
-          hostname: "web-01",
-          kind: "silent",
-          severity: "critical",
-          label: "Stopped reporting",
-          what: "Has never reported",
-          since: null,
-          evidence: { type: "reporting" },
-          tab: null,
-        },
-      ]).find((c) => c.header === "Host")!;
-      const { container } = render(
-        <>{col.cell(makeRow({ last_seen: null }))}</>,
-      );
-      expect(container.querySelector(".host-findings")?.textContent).toBe(
-        "Has never reported",
-      );
+      expect(lines[0]!.querySelector(".smark")).toHaveClass("st-crit");
+      expect(lines[1]!.querySelector(".smark")).toHaveClass("st-warn");
     });
 
     it("prints no findings list for a healthy host", () => {
@@ -595,33 +585,18 @@ describe("hostColumns", () => {
         </>,
       );
 
-      expect(siteLines(container)).toEqual(["OVH · Roubaix", "France"]);
+      expect(siteLines(container)).toEqual(["OVH · Roubaix, France"]);
+      // The column cuts a long one; the hover has the whole of it.
+      expect(container.querySelector(".host-cell-site")).toHaveAttribute(
+        "title",
+        "OVH · Roubaix, France",
+      );
     });
 
-    // The country under the place rather than beside it: on one line the
-    // location was the widest text in the row and ellipsised away on exactly
-    // the fleets that had bothered to report a country. The comma goes with
-    // the break -- it separated two things that are no longer on one line.
-    it("breaks the country onto its own line, at the last comma", () => {
-      const col = hostColumns("1h").find((c) => c.header === "Host")!;
-      const lines = (location: string) =>
-        siteLines(
-          render(<>{col.cell(makeRow({ provider: null, location }))}</>)
-            .container,
-        );
-
-      expect(lines("Roubaix, France")).toEqual(["Roubaix", "France"]);
-      expect(lines("Roubaix, Hauts-de-France, France")).toEqual([
-        "Roubaix, Hauts-de-France",
-        "France",
-      ]);
-    });
-
-    // The place exactly as the agent sent it otherwise. AGENT_LOCATION is
-    // free text an operator wrote, so anything this did to that string beyond
-    // the break -- resolving a code, changing the case -- would be this UI
-    // overruling the person who typed it. A string with no comma to break at,
-    // or one whose comma has nothing after it, stays as it came.
+    // The place exactly as the agent sent it. AGENT_LOCATION is free text an
+    // operator wrote, so anything this did to that string -- resolving a
+    // code, changing the case -- would be this UI overruling the person who
+    // typed it.
     it("prints the reported location verbatim", () => {
       const col = hostColumns("1h").find((c) => c.header === "Host")!;
       const lines = (location: string) =>
@@ -632,12 +607,6 @@ describe("hostColumns", () => {
 
       expect(lines("basement")).toEqual(["basement"]);
       expect(lines("AWS eu-west-1a")).toEqual(["AWS eu-west-1a"]);
-      expect(lines("Roubaix,")).toEqual(["Roubaix,"]);
-      expect(lines(", France")).toEqual([", France"]);
-      // Whitespace is not a first line: this one has a comma past index 0 and
-      // a country after it, and splitting it would leave the cell opening on
-      // a blank row.
-      expect(lines(" , France")).toEqual([" , France"]);
     });
 
     // Each half stands on its own: an operator who set only one of the two
@@ -648,8 +617,7 @@ describe("hostColumns", () => {
         siteLines(render(<>{col.cell(makeRow(over))}</>).container);
 
       expect(cell({ provider: null, location: "Roubaix, France" })).toEqual([
-        "Roubaix",
-        "France",
+        "Roubaix, France",
       ]);
       expect(cell({ provider: "OVH", location: null })).toEqual(["OVH"]);
     });
@@ -663,7 +631,7 @@ describe("hostColumns", () => {
         <>{col.cell(makeRow({ provider: null, location: null }))}</>,
       );
 
-      expect(container.querySelector(".host-cell-site")).toBeNull();
+      expect(siteLines(container)).toEqual([]);
       expect(container.textContent).not.toContain(ABSENT);
     });
   });
@@ -676,31 +644,54 @@ describe("hostColumns", () => {
     // above it is about.
     it("names the fullest mount, with no count of the others", () => {
       const cols = hostColumns("1h");
-      const diskCol = cols.find((c) => c.header === "Filesystem")!;
+      const diskCol = cols.find((c) => c.key === "disk")!;
       const row = makeRow({ fullest: { mount: "/data", pct: 88 } });
       render(<>{diskCol.cell(row)}</>);
       expect(screen.getByText("/data")).toBeInTheDocument();
       expect(screen.queryByText(/\+\d/)).not.toBeInTheDocument();
     });
 
-    // The line is about the mount the figure beside it names, so it is named
-    // after that mount and not after the column: twenty rows of "Filesystem trend"
-    // name twenty different charts identically.
-    it("draws a trend line for the mount it names, and can be enlarged", () => {
-      const diskCol = hostColumns("1h").find((c) => c.header === "Filesystem")!;
+    // A row draws a bar, not the flat line a disk's day is -- and the bar
+    // opens the same chart the line did.
+    it("draws a bar in a row, and opens the mount's chart from it", () => {
+      const diskCol = hostColumns("1h").find((c) => c.key === "disk")!;
       const { container } = render(
         <>
           {diskCol.cell(
             makeRow({
               hostname: "db-02",
-              fullest: {
-                mount: "/var/lib/postgresql",
-                pct: 71,
-                series: [66, 68, 71],
-              },
+              fullest: { mount: "/srv", pct: 71, series: [66, 68, 71] },
             }),
           )}
         </>,
+      );
+      expect(container.querySelector("svg.spark")).toBeNull();
+      expect(
+        screen
+          .getByRole("button", {
+            name: "Enlarge filesystem usage for /srv on db-02",
+          })
+          .querySelector(".usagebar"),
+      ).not.toBeNull();
+    });
+
+    // The line is about the mount the figure beside it names, so it is named
+    // after that mount and not after the column: twenty cards of "Filesystem
+    // trend" name twenty different charts identically.
+    it("draws a card's trend for the mount it names, and can be enlarged", () => {
+      const { container } = render(
+        <DiskCell
+          row={makeRow({
+            hostname: "db-02",
+            fullest: {
+              mount: "/var/lib/postgresql",
+              pct: 71,
+              series: [66, 68, 71],
+            },
+          })}
+          range="1h"
+          layout="card"
+        />,
       );
 
       expect(container.querySelector("svg.spark")).toBeInTheDocument();
@@ -727,7 +718,7 @@ describe("hostColumns", () => {
     // draw. Drawing an empty box would put a chart where "not measured"
     // belongs, so the figure and the mount stand alone.
     it("draws the figure alone when there is no series", () => {
-      const diskCol = hostColumns("1h").find((c) => c.header === "Filesystem")!;
+      const diskCol = hostColumns("1h").find((c) => c.key === "disk")!;
       const { container } = render(
         <>{diskCol.cell(makeRow({ fullest: { mount: "/", pct: 40 } }))}</>,
       );
@@ -758,7 +749,7 @@ describe("hostColumns", () => {
       // mark beside it already says which distribution, and spelling out
       // "Debian GNU/Linux 12 (bookworm)" made the row's longest string out of
       // something it had just drawn.
-      expect(siteLines(container)).toEqual(["Init7 \u00b7 Winterthur", "CH"]);
+      expect(siteLines(container)).toEqual(["Init7 \u00b7 Winterthur, CH"]);
     });
 
     // An OS with no mark of its own leaves the space empty rather than taking
@@ -785,7 +776,7 @@ describe("hostColumns", () => {
       );
 
       expect(container.querySelector(".osicon")).toBeNull();
-      expect(siteLines(container)).toEqual(["Zurich", "CH"]);
+      expect(siteLines(container)).toEqual(["Zurich, CH"]);
     });
   });
 
@@ -850,11 +841,10 @@ describe("hostColumns", () => {
       expect(area.getAttribute("fill")).toBe(STALE_TREND_COLOR);
     });
 
-    // The whole cell is one reading: the silhouette takes the severity of the
-    // value the bar under it prints, ok included. ok is --ok-fill and a host
-    // with no current reading is STALE_TREND_COLOR, so a healthy host still
-    // looks different from an empty one.
-    it("draws the silhouette in the severity of the value under it", () => {
+    // Neutral at any height: the hub has no rule for a busy CPU, and a colour
+    // it never decided is an alarm nothing stands behind. A host with no
+    // current reading still looks different from a healthy one.
+    it("draws the silhouette neutral however busy the host is", () => {
       const cpuCol = hostColumns("1h").find((c) => c.header === "CPU")!;
       const fill = (pct: number) => {
         const { container, unmount } = render(
@@ -875,9 +865,7 @@ describe("hostColumns", () => {
       };
       expect(fill(21)).toBe(SEVERITY_COLOR.ok);
       expect(fill(21)).not.toBe(STALE_TREND_COLOR);
-      expect(fill(76)).toBe("var(--st-warn)");
-      expect(fill(88)).toBe("var(--st-warn)");
-      expect(fill(96)).toBe("var(--st-crit)");
+      expect(fill(96)).toBe(SEVERITY_COLOR.ok);
     });
 
     // The cell drew a shape and no number: "how loaded is that host" was
@@ -972,7 +960,7 @@ describe("hostColumns", () => {
     // pct: 0 -- an empty, healthy, green bar where "never collected"
     // belongs, absent rendered as a fact.
     it("renders neither a meter nor a dash when nothing was collected", () => {
-      const diskCol = hostColumns("1h").find((c) => c.header === "Filesystem")!;
+      const diskCol = hostColumns("1h").find((c) => c.key === "disk")!;
       const { container } = render(
         <>{diskCol.cell(makeRow({ fullest: null }))}</>,
       );
@@ -988,10 +976,8 @@ describe("hostColumns", () => {
     // fullness does not change while a machine is off, so the reading stays
     // too. It comes from the hub's stored gauge now, which no window can
     // empty.
-    it("keeps the figure and the line on a host that is switched off", () => {
-      const diskCol = hostColumns("24h").find(
-        (c) => c.header === "Filesystem",
-      )!;
+    it("keeps the figure and the chart on a host that is switched off", () => {
+      const diskCol = hostColumns("24h").find((c) => c.key === "disk")!;
       const { container } = render(
         <>
           {diskCol.cell(
@@ -1016,16 +1002,14 @@ describe("hostColumns", () => {
       // are what say how long ago it was measured.
       expect(container.querySelector(".fig")?.textContent).toBe("87%");
       expect(container.textContent).toContain("/srv/pool");
-      expect(container.querySelector("svg.spark")).toBeInTheDocument();
+      expect(screen.getByRole("button")).toBeInTheDocument();
     });
 
     // The weekend case: off for longer than the 24 h window is wide, so there
     // is no history to draw. The reading survives regardless, because it does
     // not come from the window.
-    it("draws the reading with no line when the window holds nothing", () => {
-      const diskCol = hostColumns("24h").find(
-        (c) => c.header === "Filesystem",
-      )!;
+    it("draws the reading with no chart to open when the window holds nothing", () => {
+      const diskCol = hostColumns("24h").find((c) => c.key === "disk")!;
       const { container } = render(
         <>
           {diskCol.cell(
@@ -1043,7 +1027,8 @@ describe("hostColumns", () => {
       );
 
       expect(container.querySelector(".fig")?.textContent).toBe("87%");
-      expect(container.querySelector("svg.spark")).not.toBeInTheDocument();
+      expect(container.querySelector(".usagebar")).toBeInTheDocument();
+      expect(screen.queryByRole("button")).toBeNull();
     });
   });
 
@@ -1445,8 +1430,7 @@ describe("hostColumns", () => {
     // TestIntegrationScanFindsASporadicHost. What is left here is the mark --
     // amber, the same one a warning condition draws. The word it used to
     // carry is gone with every other word in this column; what says it now is
-    // the Last seen column ticking past a scrape interval while the row keeps
-    // drawing figures.
+    // the row's age appearing while it keeps drawing figures.
     it("marks a host the hub called sporadic", () => {
       const cols = hostColumns("1h", undefined, () => true);
       const hostCol = cols.find((c) => c.header === "Host")!;
@@ -1497,22 +1481,31 @@ describe("hostColumns", () => {
     });
   });
 
-  // The column the "offline" word was traded for. What it has to get right is
-  // that it answers "since when", which is the question the word could not.
+  // What the row says of a host that is behind. It answers "since when",
+  // which the mark's "offline" cannot.
   describe("last seen", () => {
-    const seen = (row: HostRow, now?: Date): Element => {
+    const seen = (row: HostRow, now?: Date): Element | null => {
       const col = hostColumns("1h", undefined, undefined, now).find(
-        (c) => c.header === "Last seen",
+        (c) => c.header === "Host",
       )!;
       const { container } = render(<>{col.cell(row)}</>);
-      return container.querySelector(".age")!;
+      return container.querySelector(".host-cell-site:not([title])");
     };
 
     it("prints an age against the page's clock, not the wall clock", () => {
       const now = new Date("2026-08-10T14:00:00Z");
       expect(
-        seen(makeRow({ last_seen: "2026-08-10T11:46:00Z" }), now).textContent,
-      ).toBe("2 h 14 m ago");
+        seen(makeRow({ last_seen: "2026-08-10T11:46:00Z" }), now)?.textContent,
+      ).toBe("last seen 2 h 14 m ago");
+    });
+
+    // The page head says how fresh the fleet is; an age that never says
+    // anything else is a column of noise.
+    it("says nothing on a host that missed no scrape", () => {
+      const now = new Date("2026-08-10T14:00:00Z");
+      expect(
+        seen(makeRow({ last_seen: "2026-08-10T13:58:10Z" }), now),
+      ).toBeNull();
     });
 
     // A minute past the threshold and four days dead drew the identical
@@ -1523,50 +1516,30 @@ describe("hostColumns", () => {
       const justOver = seen(
         makeRow({ last_seen: "2026-08-10T13:56:00Z" }),
         now,
-      ).textContent;
+      )?.textContent;
       const longDead = seen(
         makeRow({ last_seen: "2026-08-06T14:00:00Z" }),
         now,
-      ).textContent;
-      expect(justOver).toBe("4 m ago");
-      expect(longDead).toBe("4 d ago");
+      )?.textContent;
+      expect(justOver).toBe("last seen 4 m ago");
+      expect(longDead).toBe("last seen 4 d ago");
     });
 
-    // The WORD, not the absent dash. Four other cells on that row print the
-    // dash for the ordinary reason that there is nothing to draw, so a fifth
-    // one reads as "no value here" rather than as the host's condition -- and
-    // on a never-seen row it is the only thing besides the name's hue that
-    // states that condition at all. Severity may not ride on colour alone.
+    // The WORD, not the absent dash: on a never-seen row it is the only thing
+    // besides the name's hue that states that condition at all.
     it("says never, not a dash, for a host that has never reported", () => {
-      const cell = seen(makeRow({ last_seen: null }));
-      expect(cell.textContent).toBe("never");
-      expect(cell.textContent).not.toBe(ABSENT);
+      expect(seen(makeRow({ last_seen: null }))?.textContent).toBe(
+        "never reported",
+      );
     });
 
     // The exact instant belongs under the pointer -- an age is the scanning
     // reading, a timestamp is the one you take to a log.
     it("carries the exact instant on the title", () => {
       const cell = seen(makeRow({ last_seen: "2026-08-10T11:46:00Z" }));
-      expect(cell.getAttribute("title")).toBe(absolute("2026-08-10T11:46:00Z"));
-    });
-
-    // The instant, the way the container list's Last seen sorts the same
-    // field -- not the raw ISO string, which orders by an offset nothing
-    // guarantees. Null goes to the unknown group, which Table always sorts
-    // last: a host nobody has ever heard from is not the longest-silent host
-    // on the page.
-    it("sorts on the instant, and puts a never-seen host in the unknown group", () => {
-      const col = hostColumns("1h").find((c) => c.header === "Last seen")!;
-      expect(
-        col.sortValue!(makeRow({ last_seen: "2026-08-10T11:46:00Z" })),
-      ).toBe(Date.parse("2026-08-10T11:46:00Z"));
-      // Same instant, written at a different offset: it must sort to the same
-      // place, which sorting the string could not promise.
-      expect(
-        col.sortValue!(makeRow({ last_seen: "2026-08-10T13:46:00+02:00" })),
-      ).toBe(col.sortValue!(makeRow({ last_seen: "2026-08-10T11:46:00Z" })));
-      expect(col.sortValue!(makeRow({ last_seen: null }))).toBeNull();
-      expect(col.sortValue!(makeRow({ last_seen: "not a date" }))).toBeNull();
+      expect(cell?.querySelector("[title]")?.getAttribute("title")).toBe(
+        absolute("2026-08-10T11:46:00Z"),
+      );
     });
   });
   // The cell refuses to print a figure for a host that stopped reporting, so

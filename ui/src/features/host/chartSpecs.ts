@@ -486,13 +486,12 @@ function millis(n: number | null): string {
 }
 
 /**
- * The CPU lead chart: the host's total, judged, and its busiest core.
+ * The CPU lead chart: the host's total and its busiest core.
  *
  * The total is cpu_total off the host family, mean as the line and the
  * bucket's peak as the envelope wherever the tier carries one. Its colour is
- * the reading's severity -- trendColor, the same call the fleet cell and the
- * overview reading make -- so the panel cannot draw a healthy CPU in one ink
- * and the tile beside it in another.
+ * trendColor's, the same ink the fleet cell and the overview lane draw CPU
+ * in.
  *
  * The busiest core is the per-bucket maximum over every core's busy, the
  * reading a mean hides: one core pinned while thirty-one idle averages to 3%.
@@ -512,7 +511,7 @@ export function cpuLeadBands(
       peak !== meanBase(host, "cpu_total") ? griddedValues(host, 0, peak) : [];
     bands.push({
       name: "total",
-      color: trendColor(lastKnown(total)),
+      color: trendColor(lastKnown(total) === null ? null : "ok"),
       values: total,
       ...(envelope.length > 0 ? { band: envelope } : {}),
     });

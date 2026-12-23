@@ -36,6 +36,7 @@ import {
 import { Ledger } from "./Ledger";
 import { PairRows } from "./PairRows";
 import { DriveRows, FilesystemTable, MdArrays } from "./Storage";
+import type { DiskThresholds } from "../../fleet/conditions";
 import type { ArraySyncs } from "../arrays";
 import { resolveSpec } from "./resolveSpec";
 
@@ -76,6 +77,8 @@ export interface GraphsProps {
   filesystems?: readonly Filesystem[] | null;
   /** The host's last_seen, dating each mount's stored gauge. */
   lastSeen?: string | null;
+  /** The hub's disk rule, for the severity of each mount. */
+  diskThresholds?: DiskThresholds | null;
   /** The tab's first answer has not arrived: an empty family is loading,
    * not uncollected. */
   pending?: boolean;
@@ -312,6 +315,8 @@ export function PanelGroups({
               range={sources.range}
               lastSeen={sources.lastSeen}
               fetchFamily={sources.fetchFamily}
+              thresholds={sources.diskThresholds}
+              trend
             />
           </section>
         ) : block.form === "drives" ? (

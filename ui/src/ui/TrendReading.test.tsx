@@ -5,6 +5,7 @@ import {
   READING_CARD_HEIGHT,
   READING_SPARK_HEIGHT,
   READING_SPARK_MAX,
+  READING_SPARK_MIN,
   READING_SPARK_WIDTH,
 } from "./charts/size";
 
@@ -50,7 +51,7 @@ describe("TrendReading", () => {
     expect(sizes.at(-1)?.[1]).toBe(READING_CARD_HEIGHT);
   });
 
-  it("never draws a fluid trend narrower than the fixed one", () => {
+  it("never draws a fluid trend narrower than its floor", () => {
     const widths: number[] = [];
     render(
       <TrendReading
@@ -63,7 +64,7 @@ describe("TrendReading", () => {
       />,
     );
 
-    expect(Math.min(...widths)).toBeGreaterThanOrEqual(READING_SPARK_WIDTH);
+    expect(Math.min(...widths)).toBeGreaterThanOrEqual(READING_SPARK_MIN);
   });
 
   it("never draws a fluid trend longer than the cap, however wide its column", () => {
@@ -84,9 +85,7 @@ describe("TrendReading", () => {
       );
       expect(
         (container.firstElementChild as HTMLElement).style.gridTemplateColumns,
-      ).toBe(
-        `auto minmax(${READING_SPARK_WIDTH}px, ${READING_SPARK_MAX}px) 1fr`,
-      );
+      ).toBe(`auto minmax(${READING_SPARK_MIN}px, ${READING_SPARK_MAX}px) 1fr`);
     } finally {
       spy.mockRestore();
     }
@@ -118,16 +117,15 @@ describe("TrendReading", () => {
 });
 
 describe("Figure", () => {
-  it("rounds, and carries the severity of the value", () => {
+  // Never a severity of its own making: 96% of a CPU is not an alarm until
+  // the hub says so.
+  it("rounds, and carries only the severity it is given", () => {
     const { container, rerender } = render(<Figure pct={95.6} />);
     expect(container.textContent).toBe("96%");
-    expect(container.querySelector(".fig")?.className).toBe("fig st-crit");
-
-    rerender(<Figure pct={71} />);
-    expect(container.querySelector(".fig")?.className).toBe("fig st-warn");
-
-    rerender(<Figure pct={12} />);
     expect(container.querySelector(".fig")?.className).toBe("fig st-ok");
+
+    rerender(<Figure pct={71} severity="critical" />);
+    expect(container.querySelector(".fig")?.className).toBe("fig st-crit");
   });
 
   it("names itself for a screen reader when given a label", () => {

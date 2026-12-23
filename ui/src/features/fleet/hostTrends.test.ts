@@ -281,6 +281,9 @@ describe("hostTrendsFrom", () => {
       // null on this path: the figure came off the window, not the hub's
       // stored gauge, so there is no reading timestamp to date it by.
       asOf: null,
+      // Under the 90% the hub warns from, however little is left.
+      severity: null,
+      thresholds: THRESHOLDS,
     });
   });
 
@@ -377,6 +380,8 @@ describe("hostTrendsFrom", () => {
       // than becoming a climb from zero.
       series: [null, null, 20],
       asOf: null,
+      severity: null,
+      thresholds: THRESHOLDS,
     });
   });
 

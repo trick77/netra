@@ -48,29 +48,19 @@ export const SEVERITY_COLOR: Record<FillSeverity, string> = {
 };
 
 /**
- * The colour a saturation silhouette is drawn in: the severity of
- * what it is reading NOW, from the same 70/95 the bar under it uses.
+ * The colour a reading's silhouette is drawn in: the severity it is given,
+ * or STALE_TREND_COLOR (null) when there is no current reading.
  *
- * ONE colour system in the row, and it means severity. The three cells were
- * --cpu-1, --mem-used and --s6, hues that answered "which column is this" --
- * which the header answers already -- and an amber memory silhouette sat
- * beside an amber warn bar meaning something else entirely.
+ * ONE colour system in the row, and it means severity: silhouette, bar and
+ * figure take the same one. The severity is never worked out from the
+ * percentage here. It used to be, at 70/95, and a host the hub called
+ * healthy then drew amber for 75% memory: colour on a page has to mean the
+ * hub has something to say. CPU and memory have no such rule and are always
+ * neutral.
  *
- * So the whole cell agrees instead. Silhouette, bar and figure take one
- * severity, and a row that is fine is neutral in all three. That was tried
- * once before and reverted to green, because the neutral was also how a
- * cell with no current reading looked, so a healthy row and an empty one
- * read alike. They no longer share an ink: ok is --ok-fill, a reading with
- * no current value is STALE_TREND_COLOR a clear step quieter, a stretch with
- * no reading is a dotted bridge at the line's level (Chart's gapRule), and a
- * silent host carries
- * its severity mark.
- *
- * The CURRENT severity over the whole shape, not a line that changes hue at
- * the point it crossed 70: the cell is a reading of now with its history
- * behind it, and a two-tone line would say "it started filling here", which
- * is not what a threshold means. The fill weight is unchanged
- * (AREA_FILL_OPACITY) -- the shade still says how high the line sits.
+ * The CURRENT severity over the whole shape, not a line that changes hue
+ * where it crossed a threshold: the cell is a reading of now with its
+ * history behind it.
  *
  * STALE_TREND_COLOR when there is no current value to judge: a host that
  * stopped reporting still draws the history it has, and colouring that by a
@@ -85,17 +75,9 @@ export const SEVERITY_COLOR: Record<FillSeverity, string> = {
  * rule (cpuLeadBands in host/chartSpecs.ts calls this). The ENLARGED views
  * keep their stacks' palettes: a dialog is a chart someone opened to read,
  * not a mark scanned down a column, and its stacks name their bands by colour.
- *
- * Lives here rather than in hostColumns because the CONTAINER list uses it
- * too now. Its cells were --s1 blue and --cmem-1 amber whatever they were
- * reading, so a container at 96 %% of its memory limit drew the same amber as
- * one at 4 %% -- the collision this function was written to end, left standing
- * one directory over.
  */
-export function trendColor(pct: number | null): string {
-  return pct === null
-    ? STALE_TREND_COLOR
-    : SEVERITY_COLOR[severityFromPercent(pct)];
+export function trendColor(severity: FillSeverity | null): string {
+  return severity === null ? STALE_TREND_COLOR : SEVERITY_COLOR[severity];
 }
 
 /**
@@ -112,6 +94,11 @@ export const STALE_TREND_COLOR = "var(--ink-3)";
 
 /**
  * Where a percentage falls against the thresholds.
+ *
+ * Only for a percentage of a HARD ceiling: a container's own memory limit, a
+ * kernel limit. Those end in a kill or a refused call and the hub has no
+ * condition for them. A host's CPU, memory and filesystems are never judged
+ * by it (see trendColor).
  *
  * Exported because the container list's row rail has to agree with the meter
  * drawn inside that same row: two readings of one number that disagreed --

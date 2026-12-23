@@ -114,9 +114,9 @@ describe("the CPU lead chart", () => {
     expect(bands[1]!.band).toEqual([60, 100, null]);
   });
 
-  it("colours the total by its severity and the busiest core in ink", () => {
+  it("draws the total neutral and the busiest core in ink", () => {
     const bands = bandsFor(spec, host, { extra: { cpuCore: cores } });
-    expect(bands[0]!.color).toBe(trendColor(30));
+    expect(bands[0]!.color).toBe(trendColor("ok"));
     expect(bands[1]!.color).toBe("var(--ink-3)");
   });
 

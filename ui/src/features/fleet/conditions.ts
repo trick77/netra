@@ -32,7 +32,8 @@ import type { ReactNode } from "react";
 import type { ConditionKindInfo, ConditionRow } from "../../lib/api";
 import type { Severity } from "../../ui/Badge";
 import type { HostTab } from "../host/HostPage";
-import { percent, relative } from "../../lib/format";
+import type { MuteTarget } from "../host/mutes";
+import { bytes, percent, relative } from "../../lib/format";
 import { hostStatus } from "../../lib/host";
 import { mdSyncNote } from "../events/message";
 
@@ -88,6 +89,14 @@ export interface Condition {
   label: string;
   /** What is wrong with THIS host, in its own numbers. */
   what: ReactNode;
+  /** The figure behind the sentence, where it has one: "3.1 GB left". */
+  detail?: string;
+  /**
+   * The alert a mute on this line silences. Absent when the line stands for
+   * several subjects at once: muting the one it happens to name would leave
+   * the others ringing, and the host page lists each on a line of its own.
+   */
+  mute?: MuteTarget;
   /**
    * When this started -- host_conditions.opened_ts, walked once when the
    * condition opened and never re-derived.
@@ -636,6 +645,14 @@ function worstRow(rows: readonly ConditionRow[]): ConditionRow {
 }
 
 /**
+ * "sdc has 15 pending sectors", or "sdc: 104% of rated write endurance used"
+ * for the findings that are not a count of something (conditions/drive.go).
+ */
+export function driveSentence(device: string, text: string): string {
+  return /^\d+ /.test(text) ? `${device} has ${text}` : `${device}: ${text}`;
+}
+
+/**
  * "— not measured since 4 h ago", appended to a stale subject's sentence.
  *
  * Said rather than hidden. The old page dropped a mount whose reading was
@@ -695,6 +712,9 @@ export function hostConditions(
     since: row.opened_ts,
     sinceAtLeast: row.opened_at_least,
     stale: row.stale,
+    ...(byKind.get(row.kind)?.length === 1
+      ? { mute: { kind: row.kind, subject: row.subject, open: true } }
+      : {}),
   });
 
   // Reporting first, because it qualifies everything below it: a host that has
@@ -740,6 +760,13 @@ export function hostConditions(
       // sentences, and repeating three unit names inside every one of them
       // made the column that says HOW MANY unreadable.
       what: `${count} failed ${count === 1 ? "unit" : "units"}`,
+      ...(shown.names.length > 0
+        ? {
+            detail:
+              shown.names.join(", ") +
+              (shown.extra > 0 ? ` and ${shown.extra} more` : ""),
+          }
+        : {}),
       evidence: { type: "units", ...shown },
       // The System tab lists every failed unit, on top, with its state and
       // its restart count -- the names beside this row summarise that list.
@@ -752,8 +779,16 @@ export function hostConditions(
     const detail = fields(disk);
     const pct = num(detail.pct) ?? 0;
     const mount = str(detail.mount) ?? disk.subject;
+    const others = (byKind.get("disk")?.length ?? 1) - 1;
+    const facts = [
+      num(detail.free) === null ? null : `${bytes(num(detail.free))} left`,
+      others > 0
+        ? `and ${others} more filesystem${others === 1 ? "" : "s"}`
+        : null,
+    ].filter((fact) => fact !== null);
     out.push({
       ...common(disk),
+      ...(facts.length > 0 ? { detail: facts.join(", ") } : {}),
       // "was", once this host has stopped reporting. The SEVERITY does not
       // move with the tense, and that is the judgement: a 96 % disk on a
       // machine that is off is still a 96 % disk, and it is worth clearing
@@ -787,8 +822,8 @@ export function hostConditions(
       // along rather than expanding into rows -- see the collapse above.
       what:
         total <= 1
-          ? `${device} — ${text}${staleNote(worst, now)}`
-          : `${device} — ${text} (+${total - 1} more)${staleNote(worst, now)}`,
+          ? `${driveSentence(device, text)}${staleNote(worst, now)}`
+          : `${driveSentence(device, text)} (+${total - 1} more)${staleNote(worst, now)}`,
       // Deliberately none, and the hub does not offer one. SMART attributes
       // are counters with no zero baseline, sampled hourly: the first non-zero
       // reading netra holds is when netra started LOOKING, not when the sector
@@ -860,12 +895,16 @@ export function hostConditions(
     // loses the other two -- the same count the drive row a few lines up
     // carries, for the same reason.
     const more = all.length - 1;
-    const subject = kind === "temperature" ? `${row.subject} ` : "";
+    const subject = {
+      temperature: row.subject,
+      processes: "Process count",
+      load: "Load",
+    }[kind];
 
     out.push({
       ...common(row),
       what:
-        `${subject}${silent !== undefined ? "was" : "is"} ${reading}` +
+        `${subject} ${silent !== undefined ? "was" : "is"} ${reading}` +
         (more > 0 ? ` (+${more} more)` : "") +
         staleNote(row, now),
       // Deliberately none. Evidence's marks are meter, units and reporting: a
@@ -974,7 +1013,7 @@ export function fleetConditions(
     // No onset, like the never-reported case: the hub dates its own silent
     // row from when it raised it, and a page-side guess (the last scrape)
     // would make the same finding's age jump on the poll that hands over to
-    // the hub's row. The Last seen column already says how long ago.
+    // the hub's row. The row's own "last seen" says how long ago.
     if (
       host.last_seen !== null &&
       hostStatus(host, now).severity === "critical" &&
@@ -987,6 +1026,7 @@ export function fleetConditions(
         severity: "critical",
         label: kindLabel(catalogue, "silent"),
         what: "Stopped reporting",
+        mute: { kind: "silent", subject: "", open: false },
         since: null,
         evidence: { type: "reporting" },
         tab: null,

@@ -165,6 +165,33 @@ export function isReporting(
 }
 
 /**
+ * How long ago the hub last heard from a host, in ms, on the clock
+ * hostStatus judges by. Null for a host never seen.
+ */
+export function heardAgoMs(
+  host: Pick<Host, "last_seen" | "received_at">,
+  now: Date = new Date(),
+): number | null {
+  const seen = host.received_at ?? host.last_seen;
+  if (seen === null) return null;
+  const ageMs = now.getTime() - new Date(seen).getTime();
+  return Number.isFinite(ageMs) ? Math.max(0, ageMs) : null;
+}
+
+/**
+ * Whether a host has missed a scrape: its age is then worth saying on its
+ * own row. Two intervals, not one: the page polls once a minute too, so a
+ * healthy host is routinely up to a minute old plus the poll's own age.
+ */
+export function isLagging(
+  host: Pick<Host, "last_seen" | "received_at">,
+  now: Date = new Date(),
+): boolean {
+  const age = heardAgoMs(host, now);
+  return age === null || age > 2 * SCRAPE_INTERVAL_S * 1000;
+}
+
+/**
  * The operating system, as a name rather than as an identifier.
  *
  * os_name is meant to carry the distribution -- every fixture in the repo

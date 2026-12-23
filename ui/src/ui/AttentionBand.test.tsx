@@ -12,26 +12,9 @@ describe("AttentionBand", () => {
     expect(container.querySelector(".attn")).toBeNull();
   });
 
-  // The severity is a heading over its rows, said once. Three critical rows do
-  // not need the word "critical" three times.
-  it("heads each severity once, with its count", () => {
-    render(
-      <AttentionBand
-        now={NOW}
-        rows={[
-          { severity: "critical", what: "one" },
-          { severity: "critical", what: "two" },
-          { severity: "warning", what: "three" },
-        ]}
-      />,
-    );
-
-    expect(screen.getByRole("heading", { name: "Critical 2" })).toBeVisible();
-    expect(screen.getByRole("heading", { name: "Warning 1" })).toBeVisible();
-  });
-
-  // Worst first, whatever order the caller wrote them in.
-  it("puts critical above warning", () => {
+  // Worst first, whatever order the caller wrote them in, and each line says
+  // its own severity: no heading does it for them.
+  it("puts critical above warning, each named by its mark", () => {
     render(
       <AttentionBand
         now={NOW}
@@ -42,8 +25,11 @@ describe("AttentionBand", () => {
       />,
     );
 
-    const headings = screen.getAllByRole("heading");
-    expect(headings[0]!.textContent).toContain("Critical");
+    const [first, second] = screen.getAllByRole("listitem");
+    expect(first).toHaveTextContent("first");
+    expect(within(first!).getByLabelText("critical")).toBeInTheDocument();
+    expect(second).toHaveTextContent("later");
+    expect(within(second!).getByLabelText("warning")).toBeInTheDocument();
   });
 
   // A neutral row is not a thing to act on -- a paused container, a host
@@ -68,16 +54,17 @@ describe("AttentionBand", () => {
             {
               severity: "warning",
               what: "quiet",
+              detail: "3 GB left",
               since: "2026-08-10T13:00:00Z",
             },
           ]}
         />,
       );
-      expect(screen.getByText(/· since 1 h ago/)).toBeInTheDocument();
+      expect(screen.getByText("3 GB left, for 1 h")).toBeInTheDocument();
     });
 
     // A floor is a span, not a moment: the walk could not see past it.
-    it("says over rather than since when the onset is only a floor", () => {
+    it("says over when the onset is only a floor", () => {
       render(
         <AttentionBand
           now={NOW}
@@ -91,7 +78,7 @@ describe("AttentionBand", () => {
           ]}
         />,
       );
-      expect(screen.getByText(/· over 7 d$/)).toBeInTheDocument();
+      expect(screen.getByText("for over 7 d")).toBeInTheDocument();
     });
 
     // Several kinds have no memory of when they became true, and a plausible
@@ -146,10 +133,7 @@ describe("AttentionBand", () => {
 
       // Five rows plus the overflow line.
       expect(screen.getAllByRole("listitem")).toHaveLength(6);
-      // The heading still counts them ALL: capping what is drawn must not
-      // change what is reported.
-      expect(screen.getByRole("heading", { name: "Warning 9" })).toBeVisible();
-      // And the way out is a link, which is exactly what the band this
+      // The way out is a link, which is exactly what the band this
       // replaced was faulted for lacking.
       expect(
         within(screen.getByRole("list")).getByRole("link", {
