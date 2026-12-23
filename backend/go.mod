@@ -20,8 +20,8 @@ require (
 	github.com/jackc/puddle/v2 v2.2.4 // indirect
 	github.com/mattn/go-colorable v0.1.16 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
-	github.com/nicholas-fedor/shoutrrr v0.26.0 // indirect
-	golang.org/x/crypto v0.61.0 // indirect
+	github.com/nicholas-fedor/shoutrrr v0.27.0 // indirect
+	golang.org/x/crypto v0.62.0 // indirect
 	golang.org/x/oauth2 v0.38.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect
