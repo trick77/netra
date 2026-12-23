@@ -1,4 +1,10 @@
-import { Table, type TableProps } from "../../ui/Table";
+import { useState } from "react";
+import {
+  Table,
+  UNSORTED,
+  type SortCycle,
+  type TableProps,
+} from "../../ui/Table";
 import { AlertMute } from "../host/AlertMute";
 import type { Mutes } from "../host/useMutes";
 import { FleetEmptyState } from "./fleetEmptyState";
@@ -67,6 +73,8 @@ export function HostTable({
   findings,
   mutes,
 }: HostTableProps) {
+  // One list in two tables: a click on either header orders both.
+  const sort = useState<SortCycle>(UNSORTED);
   if (rows.length === 0) {
     // An empty <table> renders as a bare header rail, which reads as a
     // loading glitch rather than as "this hub has no hosts yet".
@@ -83,6 +91,7 @@ export function HostTable({
       {flagged.length > 0 && (
         <Table
           className="hosttable flagged"
+          sharedSort={sort}
           columns={hostColumns(
             range,
             severity,
@@ -114,6 +123,7 @@ export function HostTable({
       {healthy.length > 0 && (
         <Table
           className="hosttable"
+          sharedSort={sort}
           columns={hostColumns(
             range,
             severity,

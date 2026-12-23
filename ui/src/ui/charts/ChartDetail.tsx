@@ -1,4 +1,5 @@
 import { useEffect, useEffectEvent, useRef } from "react";
+import { createPortal } from "react-dom";
 import type { OverlaySeries } from "./Overlay";
 import { ChartFigure } from "./ChartFigure";
 import type { ChartMarker } from "./Chart";
@@ -255,10 +256,15 @@ export function ChartDetail({
 
   // The backdrop closes on a click, and the panel stops the click inside
   // itself, so a stray press on what you are reading does not dismiss it.
-  return (
+  //
+  // In the body, not where the chart sits: the trends live in table cells and
+  // lanes, and a rule for those (a line height, a grid for the rows) reached
+  // the dialog's own text and its stats table.
+  return createPortal(
     <div className="cd-back" onClick={onClose}>
       {panel}
-    </div>
+    </div>,
+    document.body,
   );
 }
 

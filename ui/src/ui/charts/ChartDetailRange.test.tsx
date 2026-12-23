@@ -118,7 +118,7 @@ describe("the enlarged view owns its range", () => {
   it("keeps the chart it had when a range fails to load", async () => {
     const fetchSeries = vi.fn().mockRejectedValue(new Error("boom"));
 
-    const { container } = render(
+    render(
       <ChartPanel
         title="CPU"
         series={series}
@@ -133,9 +133,9 @@ describe("the enlarged view owns its range", () => {
     );
 
     expect(await screen.findByText(/could not load that range/i)).toBeVisible();
-    expect(
-      container.querySelectorAll(".cd path[data-line]").length,
-    ).toBeGreaterThan(0);
+    expect(dialog().querySelectorAll("path[data-line]").length).toBeGreaterThan(
+      0,
+    );
   });
 
   // Going back to the page's range shows the page's own chart again, which

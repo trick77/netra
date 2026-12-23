@@ -39,6 +39,25 @@ function marksReadings(item: EventItem): boolean {
   return item.event.severity !== "info" || item.event.type === "package";
 }
 
+/** Which side of its line each label has room on. It runs right up to the
+ * next line, or left where the window ends first; with neither, no label. */
+function placeLabels<T extends { fraction: number }>(
+  markers: readonly T[],
+  width: number,
+): (T & { side: "left" | "right" | null; room: number })[] {
+  // How far the labels so far reach.
+  let taken = 0;
+  return markers.map((marker, i) => {
+    const x = marker.fraction * width;
+    const right = (markers[i + 1]?.fraction ?? 1) * width - x - 8;
+    const left = x - taken - 8;
+    const side =
+      right >= LABEL_MIN_PX ? "right" : left >= LABEL_MIN_PX ? "left" : null;
+    taken = side === "right" ? x + right : x;
+    return { ...marker, side, room: side === "right" ? right : left };
+  });
+}
+
 export function ReadingLanes({
   row,
   range,
@@ -64,6 +83,12 @@ export function ReadingLanes({
 
   const clear = () => (shared === null ? setOwn(null) : shared.clear(id));
   const move = (event: PointerEvent) => {
+    // An enlarged chart is this section's child to React though not on the
+    // page, so its moves arrive here -- and no leave ever does.
+    if (!event.currentTarget.contains(event.target as Node)) {
+      clear();
+      return;
+    }
     const box = layer.current?.getBoundingClientRect();
     if (box === undefined || box.width <= 4) return;
     const fraction = (event.clientX - box.left - 2) / (box.width - 4);
@@ -96,18 +121,7 @@ export function ReadingLanes({
     }),
     width,
   );
-  // A label runs right from its line up to the next one, or left where the
-  // window ends first. `taken` is how far the labels so far reach.
-  let taken = 0;
-  const labelled = markers.map((marker, i) => {
-    const x = marker.fraction * width;
-    const right = (markers[i + 1]?.fraction ?? 1) * width - x - 8;
-    const left = x - taken - 8;
-    const side =
-      right >= LABEL_MIN_PX ? "right" : left >= LABEL_MIN_PX ? "left" : null;
-    taken = side === "right" ? x + right : x;
-    return { ...marker, side, room: side === "right" ? right : left };
-  });
+  const labelled = placeLabels(markers, width);
 
   const shownIndex = indexAt(at, window, buckets);
   const lane = { row, range, layout: "lane" as const, at };
