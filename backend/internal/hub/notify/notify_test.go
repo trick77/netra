@@ -22,6 +22,8 @@ type fakeStore struct {
 	marked []notify.Condition
 	// condErr and eventErr fail the matching read.
 	condErr, eventErr error
+	// markErr and pruneErr fail the matching write.
+	markErr, pruneErr error
 	pruned            int
 	// sinceSeen is the lower bound of the last event read.
 	sinceSeen time.Time
@@ -49,6 +51,9 @@ func (f *fakeStore) PendingConditions(context.Context, time.Time, time.Duration)
 }
 
 func (f *fakeStore) MarkNotified(_ context.Context, items []notify.Condition, _ time.Time) error {
+	if f.markErr != nil {
+		return f.markErr
+	}
 	f.marked = append(f.marked, items...)
 	// Marked conditions are no longer pending, as in the database.
 	left := f.conds[:0:0]
@@ -80,7 +85,7 @@ func (f *fakeStore) CriticalEventsSince(_ context.Context, _, since time.Time) (
 
 func (f *fakeStore) PruneMutes(context.Context, time.Time) error {
 	f.pruned++
-	return nil
+	return f.pruneErr
 }
 
 type sent struct{ title, body string }
@@ -316,6 +321,27 @@ func TestFailuresAreLoggedOncePerOutage(t *testing.T) {
 	}
 	if len(st.records) != 5 || st.records[4].n.Outcome != notify.Failed {
 		t.Fatalf("records = %+v, want the failure after the pause recorded", st.records)
+	}
+}
+
+// Neither a failed prune nor a failed mark stops the message; an unmarked
+// condition is sent again, since a duplicate beats a silence.
+func TestFailedBookkeepingStillSends(t *testing.T) {
+	now := t0
+	st := &fakeStore{
+		conds:    []notify.Condition{disk(1, 1, notify.Opened)},
+		markErr:  errors.New("db gone"),
+		pruneErr: errors.New("db gone"),
+	}
+	snd := &fakeSender{}
+	n := newNotifier(st, snd, &now)
+	for range 2 {
+		if err := n.Once(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(snd.sent) != 2 {
+		t.Errorf("sent %d, want the unmarked condition sent again", len(snd.sent))
 	}
 }
 
