@@ -1,7 +1,10 @@
 package store_test
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -49,6 +52,39 @@ func seedHostCurrent(ctx context.Context, t *testing.T, s *store.Store, host int
 }
 
 const gib = int64(1024) * 1024 * 1024
+
+// A step that cannot read its tables costs its own kinds and says so; it must
+// not fail the scan, and its kinds must not count as evaluated.
+func TestIntegrationFailedScanStepsAreLoggedNotEvaluated(t *testing.T) {
+	ctx, s := condCtx(t)
+	for _, table := range []string{"filesystems", "systemd_units", "host_samples", "devices", "stuck_tasks", "sensors"} {
+		if _, err := s.Pool().Exec(ctx, "ALTER TABLE "+table+" RENAME TO "+table+"_gone"); err != nil {
+			t.Fatalf("rename %s: %v", table, err)
+		}
+	}
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	scan, err := s.ScanConditions(ctx, time.Now(), nil, hubUp)
+	if err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+	for _, kind := range []string{
+		conditions.KindDisk, conditions.KindFailedUnits, conditions.KindSporadic, conditions.KindDrive,
+		conditions.KindStuckTasks, conditions.KindTemperature, conditions.KindProcesses, conditions.KindLoad,
+	} {
+		if scan.Evaluated[kind] {
+			t.Errorf("%v counts as evaluated after its scan failed", kind)
+		}
+	}
+	for _, step := range []string{"filesystems", "units", "reporting", "drives", "stuck tasks", "sensors", "host gauges"} {
+		if !strings.Contains(buf.String(), `"area":"condition scan","step":"`+step+`"`) {
+			t.Errorf("no log line for step %q in:\n%s", step, buf.String())
+		}
+	}
+}
 
 // The onset is WALKED back to the sample the mount crossed on, not taken from
 // the newest reading.

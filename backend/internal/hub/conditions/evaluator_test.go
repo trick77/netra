@@ -229,6 +229,19 @@ func TestAFailedScanStopsThePass(t *testing.T) {
 	}
 }
 
+// A failed fold costs the averages one tick of freshness, not the pass.
+func TestAFailedFoldDoesNotStopThePass(t *testing.T) {
+	store := &fakeStore{foldErr: errors.New("connection refused")}
+	e := conditions.New(store, time.Now().Add(-time.Hour))
+
+	if err := e.Once(context.Background()); err != nil {
+		t.Fatalf("Once: %v", err)
+	}
+	if store.passCount() != 1 {
+		t.Fatalf("scans = %d, want 1", store.passCount())
+	}
+}
+
 // The loop ticks, and keeps ticking through a failure.
 //
 // A pass that errors is one missed evaluation and the next is a tick away.
