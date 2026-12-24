@@ -184,8 +184,8 @@ type Sensors struct {
 // wedgeTracker holds the backoff state of the paths whose deadlined read did
 // not return in time. Sensors and Filesystems each keep one.
 type wedgeTracker struct {
-	// noun and key name a path in the log: "hwmon path" and "path", say.
-	noun, key string
+	// area and key name a path in the log: "sensors" and "file", say.
+	area, key string
 
 	paths map[string]*wedgedPath
 
@@ -217,7 +217,7 @@ const wedgedBackoffShifts = 10
 func NewSensors(sysRoot string, readTimeout time.Duration) *Sensors {
 	return &Sensors{
 		sysRoot: sysRoot, readTimeout: readTimeout,
-		wedged: wedgeTracker{noun: "hwmon path", key: "path"},
+		wedged: wedgeTracker{area: "sensors", key: "file"},
 	}
 }
 
@@ -560,7 +560,7 @@ func wedgeDeadlined[T any](ctx context.Context, w *wedgeTracker, timeout time.Du
 	// rebind, so Capabilities() reported "degraded" for the life of the agent
 	// with no sensor actually failing.
 	if w.paths[path] != nil {
-		slog.Info(w.noun+" recovered", w.key, path)
+		slog.Info("path recovered", "area", w.area, w.key, path)
 		delete(w.paths, path)
 	}
 	return v, err
@@ -583,7 +583,7 @@ func (w *wedgeTracker) mark(path string, timeout time.Duration) {
 	backoff := uint64(1) << min(p.failures-1, wedgedBackoffShifts)
 	p.retryAt = w.scrapes + backoff
 
-	slog.Warn(w.noun+" timed out; backing off", w.key, path,
+	slog.Warn("path timed out; backing off", "area", w.area, w.key, path,
 		"timeout", timeout, "failures", p.failures, "skipping_scrapes", backoff)
 }
 

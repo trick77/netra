@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	netrav1 "github.com/trick77/netra/internal/shared/gen/netra/v1"
 )
 
@@ -482,10 +484,10 @@ func (c *Containers) Collect(ctx context.Context) (*Result, error) {
 	switch {
 	case missing && !wasAbsent:
 		slog.Warn("docker socket not mounted; containers will be reported under their raw cgroup id, with no name and no compose labels",
-			"err", listErr)
+			logging.Err(listErr))
 	case silent && !wasSilent:
 		slog.Warn("docker socket is mounted but named no containers; the cgroup scopes it should have named are NOT being reported until it answers again",
-			"scopes", len(cur), "err", listErr)
+			"scopes", len(cur), logging.Err(listErr))
 	case listErr == nil && !missing && !silent && (wasAbsent || wasSilent):
 		// listErr, not just !silent: a host whose last container exits DURING
 		// an outage has nothing left for the socket to have named, so `silent`
@@ -1357,7 +1359,7 @@ func (c *Containers) cappedLabels(id string, labels map[string]string) map[strin
 	}
 	c.labelsCapped[id] = true
 	slog.Warn("container labels exceed the per-container budget; reporting a subset",
-		"container", id, "kept", len(out), "dropped", dropped)
+		"container_id", id, "kept", len(out), "dropped", dropped)
 	return out
 }
 

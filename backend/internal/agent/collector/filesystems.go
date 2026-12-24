@@ -105,7 +105,7 @@ func NewFilesystems(procRoot string, fsMounts map[string]string, statfs StatfsFu
 		fsMounts:      fsMounts,
 		statfs:        statfs,
 		statfsTimeout: statfsTimeout,
-		wedged:        wedgeTracker{noun: "mountpoint", key: "mountpoint"},
+		wedged:        wedgeTracker{area: "filesystems", key: "mountpoint"},
 	}
 }
 

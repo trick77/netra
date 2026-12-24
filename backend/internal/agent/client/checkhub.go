@@ -5,6 +5,8 @@ import (
 	"errors"
 	"log/slog"
 
+	"github.com/trick77/ship/kit/logging"
+
 	netrav1 "github.com/trick77/netra/internal/shared/gen/netra/v1"
 )
 
@@ -39,7 +41,7 @@ func (c *Client) CheckHub(ctx context.Context) {
 
 	switch {
 	case err == nil:
-		slog.Info("hub reachable and token accepted", "hub", c.cfg.HubURL)
+		slog.Info("hub reachable and token accepted", "url", c.cfg.HubURL)
 		// The hub asks for metadata when its stored hash does not match the one
 		// this check carried, and that answer is as valid here as on any other
 		// post. Honouring it means the FIRST real batch carries the block
@@ -57,13 +59,13 @@ func (c *Client) CheckHub(ctx context.Context) {
 		// The agent keeps running and keeps buffering, but every sample it
 		// takes meanwhile is destined for a hub that will refuse it.
 		slog.Error("hub rejected the agent token; check AGENT_TOKEN and that this host still exists",
-			"hub", c.cfg.HubURL, "err", err)
+			"url", c.cfg.HubURL, logging.Err(err))
 
 	default:
 		// Everything else: DNS, TLS, connection refused, and the 404 that a
 		// misrouted reverse proxy returns -- which is indistinguishable from a
 		// healthy agent until something posts.
 		slog.Warn("hub did not accept the startup check; samples will buffer and retry",
-			"hub", c.cfg.HubURL, "err", err)
+			"url", c.cfg.HubURL, logging.Err(err))
 	}
 }
