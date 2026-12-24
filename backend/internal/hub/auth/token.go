@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -83,7 +85,7 @@ func (a *Authenticator) Authenticate(ctx context.Context, bearer string) (int32,
 	// presented a valid token, so this logs and carries on.
 	if _, err := a.pool.Exec(ctx,
 		`UPDATE tokens SET last_used_at = now() WHERE token_hash = $1`, want); err != nil {
-		slog.Warn("could not update token last_used_at", "err", err)
+		slog.Warn("could not update token last_used_at", logging.Err(err))
 	}
 
 	return hostID, nil

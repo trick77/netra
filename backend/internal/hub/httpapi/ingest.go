@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/trick77/ship/kit/httpx"
+	"github.com/trick77/ship/kit/logging"
 
 	"google.golang.org/protobuf/proto"
 
@@ -138,7 +139,7 @@ func (h *IngestHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	logDropped(hostID, "host sample", dropped)
 
 	if _, err := h.store.InsertHostSamples(ctx, hostID, samples); err != nil {
-		slog.ErrorContext(ctx, "insert host samples", "host_id", hostID, "err", err)
+		slog.ErrorContext(ctx, "insert host samples", "host_id", hostID, logging.Err(err))
 		writeProtoStatus(w, r, http.StatusServiceUnavailable, &netrav1.IngestResponse{
 			RetryAfterS: uint32(storageFailureRetryAfter.Seconds()),
 		})
@@ -182,12 +183,12 @@ func (h *IngestHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		nets, _ := filterByTs(req.GetNet(), time.Now().Add(maxPlausibleFuture))
 		rx, tx := latestNetTotals(nets)
 		if err := h.store.UpsertHostCurrent(ctx, hostID, s, rx, tx); err != nil {
-			slog.ErrorContext(ctx, "upsert host_current", "host_id", hostID, "err", err)
+			slog.ErrorContext(ctx, "upsert host_current", "host_id", hostID, logging.Err(err))
 		}
 	}
 
 	if err := h.storeFamilies(ctx, hostID, &req); err != nil {
-		slog.ErrorContext(ctx, "insert per-entity families", "host_id", hostID, "err", err)
+		slog.ErrorContext(ctx, "insert per-entity families", "host_id", hostID, logging.Err(err))
 		writeProtoStatus(w, r, http.StatusServiceUnavailable, &netrav1.IngestResponse{
 			RetryAfterS: uint32(storageFailureRetryAfter.Seconds()),
 		})
@@ -201,7 +202,7 @@ func (h *IngestHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// agent-health problems they exist to expose. Asking for a retry is cheap
 	// because host_samples dedupes the replay.
 	if _, err := h.store.InsertAgentSamples(ctx, hostID, samples); err != nil {
-		slog.ErrorContext(ctx, "insert agent samples", "host_id", hostID, "err", err)
+		slog.ErrorContext(ctx, "insert agent samples", "host_id", hostID, logging.Err(err))
 		writeProtoStatus(w, r, http.StatusServiceUnavailable, &netrav1.IngestResponse{
 			RetryAfterS: uint32(storageFailureRetryAfter.Seconds()),
 		})
@@ -211,7 +212,7 @@ func (h *IngestHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Same treatment, same reasoning: primary rows on the host samples' own
 	// natural key, deduped on replay, so a retry costs one repeated POST.
 	if _, err := h.store.InsertHostSnmpSamples(ctx, hostID, samples); err != nil {
-		slog.ErrorContext(ctx, "insert host snmp samples", "host_id", hostID, "err", err)
+		slog.ErrorContext(ctx, "insert host snmp samples", "host_id", hostID, logging.Err(err))
 		writeProtoStatus(w, r, http.StatusServiceUnavailable, &netrav1.IngestResponse{
 			RetryAfterS: uint32(storageFailureRetryAfter.Seconds()),
 		})
@@ -220,7 +221,7 @@ func (h *IngestHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// And the third host-level table, on the same terms.
 	if _, err := h.store.InsertHostProtoSamples(ctx, hostID, samples); err != nil {
-		slog.ErrorContext(ctx, "insert host proto samples", "host_id", hostID, "err", err)
+		slog.ErrorContext(ctx, "insert host proto samples", "host_id", hostID, logging.Err(err))
 		writeProtoStatus(w, r, http.StatusServiceUnavailable, &netrav1.IngestResponse{
 			RetryAfterS: uint32(storageFailureRetryAfter.Seconds()),
 		})
@@ -229,7 +230,7 @@ func (h *IngestHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	requestMetadata, err := h.reconcileMetadata(ctx, hostID, &req, storedHash)
 	if err != nil {
-		slog.ErrorContext(ctx, "reconcile metadata", "host_id", hostID, "err", err)
+		slog.ErrorContext(ctx, "reconcile metadata", "host_id", hostID, logging.Err(err))
 		writeProtoStatus(w, r, http.StatusServiceUnavailable, &netrav1.IngestResponse{
 			RetryAfterS: uint32(storageFailureRetryAfter.Seconds()),
 		})
@@ -285,7 +286,7 @@ func (h *IngestHandler) rejectOldAgent(w http.ResponseWriter, r *http.Request, h
 	ctx := r.Context()
 	storedHash, storedVersion, err := h.store.IngestIdentity(ctx, hostID)
 	if err != nil {
-		slog.ErrorContext(ctx, "read ingest identity", "host_id", hostID, "err", err)
+		slog.ErrorContext(ctx, "read ingest identity", "host_id", hostID, logging.Err(err))
 		writeProtoStatus(w, r, http.StatusServiceUnavailable, &netrav1.IngestResponse{
 			RetryAfterS: uint32(storageFailureRetryAfter.Seconds()),
 		})
@@ -314,7 +315,7 @@ func (h *IngestHandler) rejectOldAgent(w http.ResponseWriter, r *http.Request, h
 	// means the next hash-only POST is judged on this version directly.
 	if fromBlock {
 		if err := h.store.SaveMetadata(ctx, hostID, req.GetMetadataHash(), req.GetMetadata()); err != nil {
-			slog.ErrorContext(ctx, "save metadata for rejected agent", "host_id", hostID, "err", err)
+			slog.ErrorContext(ctx, "save metadata for rejected agent", "host_id", hostID, logging.Err(err))
 		}
 	}
 

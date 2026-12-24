@@ -4,6 +4,8 @@ import (
 	"context"
 	"log/slog"
 	"time"
+
+	"github.com/trick77/ship/kit/logging"
 )
 
 // Interval is how often the evaluator looks.
@@ -129,7 +131,7 @@ func (e *Evaluator) Run(ctx context.Context) {
 				// evaluation, and the next is a minute away. Stopping the loop
 				// would mean a transient database error silently ends
 				// condition tracking for the life of the process.
-				slog.Error("condition evaluation failed", "err", err)
+				slog.Error("evaluation failed", "area", "conditions", logging.Err(err))
 			}
 		}
 	}
@@ -157,7 +159,7 @@ func (e *Evaluator) Once(ctx context.Context) error {
 	// deviation kinds one tick of freshness, and the five kinds that owe the
 	// moving average nothing should not lose a whole pass over it.
 	if err := e.store.FoldSamples(ctx); err != nil {
-		slog.Error("condition evaluation: fold samples", "err", err)
+		slog.Error("fold samples failed", "area", "conditions", logging.Err(err))
 	}
 
 	scan, err := e.store.ScanConditions(ctx, now, openKeys, e.startedAt)

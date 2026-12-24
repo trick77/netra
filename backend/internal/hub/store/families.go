@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
@@ -134,12 +136,12 @@ func quarantine(ctx context.Context, db batchExecer, batch *pgx.Batch, what stri
 		// rows" here would send an operator looking for data loss that did
 		// not happen.
 		slog.Warn("a batch failed but every row stored individually",
-			"family", what, "kept", inserted, "err", cause)
+			"family", what, "kept", inserted, logging.Err(cause))
 		return inserted, nil
 	}
 
 	slog.Warn("dropped rows Postgres refused to store",
-		"family", what, "dropped", dropped, "kept", inserted, "err", cause)
+		"family", what, "dropped", dropped, "kept", inserted, logging.Err(cause))
 	return inserted, nil
 }
 
@@ -157,7 +159,7 @@ func (s *Store) resolveOne(ctx context.Context, dimension, key, stmt string, arg
 	if err := s.pool.QueryRow(ctx, stmt, args...).Scan(&id); err != nil {
 		if poisonRow(err) {
 			slog.Warn("dropped a dimension row Postgres refused to store",
-				"dimension", dimension, "key", key, "err", err)
+				"dimension", dimension, "key", key, logging.Err(err))
 			return 0, false, nil
 		}
 		return 0, false, fmt.Errorf("resolve %s %s: %w", dimension, key, err)
@@ -753,7 +755,7 @@ func (s *Store) upsertContainerWithRestarts(
 		// container must not cost every other container on the host.
 		if poisonRow(err) {
 			slog.Warn("dropped a dimension row Postgres refused to store",
-				"dimension", "container", "key", key, "err", err)
+				"dimension", "container", "key", key, logging.Err(err))
 			return 0, false, nil
 		}
 		return 0, false, fmt.Errorf("read container %s: %w", key, err)
@@ -766,7 +768,7 @@ func (s *Store) upsertContainerWithRestarts(
 	if err := tx.QueryRow(ctx, stmt, args...).Scan(&id); err != nil {
 		if poisonRow(err) {
 			slog.Warn("dropped a dimension row Postgres refused to store",
-				"dimension", "container", "key", key, "err", err)
+				"dimension", "container", "key", key, logging.Err(err))
 			return 0, false, nil
 		}
 		return 0, false, fmt.Errorf("resolve container %s: %w", key, err)
@@ -806,7 +808,7 @@ func (s *Store) upsertContainerWithRestarts(
 			}
 			if poisonRow(err) {
 				slog.Warn("dropped a restart event Postgres refused to store",
-					"key", key, "type", ev.Type, "err", err)
+					"key", key, "type", ev.Type, logging.Err(err))
 				continue
 			}
 			return 0, false, fmt.Errorf("insert restart event for %s: %w", key, err)
@@ -1213,7 +1215,7 @@ func (s *Store) UpsertHostAddresses(ctx context.Context, hostID int32, rows []*n
 		// let the next scrape -- which will carry the same set minus whatever
 		// the quarantine dropped -- do it.
 		slog.Warn("skipped the address prune: the keep set carries a value Postgres refuses",
-			"host_id", hostID, "err", err)
+			"host_id", hostID, logging.Err(err))
 	}
 
 	return n, nil
@@ -1363,7 +1365,7 @@ func (s *Store) UpsertHostPackages(ctx context.Context, hostID int32, rows []*ne
 		}
 		// Same trade as the address prune: a stale row beats a wedged agent.
 		slog.Warn("skipped the package prune: the keep set carries a value Postgres refuses",
-			"host_id", hostID, "err", err)
+			"host_id", hostID, logging.Err(err))
 	}
 
 	return n, nil
@@ -1557,7 +1559,7 @@ func labelsJSON(labels *netrav1.ContainerLabels) any {
 	}
 	encoded, err := json.Marshal(values)
 	if err != nil {
-		slog.Warn("container labels could not be encoded; storing none", "err", err)
+		slog.Warn("container labels could not be encoded; storing none", logging.Err(err))
 		return nil
 	}
 	return encoded
@@ -1746,7 +1748,7 @@ func (s *Store) ApplySystemdSnapshot(ctx context.Context, hostID int32, snap *ne
 			// Skip this round and let the next snapshot -- five minutes away
 			// -- do it.
 			slog.Warn("skipped the systemd unit prune: the keep set carries a value Postgres refuses",
-				"host_id", hostID, "err", err)
+				"host_id", hostID, logging.Err(err))
 		} else if err := prune.Commit(ctx); err != nil {
 			return 0, fmt.Errorf("commit systemd unit prune: %w", err)
 		}

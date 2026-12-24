@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/netra/internal/hub/conditions"
 	"github.com/trick77/netra/internal/hub/systemdstate"
 )
@@ -43,37 +45,37 @@ func (s *Store) ScanConditions(ctx context.Context, now time.Time,
 	// The rest are independent. One failing costs its own kind and nothing
 	// else, which is why each is logged and swallowed rather than returned.
 	if err := s.scanFilesystems(ctx, &scan, open); err != nil {
-		slog.Error("condition scan: filesystems", "err", err)
+		logScanFailed("filesystems", err)
 	} else {
 		scan.Evaluated[conditions.KindDisk] = true
 	}
 
 	if err := s.scanUnits(ctx, &scan); err != nil {
-		slog.Error("condition scan: units", "err", err)
+		logScanFailed("units", err)
 	} else {
 		scan.Evaluated[conditions.KindFailedUnits] = true
 	}
 
 	if err := s.scanReporting(ctx, &scan, now, since); err != nil {
-		slog.Error("condition scan: reporting", "err", err)
+		logScanFailed("reporting", err)
 	} else {
 		scan.Evaluated[conditions.KindSporadic] = true
 	}
 
 	if err := s.scanDrives(ctx, &scan); err != nil {
-		slog.Error("condition scan: drives", "err", err)
+		logScanFailed("drives", err)
 	} else {
 		scan.Evaluated[conditions.KindDrive] = true
 	}
 
 	if err := s.scanStuckTasks(ctx, &scan); err != nil {
-		slog.Error("condition scan: stuck tasks", "err", err)
+		logScanFailed("stuck tasks", err)
 	} else {
 		scan.Evaluated[conditions.KindStuckTasks] = true
 	}
 
 	if err := s.scanSensors(ctx, &scan, open); err != nil {
-		slog.Error("condition scan: sensors", "err", err)
+		logScanFailed("sensors", err)
 	} else {
 		scan.Evaluated[conditions.KindTemperature] = true
 	}
@@ -83,13 +85,17 @@ func (s *Store) ScanConditions(ctx context.Context, now time.Time,
 	// load average with it, and claiming one was looked at would let Diff
 	// resolve conditions nobody judged.
 	if err := s.scanHostGauges(ctx, &scan, open); err != nil {
-		slog.Error("condition scan: host gauges", "err", err)
+		logScanFailed("host gauges", err)
 	} else {
 		scan.Evaluated[conditions.KindProcesses] = true
 		scan.Evaluated[conditions.KindLoad] = true
 	}
 
 	return scan, nil
+}
+
+func logScanFailed(step string, err error) {
+	slog.Error("scan failed", "area", "condition scan", "step", step, logging.Err(err))
 }
 
 // scanHosts fills Reporting, and raises the silent condition.
@@ -326,8 +332,8 @@ func (s *Store) scanFilesystems(ctx context.Context, scan *conditions.Scan, open
 			// Diff leaves an already-open condition alone and does not count a
 			// miss against it, so nothing resolves on the strength of a failed
 			// query, and the mount is walked properly on the next tick.
-			slog.Error("condition scan: disk onset",
-				"host_id", w.key.HostID, "subject", w.key.Subject, "err", err)
+			slog.Error("disk onset failed", "area", "condition scan",
+				"host_id", w.key.HostID, "subject", w.key.Subject, logging.Err(err))
 			delete(scan.Bad, w.key)
 			delete(scan.Seen, w.key)
 			scan.Unjudged[w.key] = true

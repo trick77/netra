@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/jackc/pgx/v5"
 
 	netrav1 "github.com/trick77/netra/internal/shared/gen/netra/v1"
@@ -599,7 +601,7 @@ func capabilitiesJSON(caps map[string]string) any {
 	if err != nil {
 		// A map[string]string cannot fail to marshal. Writing the empty
 		// object is still better than failing the whole metadata save.
-		slog.Warn("marshal capabilities", "err", err)
+		slog.Warn("marshal capabilities", logging.Err(err))
 		return empty
 	}
 	return raw

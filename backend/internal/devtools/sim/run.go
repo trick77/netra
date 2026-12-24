@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"google.golang.org/protobuf/proto"
 
 	netrav1 "github.com/trick77/netra/internal/shared/gen/netra/v1"
@@ -135,7 +137,7 @@ func provision(ctx context.Context, hub *Hub, profiles []*Profile, cfg Config, f
 			if !wanted[h.Hostname] {
 				continue
 			}
-			log.Info("deleting simulated host and all of its history", "hostname", h.Hostname, "id", h.ID)
+			log.Info("deleting simulated host and all of its history", "host", h.Hostname, "host_id", h.ID)
 			if err := hub.DeleteHost(ctx, h.ID, h.Hostname); err != nil {
 				return nil, err
 			}
@@ -162,7 +164,7 @@ func provision(ctx context.Context, hub *Hub, profiles []*Profile, cfg Config, f
 		// Where the host is rides its metadata now, the way a real agent
 		// reports it -- see Profile.Metadata, which has always carried
 		// Location/Provider/Facility even while the hub discarded them.
-		log.Info("simulating host", "hostname", p.Hostname, "id", id,
+		log.Info("simulating host", "host", p.Hostname, "host_id", id,
 			"location", p.Location)
 	}
 	return hosts, nil
@@ -200,7 +202,7 @@ func backfill(ctx context.Context, hub *Hub, hosts []*host, cfg Config, from, to
 		}
 		scrapes++
 		if scrapes%2000 == 0 {
-			log.Info("backfilling", "at", ts.Format(time.RFC3339), "remaining", to.Sub(ts).Round(time.Hour).String())
+			log.Info("backfilling", "at", ts.Format(time.RFC3339), "remaining", to.Sub(ts).Round(time.Hour))
 		}
 	}
 
@@ -209,7 +211,7 @@ func backfill(ctx context.Context, hub *Hub, hosts []*host, cfg Config, from, to
 			return err
 		}
 	}
-	log.Info("backfill complete", "scrapes", scrapes, "took", time.Since(started).Round(time.Second).String())
+	log.Info("backfill complete", "scrapes", scrapes, "took", time.Since(started).Round(time.Second))
 	return nil
 }
 
@@ -232,7 +234,7 @@ func checkpoint(ctx context.Context, hub *Hub, hosts []*host, cfg Config, seg wi
 // live keeps posting one scrape per host per minute, which is what the fleet
 // looks like from the hub's point of view once the history is in place.
 func live(ctx context.Context, hub *Hub, hosts []*host, cfg Config, log *slog.Logger) error {
-	log.Info("live mode: posting one scrape per host every 60s")
+	log.Info("live mode: posting one scrape per host and interval", "interval", time.Minute)
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 
@@ -246,7 +248,7 @@ func live(ctx context.Context, hub *Hub, hosts []*host, cfg Config, log *slog.Lo
 				// simulator has no ring buffer to replay from, so the gap is
 				// simply a gap -- which is itself a useful thing to have in
 				// the data.
-				log.Warn("live post failed", "hostname", h.profile.Hostname, "err", err)
+				log.Warn("live post failed", "host", h.profile.Hostname, logging.Err(err))
 			}
 		}
 

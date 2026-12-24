@@ -27,6 +27,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
 	tknotify "github.com/trick77/toolkit/notify"
 )
 
@@ -161,7 +162,7 @@ func (n *Notifier) Run(ctx context.Context) {
 			if err := n.Once(ctx); err != nil {
 				// Logged and continued, as the evaluator does: the next tick
 				// is a minute away and retries whatever is still pending.
-				slog.Error("notify failed", "err", err)
+				slog.Error("notification pass failed", "area", "notify", logging.Err(err))
 			}
 		}
 	}
@@ -222,7 +223,7 @@ func (n *Notifier) Once(ctx context.Context) error {
 	now := n.now()
 
 	if err := n.store.PruneMutes(ctx, now); err != nil {
-		slog.Error("notify: prune mutes", "err", err)
+		slog.Error("prune mutes failed", "area", "notify", logging.Err(err))
 	}
 
 	var errs []error
@@ -325,11 +326,11 @@ func (n *Notifier) send(batches []*hostBatch, now time.Time) {
 			case err == nil:
 				b.sent, b.outcome = true, Delivered
 			case sendErr != nil && sendErr.Partial:
-				slog.Warn("notify: send", "host", b.hostname, "err", err)
+				slog.Warn("send failed on some channels", "area", "notify", "host", b.hostname, logging.Err(err))
 				b.sent, b.outcome = true, Partial
 			default:
 				// Everything stays pending for the next tick.
-				slog.Error("notify: send", "host", b.hostname, "err", err)
+				slog.Error("send failed", "area", "notify", "host", b.hostname, logging.Err(err))
 				b.outcome = Failed
 			}
 		}()
@@ -348,7 +349,7 @@ func (n *Notifier) record(ctx context.Context, b *hostBatch, now time.Time) {
 		if err := n.store.MarkNotified(ctx, marked, now); err != nil {
 			// The message went out and the mark did not stick, so the next
 			// tick repeats it. Rare, and a duplicate beats a silence.
-			slog.Error("notify: mark notified", "host", b.hostname, "err", err)
+			slog.Error("mark notified failed", "area", "notify", "host", b.hostname, logging.Err(err))
 		}
 	}
 	for _, e := range b.events {
@@ -380,7 +381,7 @@ func (n *Notifier) logMessage(ctx context.Context, b *hostBatch, now time.Time) 
 	}
 	rec := notification(alerts, b.outcome, b.failed)
 	if err := n.store.RecordNotification(ctx, b.hostID, now, severity, rec); err != nil {
-		slog.Error("notify: record message", "host", b.hostname, "err", err)
+		slog.Error("record message failed", "area", "notify", "host", b.hostname, logging.Err(err))
 	}
 }
 

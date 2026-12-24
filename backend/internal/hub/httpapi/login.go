@@ -12,6 +12,7 @@ import (
 
 	kitauth "github.com/trick77/ship/kit/auth"
 	"github.com/trick77/ship/kit/httpx"
+	"github.com/trick77/ship/kit/logging"
 	"github.com/trick77/ship/kit/secret"
 
 	"github.com/trick77/netra/internal/hub/config"
@@ -120,12 +121,12 @@ func (h *loginHandler) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		err = h.sessions.Issue(w, claims)
 	}
 	if err != nil {
-		slog.Warn("login: oidc callback", "err", err)
+		slog.Warn("OIDC callback failed", "area", "login", logging.Err(err))
 		h.fail(w, r, http.StatusUnauthorized, "Sign-in did not complete.")
 		return
 	}
 
-	slog.Info("login: oidc sign-in", "user", claims.Username(), "subject", claims.Subject)
+	slog.Info("OIDC sign-in", "area", "login", "user", claims.Username(), "oidc_subject", claims.Subject)
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
@@ -190,6 +191,6 @@ func (h *loginHandler) render(w http.ResponseWriter, r *http.Request, status int
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	if _, err := buf.WriteTo(w); err != nil {
-		slog.ErrorContext(r.Context(), "login: write response", "err", err)
+		slog.ErrorContext(r.Context(), "write response failed", "area", "login", logging.Err(err))
 	}
 }

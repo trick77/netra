@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
 	"github.com/trick77/ship/kit/run"
 
 	"google.golang.org/protobuf/proto"
@@ -76,7 +77,7 @@ func (h *Hub) EnsureHost(ctx context.Context, hostname string) (int32, string, e
 		// against this hub starts getting 401s from here on.
 		slog.Warn("rotating the token of an existing simulated host; "+
 			"any netra-sim --live already running against this hub will lose its credential",
-			"hostname", hostname, "id", existing.ID)
+			"host", hostname, "host_id", existing.ID)
 		token, err := h.RotateToken(ctx, existing.ID)
 		if err != nil {
 			return 0, "", err
@@ -172,7 +173,7 @@ func (h *Hub) Ingest(ctx context.Context, token string, req *netrav1.IngestReque
 	for attempt := range ingestAttempts {
 		if attempt > 0 {
 			wait := retryAfter(lastErr)
-			slog.Warn("ingest failed, retrying", "attempt", attempt, "in", wait.String(), "err", lastErr)
+			slog.Warn("ingest failed, retrying", "attempt", attempt, "wait", wait, logging.Err(lastErr))
 			if !run.Sleep(ctx, wait) {
 				return nil, ctx.Err()
 			}
