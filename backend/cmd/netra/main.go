@@ -47,16 +47,27 @@ func main() {
 		slog.Error("fatal", logging.Err(err))
 		os.Exit(1)
 	}
+	slog.Info("stopped")
+}
+
+func setupLogging(level string) error {
+	_, err := logging.Setup(logging.Options{
+		Level: level, LevelVar: "BACKEND_LOG_LEVEL", Format: logging.ECS, Service: "netra",
+	})
+	return err
 }
 
 func run() error {
+	// At the default level first, so a refused config is logged in the same
+	// format as everything after it.
+	if err := setupLogging(""); err != nil {
+		return err
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		return err
 	}
-
-	// Before the first log line, or the level would not apply to it.
-	if _, err := logging.Setup(logging.Options{Level: cfg.LogLevel, LevelVar: "BACKEND_LOG_LEVEL"}); err != nil {
+	if err := setupLogging(cfg.LogLevel); err != nil {
 		return err
 	}
 
@@ -156,13 +167,14 @@ func run() error {
 		// are not mistaken for ones the previous process announced. A failure
 		// is retried by the notifier's own tick.
 		if err := notifier.Prime(ctx); err != nil {
-			slog.Error("notify: prime", "err", err)
+			slog.Error("prime failed", "area", "notify", logging.Err(err))
 		}
 		go notifier.Run(evalCtx)
-		slog.Info("notifications enabled", "channels", len(cfg.Notify.URLs), "repeat", cfg.Notify.Repeat.String())
+		slog.Info("notifications enabled", "channels", len(cfg.Notify.URLs), "repeat", cfg.Notify.Repeat)
 	}
 
 	srv := httpx.NewServer(cfg.ListenAddr,
 		httpapi.NewRouter(auth.NewAuthenticator(s.Pool()), s, cfg, oidcSvc, testChannels))
+	slog.Info("started", "listen", cfg.ListenAddr)
 	return httpx.Serve(ctx, srv, 15*time.Second)
 }

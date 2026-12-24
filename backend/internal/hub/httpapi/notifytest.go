@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/trick77/ship/kit/httpx"
+	"github.com/trick77/ship/kit/logging"
 	"github.com/trick77/toolkit/notify"
 )
 
@@ -116,9 +117,9 @@ func (t *notifyTester) test(w http.ResponseWriter, r *http.Request) {
 		res := deliveryJSON{Channel: d.Channel, OK: d.Err == nil}
 		if d.Err != nil {
 			res.Error = d.Err.Error()
-			slog.Warn("notify: test failed", "channel", d.Channel, "err", d.Err)
+			slog.Warn("test failed", "area", "notify", "channel", d.Channel, logging.Err(d.Err))
 		} else {
-			slog.Info("notify: test sent", "channel", d.Channel)
+			slog.Info("test sent", "area", "notify", "channel", d.Channel)
 		}
 		out = append(out, res)
 	}

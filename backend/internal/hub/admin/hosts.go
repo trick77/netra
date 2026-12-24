@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
 	"github.com/trick77/ship/kit/run"
 
 	"github.com/jackc/pgx/v5"
@@ -343,7 +344,7 @@ func retryOnDeadlock(ctx context.Context, fn func() error) error {
 		}
 
 		slog.Warn("retrying a statement Postgres deadlocked",
-			"attempt", attempt+1, "of", deleteAttempts, "err", err)
+			"attempt", attempt+1, "max_attempts", deleteAttempts, logging.Err(err))
 
 		if !retrySleep(ctx, deleteRetryBackoff) {
 			return ctx.Err()
