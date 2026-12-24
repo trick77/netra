@@ -1347,7 +1347,7 @@ func TestRunLogsEverySuccessfulReport(t *testing.T) {
 	// see at a glance -- how much went out, whether anything is still buffered
 	// behind it, and how the hub is responding.
 	logged := logs.String()
-	for _, want := range []string{"samples=1", "buffer_depth=0", "latency_ms="} {
+	for _, want := range []string{"samples=1", "buffer_depth=0", "latency="} {
 		if !strings.Contains(logged, want) {
 			t.Errorf("log output = %q, want it to carry %s", logged, want)
 		}

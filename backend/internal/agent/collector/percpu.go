@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	netrav1 "github.com/trick77/netra/internal/shared/gen/netra/v1"
 )
 
@@ -166,8 +168,8 @@ func (p *PerCoreCPU) read() (map[uint32]cpuTimes, error) {
 
 	if skipped > 0 {
 		slog.Warn("skipped unparseable cpu lines",
-			"path", path, "skipped", skipped, "cores", len(out),
-			"first", firstSkip, "err", firstSkipErr)
+			"file", path, "skipped", skipped, "cores", len(out),
+			"first", firstSkip, logging.Err(firstSkipErr))
 	}
 
 	return out, nil

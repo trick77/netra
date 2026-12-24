@@ -21,22 +21,33 @@ func main() {
 		slog.Error("fatal", logging.Err(err))
 		os.Exit(1)
 	}
+	slog.Info("stopped")
+}
+
+func setupLogging(level string) error {
+	_, err := logging.Setup(logging.Options{
+		Level: level, LevelVar: "AGENT_LOG_LEVEL", Format: logging.ECS, Service: "netra-agent",
+	})
+	return err
 }
 
 func run() error {
+	// At the default level first: config.Load itself warns, and a refused
+	// config is logged in the same format as everything after it.
+	if err := setupLogging(""); err != nil {
+		return err
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		return err
 	}
-
-	// Before the first log line, or the level would not apply to it.
-	if _, err := logging.Setup(logging.Options{Level: cfg.LogLevel, LevelVar: "AGENT_LOG_LEVEL"}); err != nil {
+	if err := setupLogging(cfg.LogLevel); err != nil {
 		return err
 	}
 
 	slog.Info("starting netra agent",
 		"version", version.String(),
-		"hub", cfg.HubURL,
+		"url", cfg.HubURL,
 		"interval", config.ScrapeInterval)
 
 	ctx, stop := kitrun.Context(context.Background())
@@ -104,6 +115,7 @@ func run() error {
 	// or a revoked token until a minute after the operator stopped watching.
 	c.CheckHub(ctx)
 
+	slog.Info("started")
 	return c.Run(ctx)
 }
 

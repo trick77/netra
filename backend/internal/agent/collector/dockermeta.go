@@ -16,6 +16,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/trick77/ship/kit/logging"
 )
 
 // dockerSocket is where the Docker API socket is mounted. The agent asks it
@@ -150,9 +152,9 @@ func dockerNegotiate(ctx context.Context) string {
 	// the line that matters is the one that shows up in a log nobody has
 	// learned to skip.
 	if !wasFallback {
-		attrs := []any{"version", dockerFallbackAPIVersion}
+		attrs := []any{"api_version", dockerFallbackAPIVersion}
 		if ping.err != nil {
-			attrs = append(attrs, "err", ping.err)
+			attrs = append(attrs, logging.Err(ping.err))
 		} else {
 			attrs = append(attrs, "reason", ping.reason)
 		}

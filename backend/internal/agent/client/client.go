@@ -19,6 +19,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"google.golang.org/protobuf/proto"
 
 	"github.com/trick77/netra/internal/agent/buffer"
@@ -391,7 +393,7 @@ func (c *Client) Prime(ctx context.Context) {
 			// Priming is best-effort: the scheduled scrape reports the same
 			// failure, with somewhere to record it.
 			failed++
-			slog.Warn("priming collector failed", "collector", col.Name(), "err", err)
+			slog.Warn("priming collector failed", "collector", col.Name(), logging.Err(err))
 			continue
 		}
 		primed++
@@ -413,7 +415,7 @@ func (c *Client) Prime(ctx context.Context) {
 	// it. Presuming it here is what would make the re-save unconditional.
 	c.sendMetadata = false
 
-	slog.Info("primed collectors", "ok", primed, "failed", failed,
+	slog.Info("primed collectors", "primed", primed, "failed", failed,
 		"skipped", skipped, "total", len(c.collectors))
 	logStartupInventory(ran)
 }
@@ -605,7 +607,7 @@ func (c *Client) collect(ctx context.Context) *buffer.Scrape {
 			// partial result would store fields the collector never finished
 			// measuring, and an unset field is supposed to mean the subsystem
 			// is absent.
-			slog.Warn("collector failed", "collector", col.Name(), "err", err)
+			slog.Warn("collector failed", "collector", col.Name(), logging.Err(err))
 			continue
 		}
 		if res == nil {
@@ -969,7 +971,7 @@ func (c *Client) Flush(ctx context.Context) error {
 		var permErr *PermanentError
 		if errors.As(err, &permErr) {
 			slog.Error("hub permanently rejected a batch; dropping it to unblock the buffer",
-				"err", err, "scrapes", len(samples), "rows", rows,
+				logging.Err(err), "scrapes", len(samples), "rows", rows,
 				"buffer_depth", c.ring.Depth())
 			c.outage.discarded += uint64(len(samples))
 			// Not "unreachable": this hub answered, and refused the body. A
@@ -1256,7 +1258,7 @@ func (c *Client) flushOnShutdown() {
 		// only the loss would say the whole buffer was dropped when most of it
 		// arrived.
 		slog.Warn("final flush on shutdown failed; the rest of the buffer is lost",
-			"err", err, "sent", depth-c.ring.Depth(), "lost", c.ring.Depth())
+			logging.Err(err), "sent", depth-c.ring.Depth(), "lost", c.ring.Depth())
 		return
 	}
 	slog.Info("flushed buffered samples on shutdown",
@@ -1323,13 +1325,13 @@ func (c *Client) Run(ctx context.Context) error {
 			if err := c.drain(ctx); err != nil {
 				if errors.Is(err, ErrUnauthorized) {
 					// Retry slowly: a revoked agent must not hammer the hub.
-					slog.Error("hub rejected the agent token; retrying slowly", "err", err)
+					slog.Error("hub rejected the agent token; retrying slowly", logging.Err(err))
 					flushNotBefore = time.Now().Add(unauthorizedRetry)
 					continue
 				}
 
 				slog.Warn("flush failed; samples are buffered",
-					"err", err, "buffer_depth", c.ring.Depth(),
+					logging.Err(err), "buffer_depth", c.ring.Depth(),
 					"dropped_total", c.ring.Dropped())
 
 				// A hub-specified retry_after replaces the agent's own
@@ -1373,13 +1375,13 @@ func (c *Client) Run(ctx context.Context) error {
 			if sent := depth - c.ring.Depth(); sent > 0 {
 				args := []any{"samples", sent, "buffer_depth", c.ring.Depth(),
 					// See tickStart: scrape, probe and POSTs together.
-					"tick_ms", time.Since(tickStart).Milliseconds()}
+					"tick", time.Since(tickStart)}
 				// The most recent POST's round trip, not the cycle's total: a
 				// drain that took several batches reports the last one. nil
 				// until the first success and cleared by every attempt, so the
 				// same guard the self-metrics use applies here.
 				if c.lastPostLatency != nil {
-					args = append(args, "latency_ms", c.lastPostLatency.Milliseconds())
+					args = append(args, "latency", *c.lastPostLatency)
 				}
 				slog.Info("reported to hub", args...)
 			}
