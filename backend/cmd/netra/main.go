@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"strings"
 	"time"
@@ -175,6 +176,7 @@ func run() error {
 
 	srv := httpx.NewServer(cfg.ListenAddr,
 		httpapi.NewRouter(auth.NewAuthenticator(s.Pool()), s, cfg, oidcSvc, testChannels))
-	slog.Info("started", "listen", cfg.ListenAddr)
-	return httpx.Serve(ctx, srv, 15*time.Second)
+	return httpx.ServeReady(ctx, srv, 15*time.Second, func(net.Addr) {
+		slog.Info("started", "listen", cfg.ListenAddr)
+	})
 }
