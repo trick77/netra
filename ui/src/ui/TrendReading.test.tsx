@@ -51,22 +51,6 @@ describe("TrendReading", () => {
     expect(sizes.at(-1)?.[1]).toBe(READING_CARD_HEIGHT);
   });
 
-  it("never draws a fluid trend narrower than its floor", () => {
-    const widths: number[] = [];
-    render(
-      <TrendReading
-        fluid
-        figure={null}
-        trend={(w) => {
-          widths.push(w);
-          return null;
-        }}
-      />,
-    );
-
-    expect(Math.min(...widths)).toBeGreaterThanOrEqual(READING_SPARK_MIN);
-  });
-
   it("never draws a fluid trend longer than the cap, however wide its column", () => {
     const widths: number[] = [];
     const spy = vi

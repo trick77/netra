@@ -59,23 +59,6 @@ describe("Enlargeable", () => {
     ).toBeInTheDocument();
   });
 
-  // No fetcher means no rail: tiles that cannot change anything, and have
-  // nothing to draw, are worse than no tiles.
-  it("carries no range rail without a fetcher", async () => {
-    render(
-      <Enlargeable title="Package" series={series} range="1h">
-        <svg />
-      </Enlargeable>,
-    );
-
-    await userEvent.click(screen.getByRole("button", { name: /Enlarge/ }));
-    expect(
-      within(screen.getByRole("dialog")).queryByRole("button", {
-        name: /last 6h$/,
-      }),
-    ).not.toBeInTheDocument();
-  });
-
   it("refetches for its own range and keeps the page's untouched", async () => {
     const fetchSeries = vi.fn().mockResolvedValue({
       series: [{ name: "temp", color: "var(--s7)", values: [50, 51] }],

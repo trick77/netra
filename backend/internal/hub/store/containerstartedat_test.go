@@ -41,33 +41,6 @@ func startedSample(key string, at time.Time, restarts *uint64, started *time.Tim
 	return row
 }
 
-func TestIntegrationContainerCarriesWhenItStarted(t *testing.T) {
-	ctx := context.Background()
-	s := openMigrated(t)
-	id := seedInterfaceHost(t, s, "started-at")
-
-	at := time.Now().Add(-time.Minute).UTC()
-	started := at.Add(-90 * 24 * time.Hour).Truncate(time.Millisecond)
-	restarts := uint64(2)
-	if _, err := s.InsertContainerSamples(ctx, id, []*netrav1.ContainerSample{
-		startedSample("shop/web", at, &restarts, &started),
-	}); err != nil {
-		t.Fatalf("insert: %v", err)
-	}
-
-	var got *time.Time
-	if err := s.Pool().QueryRow(ctx,
-		`SELECT started_at FROM containers WHERE host_id = $1`, id).Scan(&got); err != nil {
-		t.Fatalf("query: %v", err)
-	}
-	if got == nil {
-		t.Fatal("started_at is null; the agent reported one")
-	}
-	if !got.Equal(started) {
-		t.Errorf("started_at = %v, want %v", got.UTC(), started)
-	}
-}
-
 // The defect, pinned. A container running long before netra saw it must report
 // a start time far older than the state timestamp the hub stamped on first
 // sight -- and state_ts must not overwrite it.

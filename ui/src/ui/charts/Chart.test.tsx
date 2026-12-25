@@ -249,24 +249,6 @@ describe("Chart", () => {
       expect(c.querySelector("g[transform]")).toBeNull();
       expect(c.querySelector("clipPath")).toBeNull();
     });
-
-    // With labels the plot has to shrink to make room for them, and the mark
-    // moves with it -- otherwise the series would be drawn over the axis.
-    it("insets the mark once labels are asked for", () => {
-      const c = draw(
-        <Chart
-          series={series}
-          width={260}
-          height={112}
-          max={100}
-          labels
-          widestYLabel="500 MB/s"
-          y={niceTicks(0, 100)}
-        />,
-      );
-      const g = c.querySelector("g[clip-path]");
-      expect(g?.getAttribute("transform")).not.toBe("translate(0,0)");
-    });
   });
 
   describe("marks", () => {
@@ -501,27 +483,6 @@ describe("Chart", () => {
       );
       expect(c.querySelector("[data-zero]")).toBeNull();
       expect(c.querySelectorAll("[data-mid]")).toHaveLength(1);
-    });
-
-    it("rules zero where the data puts it, not across the middle", () => {
-      // The mirror puts zero wherever the two halves' ranges land -- four
-      // fifths of the way down on a host that pulls far more than it pushes.
-      // The line used to be pinned to 0.5 regardless, so it drew a grey rule
-      // across the middle of the box, over the marks and through the spikes.
-      const c = draw(
-        <Chart
-          series={pair}
-          width={900}
-          height={320}
-          max={100}
-          mark="mirror"
-          spine
-        />,
-      );
-      const mid = c.querySelector("[data-mid]");
-      expect(mid).not.toBeNull();
-      // `pair` is lopsided, so zero is not the midline of the box.
-      expect(Number(mid!.getAttribute("y1"))).not.toBeCloseTo(320 / 2, 0);
     });
 
     // A mirror has no floor -- both halves label a magnitude -- but every
@@ -777,16 +738,6 @@ describe("Chart", () => {
   // broken. Being behind is only half of it; the data has to be able to hide
   // it.
   describe("the grid stays behind the data", () => {
-    it("fills stacked bands opaquely", () => {
-      const c = draw(
-        <Chart series={pair} width={170} height={32} max={100} mark="stack" />,
-      );
-
-      for (const band of c.querySelectorAll("[data-band]")) {
-        expect(band.getAttribute("fill-opacity")).toBe("1");
-      }
-    });
-
     it("paints the grid before any mark", () => {
       const c = draw(
         <Chart

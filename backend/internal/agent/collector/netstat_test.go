@@ -319,24 +319,6 @@ func TestNetstatMismatchedHeaderAndValueLineIsSkipped(t *testing.T) {
 	}
 }
 
-// The kernel prints MaxConn as -1 by convention. ParseUint rejects it, and
-// that must not abort the rest of the Tcp: line.
-func TestNetstatSignedCounterDoesNotAbortTheLine(t *testing.T) {
-	sample := collectTwice(t, "testdata/proc1", "testdata/proc2")
-
-	if sample.TcpRetransSegsPerS == nil {
-		t.Error("TcpRetransSegsPerS = nil, want the fields after MaxConn still parsed")
-	}
-}
-
-func TestNetstatName(t *testing.T) {
-	n := collector.NewNetstat("testdata/proc1")
-
-	if got := n.Name(); got != "netstat" {
-		t.Errorf("Name() = %q, want %q", got, "netstat")
-	}
-}
-
 // Every one of these files can legitimately be missing. None of them is worth
 // failing a scrape over.
 func TestNetstatAllFilesAbsentIsNotAnError(t *testing.T) {

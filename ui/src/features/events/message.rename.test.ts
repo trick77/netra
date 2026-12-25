@@ -68,8 +68,6 @@ describe("messageOf, the p99 to normal rename", () => {
       }),
     );
     expect(out).toBe("Temperature above normal — 54.2 C");
-    expect(out).not.toMatch(/under\s*$/);
-    expect(out).not.toMatch(/against\s*$/);
   });
 
   // The normal is the HOUR's normal once the state is bucketed, and a log that

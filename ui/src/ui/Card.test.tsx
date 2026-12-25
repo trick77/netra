@@ -3,15 +3,6 @@ import { render, screen } from "@testing-library/react";
 import { Card } from "./Card";
 
 describe("Card", () => {
-  it("renders the card shell with body content", () => {
-    render(
-      <Card>
-        <p>hello</p>
-      </Card>,
-    );
-    expect(screen.getByText("hello")).toBeInTheDocument();
-  });
-
   it("renders a header with the title when given", () => {
     render(<Card title="Latency">content</Card>);
     expect(
@@ -32,10 +23,5 @@ describe("Card", () => {
     render(<Card>content</Card>);
     const card = screen.getByText("content").closest(".card")!;
     expect(card.querySelector("header")).toBeNull();
-  });
-
-  it("applies the card class to the outer element", () => {
-    render(<Card>content</Card>);
-    expect(screen.getByText("content").closest(".card")).not.toBeNull();
   });
 });

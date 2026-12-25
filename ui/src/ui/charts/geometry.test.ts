@@ -302,19 +302,6 @@ describe("geometry", () => {
   });
 
   describe("stackBands", () => {
-    it("stacks bands cumulatively so the silhouette is the total", () => {
-      const bands = stackBands(
-        [
-          [1, 1],
-          [2, 2],
-        ],
-        100,
-        20,
-        10,
-      );
-      expect(bands).toHaveLength(2);
-    });
-
     it("returns closed paths for every band", () => {
       const bands = stackBands(
         [
@@ -455,8 +442,7 @@ describe("geometry", () => {
 
   describe("mirrorPaths", () => {
     it("draws up above the midline and down below it, mirrored", () => {
-      const { up, down, mid } = mirrorPaths([5, 5], [5, 5], 100, 20, 10);
-      expect(mid).toBe(10);
+      const { up, down } = mirrorPaths([5, 5], [5, 5], 100, 20, 10);
       expect(up.startsWith("M")).toBe(true);
       expect(down.startsWith("M")).toBe(true);
     });

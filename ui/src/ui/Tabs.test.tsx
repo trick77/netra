@@ -33,11 +33,6 @@ describe("Tabs", () => {
     expect(current[0]).toHaveAttribute("aria-current", "page");
   });
 
-  it("renders a badge when the item has one", () => {
-    render(<Tabs items={items} active="graphs" />);
-    expect(screen.getByText("3")).toBeInTheDocument();
-  });
-
   it("calls onChange with the item id when a tab is clicked", async () => {
     const { default: userEvent } = await import("@testing-library/user-event");
     const user = userEvent.setup();

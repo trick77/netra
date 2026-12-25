@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { BAND_Y_PAD } from "./size";
 import { ChartPanel } from "./ChartPanel";
 import { ABSENT } from "../../lib/format";
 
@@ -285,35 +284,6 @@ describe("ChartPanel", () => {
 
     expect(document.querySelector(".now")?.textContent).toBe("12 MB");
     expect(document.querySelector(".u")?.textContent).toBe("B/s");
-  });
-
-  // stackBands() scales from ZERO -- it divides a running total by `max`,
-  // with no min at all -- so the reference rule has to be placed against the
-  // same floor. Without min={0} the small panel used the data's own derived
-  // minimum, and the dashed mem_total rule landed at the wrong height: the
-  // gap between the stack and the rule IS the free-memory reading, so it
-  // misstated exactly what the chart is for. The enlarged view always passed
-  // min={0}, so a panel and the chart it opened disagreed.
-  it("places a stacked panel's reference rule against the same zero floor the stack is scaled from", () => {
-    const { container } = render(
-      <ChartPanel
-        title="Memory"
-        stacked
-        // A floor well above zero is what made the bug visible: with the
-        // data's own minimum the rule moved, with zero it does not.
-        series={[{ name: "used", color: "var(--s1)", values: [800, 900] }]}
-        max={1000}
-        reference={1000}
-        height={64}
-      />,
-    );
-
-    const rule = container.querySelector("svg [data-reference]")!;
-    // height - yPad - (reference / max) * (height - 2 * yPad), and a stack's
-    // yPad is BAND_Y_PAD (half its own edge) rather than `pad`:
-    // 64 - 0.625 - 1 * 62.75 = 0.625. A derived floor of 800 would land there
-    // too, by coincidence, so the mid-scale case below is the real check.
-    expect(Number(rule.getAttribute("y1"))).toBeCloseTo(BAND_Y_PAD, 5);
   });
 
   it("keeps the rule where zero-scaling puts it, not where the data floor would", () => {

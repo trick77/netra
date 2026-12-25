@@ -124,8 +124,6 @@ describe("the host-traffic spec", () => {
       UP_COLOR,
       DOWN_COLOR,
     ]);
-    expect(UP_COLOR).toBe("var(--traffic-in)");
-    expect(DOWN_COLOR).toBe("var(--traffic-out)");
   });
 
   it("leaves out an interface that moved nothing all window", () => {

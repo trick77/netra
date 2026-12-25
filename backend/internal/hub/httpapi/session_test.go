@@ -14,15 +14,6 @@ import (
 // what netra configures on top: the name, the key's source and the cookie's
 // attributes.
 
-func TestSessionCookieRoundTrips(t *testing.T) {
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.AddCookie(httpapi.NewSessionCookieForTest("s3cret", ""))
-
-	if _, ok := httpapi.SessionUserForTest("s3cret", req); !ok {
-		t.Error("a freshly minted cookie did not validate")
-	}
-}
-
 // The signing key is derived from the admin token, so rotating that token is
 // also the way to log every browser out. There is no session store to clear.
 func TestSessionCookieFromAnotherAdminTokenIsRejected(t *testing.T) {

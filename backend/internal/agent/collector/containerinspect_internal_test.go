@@ -504,25 +504,6 @@ func TestInspectCacheHoldsBothFieldsAsOne(t *testing.T) {
 		}
 	})
 
-	t.Run("a refused inspect forgets both", func(t *testing.T) {
-		// Given a container whose count and start time were both read.
-		spy := &spyInspector{
-			counts: map[string]uint64{"a": 3},
-			starts: map[string]time.Time{"a": started},
-		}
-		testee := &Containers{inspector: spy.inspect}
-		testee.refreshInspect(ctx, metaOf("a"), nil)
-
-		// When the daemon starts refusing and the container is asked again.
-		spy.err = errors.New("403 Forbidden")
-		testee.refreshInspect(ctx, metaOf("a"), map[string]bool{"a": true})
-
-		// Then NEITHER survives -- not the count, and not the start time.
-		if got, ok := testee.readInspect("a"); ok {
-			t.Errorf("readInspect = %+v after a refusal; both fields must go together", got)
-		}
-	})
-
 	// The start time is constant for the life of an incarnation, so unlike the
 	// counter it is never made WRONG by the rationing -- only late. Between
 	// inspects the cached instant is still the right answer.

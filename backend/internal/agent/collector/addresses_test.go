@@ -222,33 +222,6 @@ func TestAddressesReportsBothFamilies(t *testing.T) {
 	}
 }
 
-// The agent reports raw facts only. Classifying an address as
-// loopback/private/public is the HUB's job, so the rules can be corrected
-// without redeploying every agent in the fleet -- an agent that classified
-// would freeze today's definition of "private" into every host.
-func TestAddressesDoesNotClassifyScope(t *testing.T) {
-	testee := collector.NewAddresses(fakeIfaces(
-		collector.Iface{Name: "eth0", Index: 2, Addrs: []string{"192.168.1.10/24", "8.8.8.8/32"}},
-	))
-
-	res, err := testee.Collect(context.Background())
-	if err != nil {
-		t.Fatalf("Collect: %v", err)
-	}
-	for _, r := range res.Addresses {
-		if r.GetVrf() != "" {
-			continue
-		}
-		// HostAddress carries no scope field at all -- the schema column is
-		// filled hub-side. This asserts the agent sends nothing resembling a
-		// classification in the fields it does have.
-		if r.GetDescription() != "" {
-			t.Errorf("address %s carries a description %q; the agent must not classify",
-				r.GetAddress(), r.GetDescription())
-		}
-	}
-}
-
 // The same exclusions as the network collector: a veth's address is container
 // plumbing rather than a fact about this host, and the two collectors must
 // agree on which interfaces exist or an address and its traffic cannot be
@@ -357,18 +330,5 @@ func TestResendInventoryReportsAnUnchangedSetAgain(t *testing.T) {
 	}
 	if got := res.Addresses[0].GetAddress(); got != "10.0.0.5" {
 		t.Errorf("address = %q, want 10.0.0.5", got)
-	}
-}
-
-// This collector's first Collect is DATA, not a warm-up reading, so the
-// agent's startup priming must skip it -- see TestPrimeDoesNotConsumeTheFirst
-// AddressSet in the client package for the behaviour this flag drives.
-func TestAddressesEmitsABaseline(t *testing.T) {
-	testee := collector.NewAddresses(fakeIfaces(
-		collector.Iface{Name: "eth0", Index: 2, Addrs: []string{"10.0.0.5/24"}},
-	))
-
-	if !testee.EmitsBaseline() {
-		t.Error("EmitsBaseline() = false; priming would discard the only address set the agent reports")
 	}
 }

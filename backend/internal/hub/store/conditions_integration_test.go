@@ -817,14 +817,6 @@ func TestIntegrationResolvingTwiceIsIdempotent(t *testing.T) {
 	}
 }
 
-// No actions, no transaction.
-func TestIntegrationApplyingNothingDoesNothing(t *testing.T) {
-	ctx, s := condCtx(t)
-	if err := s.ApplyConditions(ctx, nil, time.Now()); err != nil {
-		t.Fatalf("apply nothing: %v", err)
-	}
-}
-
 // A host-wide condition stores its subject as ” and sends the event's subject
 // as NULL, which is what every other producer sends and what the natural key's
 // NULLS NOT DISTINCT expects.

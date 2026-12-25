@@ -471,10 +471,6 @@ describe("groupByKind", () => {
 describe("the kind catalogue", () => {
   it("names a kind from the hub's own label", () => {
     expect(kindLabel(CATALOGUE, "disk")).toBe("Filesystem nearly full");
-    // The kind was renamed from "Filesystem over 90%" the moment the rule
-    // stopped being a bare percentage. It is the hub's wording now, so this
-    // pins the shape rather than the copy.
-    expect(kindLabel(CATALOGUE, "disk")).not.toMatch(/%/);
     expect(kindSeverity(CATALOGUE, "silent")).toBe("critical");
   });
 

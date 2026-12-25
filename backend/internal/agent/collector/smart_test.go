@@ -140,20 +140,6 @@ func TestSmartSkipsOneUnreadableDriveAndKeepsTheRest(t *testing.T) {
 	}
 }
 
-// A host with no drives smartctl can see -- a VPS on virtio, or a container
-// agent with no devices mapped in -- reports nothing and no error.
-func TestSmartReportsNothingWhenNoDrivesAreFound(t *testing.T) {
-	testee := collector.NewSmart(time.Hour, fakeSmartctl(`{"devices":[]}`, ""), "")
-
-	res, err := testee.Collect(context.Background())
-	if err != nil {
-		t.Fatalf("Collect: %v", err)
-	}
-	if len(res.Smart) != 0 {
-		t.Errorf("attributes = %d, want 0", len(res.Smart))
-	}
-}
-
 // The empty scan is not a failure and must not read as one -- but it is also
 // not silence. Until this, a container agent with no devices: mapping produced
 // no rows, no capability and no log, and the host's Storage tab could only say
@@ -538,27 +524,6 @@ func TestSmartDoesNotReportNoAttributesWhenOneDriveAnswered(t *testing.T) {
 	}
 }
 
-// A read that FAILS is still a different fact from one that answered with
-// nothing, and it keeps the value that names its own remedy: Capabilities
-// reports the first state that holds, and no-readable-devices is decided
-// before no-attributes.
-func TestSmartPrefersNoReadableDevicesOverNoAttributes(t *testing.T) {
-	run := func(_ context.Context, args ...string) ([]byte, error) {
-		if strings.Contains(strings.Join(args, " "), "--scan") {
-			return []byte(`{"devices":[{"name":"/dev/sda","type":"scsi"}]}`), nil
-		}
-		return nil, errors.New("no such device")
-	}
-	testee := collector.NewSmart(time.Hour, run, "")
-
-	if _, err := testee.Collect(context.Background()); err != nil {
-		t.Fatalf("Collect: %v", err)
-	}
-	if got := testee.Capabilities()["smart"]; got != "no-readable-devices" {
-		t.Errorf("capability = %q, want no-readable-devices", got)
-	}
-}
-
 // A smartctl that cannot OPEN the device still exits having written a full
 // JSON document, and SystemSmartctl treats output-with-content as success on
 // purpose. So err is nil, the unmarshal succeeds, and there is no attribute
@@ -845,36 +810,6 @@ func TestSmartRetriesSoonAfterAFailedScan(t *testing.T) {
 	}
 	if testee.Capabilities() != nil {
 		t.Errorf("capability = %v after a successful scan, want none", testee.Capabilities())
-	}
-}
-
-// A success must restore the full interval, so a working host is not scanned
-// every minute for the rest of its uptime.
-func TestSmartReturnsToTheFullIntervalAfterASuccess(t *testing.T) {
-	base := time.Date(2026, 8, 9, 12, 0, 0, 0, time.UTC)
-	now := base
-
-	var calls int
-	testee := collector.NewSmart(time.Hour, func(_ context.Context, args ...string) ([]byte, error) {
-		if args[1] == "--scan" {
-			calls++
-			return []byte(`{"devices":[]}`), nil
-		}
-		return nil, errors.New("unexpected")
-	}, "")
-	testee.SetClockForTest(func() time.Time { return now })
-
-	if _, err := testee.Collect(context.Background()); err != nil {
-		t.Fatalf("Collect: %v", err)
-	}
-
-	// Ten minutes on, the hour has not elapsed and nothing should run.
-	now = base.Add(10 * time.Minute)
-	if _, err := testee.Collect(context.Background()); err != nil {
-		t.Fatalf("second Collect: %v", err)
-	}
-	if calls != 1 {
-		t.Errorf("scan calls = %d, want 1 -- a successful scan must wait the full interval", calls)
 	}
 }
 

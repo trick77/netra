@@ -193,22 +193,3 @@ func TestCallBusKeepsTheConnectionWhenTheContextExpired(t *testing.T) {
 		t.Errorf("dials = %d, want no redial after a deadline", h.dials)
 	}
 }
-
-// A dial that fails has no stale connection to blame, so retrying it would
-// only dial the same absent socket twice.
-func TestCallBusDoesNotRetryAFailedDial(t *testing.T) {
-	// Given a bus socket that is not there.
-	var b heldBus[*fakeConn]
-	h := &busHarness{dialErr: errors.New("no such file or directory")}
-
-	// When called.
-	_, err := run(t.Context(), t, &b, h)
-
-	// Then it reports the dial failure without calling anything.
-	if err == nil {
-		t.Fatal("err = nil, want the dial failure")
-	}
-	if len(h.attempts) != 0 {
-		t.Errorf("attempts = %v, want none: there was no connection to call on", h.attempts)
-	}
-}

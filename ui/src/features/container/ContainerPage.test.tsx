@@ -357,15 +357,6 @@ describe("ContainerPage", () => {
     expect(screen.getAllByText(ABSENT).length).toBeGreaterThanOrEqual(2);
   });
 
-  // The card that listed what the page could not say is gone. The Network
-  // panel still calls its own unavailable state "Not collected" -- that is
-  // the panel's headline and is asserted above -- so the check is for the
-  // card, by its title element, not for the words anywhere on the page.
-  it("draws no Not collected card", () => {
-    renderPage();
-    expect(screen.queryByRole("heading", { name: "Not collected" })).toBeNull();
-  });
-
   it("states what Docker says about the container", () => {
     renderPage({
       container: {

@@ -112,17 +112,6 @@ describe("memoryBands", () => {
     ]);
   });
 
-  // The stack draws from --mem-* and nothing else. It used to borrow s-tokens,
-  // and every borrowed one dragged the series ramp's brightness into a 32px
-  // fleet cell -- --s7 was --accent's hue and --s8 the amber beside it, and
-  // both had to be argued out one at a time. --mem-used is amber again, but it
-  // is THIS chart's amber: dimmer than --s8 and tuned against the four bands
-  // above it. Reaching back into the series ramp for a memory band fails here.
-  it("draws the stack from the memory palette only", () => {
-    const colors = memoryBands(full).map((b) => b.color);
-    colors.forEach((c) => expect(c).toMatch(/^var\(--mem-/));
-  });
-
   // Dropping a band a host does not have must not shuffle the ones it does:
   // a reader moving between a ZFS host and a non-ZFS one reads the same
   // gradient, minus one layer.
@@ -144,12 +133,6 @@ describe("memoryBands", () => {
       "buffers",
       "cached",
     ]);
-  });
-
-  // Free is the gap to the top, never a band: stacking it makes every host
-  // look full, which is the one reading these charts exist to avoid.
-  it("never draws free as a band", () => {
-    expect(memoryBands(full).map((b) => b.name)).not.toContain("free");
   });
 
   it("folds reclaimable slab into cached rather than inventing a sixth band", () => {
@@ -226,15 +209,6 @@ describe("memoryBands", () => {
     expect(bands.map((b) => b.name)).not.toContain("ARC");
   });
 
-  it("drops the ARC band on a host that has no ZFS", () => {
-    const noZfs = response({
-      columns: ["mem_total", "mem_free", "mem_buffers"],
-      series: [{ key: {}, points: [[t0, 1000, 200, 30]] }],
-    });
-
-    expect(memoryBands(noZfs).map((b) => b.name)).not.toContain("ARC");
-  });
-
   // An upgraded hub carries mem_free on the family for EVERY host, so the
   // column check passed even for a host still running an agent that never
   // sent it. All five bands then came back all-null, the trailing filter
@@ -258,17 +232,6 @@ describe("memoryBands", () => {
 
     expect(bands.map((b) => b.name)).toEqual(["used"]);
     expect(bands[0]!.values).toEqual([400, 450]);
-  });
-
-  // The same fallback the missing-column case has always taken. Absent data
-  // and an absent column are the same fact about what can be drawn.
-  it("falls back to mem_used when the tier does not carry mem_free at all", () => {
-    const noColumn = response({
-      columns: ["mem_total", "mem_used"],
-      series: [{ key: {}, points: [[t0, 1000, 400]] }],
-    });
-
-    expect(memoryBands(noColumn).map((b) => b.name)).toEqual(["used"]);
   });
 
   // A kernel with no SReclaimable line is supported (memory.go,

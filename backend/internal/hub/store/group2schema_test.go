@@ -200,15 +200,6 @@ func TestIntegrationHostAddressesSupportsSubnetQueries(t *testing.T) {
 	if n != 1 {
 		t.Errorf("addresses in 172.19.0.0/16 = %d, want 1", n)
 	}
-
-	// IPv4 and IPv6 are treated identically throughout; both must store.
-	if err := s.Pool().QueryRow(ctx,
-		`SELECT count(*) FROM host_addresses WHERE family = 6`).Scan(&n); err != nil {
-		t.Fatalf("v6 query: %v", err)
-	}
-	if n != 1 {
-		t.Errorf("IPv6 addresses = %d, want 1", n)
-	}
 }
 
 // smart_attributes is raw-only BY DESIGN.

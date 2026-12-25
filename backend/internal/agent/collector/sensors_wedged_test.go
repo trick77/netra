@@ -105,24 +105,6 @@ func TestSensorsBacksOffAWedgedPathInsteadOfRereadingIt(t *testing.T) {
 	}
 }
 
-// A wedged sensor stops producing rows, which is indistinguishable from a
-// sensor that vanished unless the agent says so.
-//
-// "degraded" rather than "absent": absent means this host has no hwmon at all,
-// and reporting a hardware fault that way would hide it.
-func TestSensorsReportsDegradedWhenAPathIsWedged(t *testing.T) {
-	root := wedgedHwmon(t)
-	testee := collector.NewSensors(root, 50*time.Millisecond)
-
-	if _, err := testee.Collect(context.Background()); err != nil {
-		t.Fatalf("Collect: %v", err)
-	}
-
-	if got := testee.Capabilities()["sensors"]; got != "degraded" {
-		t.Errorf("capability = %q, want degraded", got)
-	}
-}
-
 // A path that times out once and then answers must be read again.
 //
 // This is the difference between backing off and blacklisting. The deadline

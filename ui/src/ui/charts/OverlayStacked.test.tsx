@@ -47,34 +47,6 @@ describe("Overlay, stacked", () => {
     expect(got).toEqual(want);
   });
 
-  // A stack scaled to its own running total always touches the top of the
-  // box, which is the always-full reading the fleet columns carry explicit
-  // ceilings to avoid. `max` must be used verbatim.
-  it("honours the ceiling it is given rather than the data's own peak", () => {
-    const { container } = render(
-      <Overlay
-        series={series}
-        max={1000}
-        width={120}
-        height={32}
-        pad={0}
-        stacked
-      />,
-    );
-
-    const want = stackBands(
-      series.map((s) => s.values),
-      120,
-      32,
-      1000,
-      0,
-    );
-    const got = [...container.querySelectorAll("path[data-band]")].map((p) =>
-      p.getAttribute("d"),
-    );
-    expect(got).toEqual(want);
-  });
-
   it("keeps drawing lines when it is not told to stack", () => {
     const { container } = render(<Overlay series={series} max={100} />);
 

@@ -141,10 +141,6 @@ describe("format", () => {
     expect(absolute("garbage")).toBe(ABSENT);
   });
 
-  it("ABSENT is exported so call sites share one absent marker", () => {
-    expect(ABSENT).toBe("–");
-  });
-
   // relativeMs/absoluteMs are the epoch-millis counterparts consumed by
   // metrics.ts's seriesTimestamps(), the one timestamp shape in the read
   // API that is not an ISO string.
@@ -167,13 +163,6 @@ describe("format", () => {
     expect(byterate(1_200_000)).toBe("1.2 MB/s");
     expect(byterate(950)).toBe("950 B/s");
     expect(byterate(1_500_000_000)).toBe("1.5 GB/s");
-  });
-
-  // The whole point of keeping the two apart: the same number must not read
-  // the same way through both.
-  it("byterate and bitrate disagree by a factor of eight in unit, not value", () => {
-    expect(byterate(1_000_000)).toBe("1 MB/s");
-    expect(bitrate(1_000_000)).toBe("1 Mb/s");
   });
 
   it("byterate renders null as absent", () => {

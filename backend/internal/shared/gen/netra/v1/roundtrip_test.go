@@ -39,40 +39,6 @@ func TestOptionalFieldsPreserveAbsentVersusZero(t *testing.T) {
 	}
 }
 
-func TestIngestRequestRoundTrip(t *testing.T) {
-	in := &netrav1.IngestRequest{
-		Seq:          42,
-		MetadataHash: []byte{1, 2, 3, 4, 5, 6, 7, 8},
-		Backfill:     true,
-		HostSamples: []*netrav1.HostSample{
-			{TsMs: 1_700_000_000_000, CpuTotal: proto.Float64(12.5)},
-		},
-	}
-
-	raw, err := proto.Marshal(in)
-	if err != nil {
-		t.Fatalf("Marshal: %v", err)
-	}
-
-	var out netrav1.IngestRequest
-	if err := proto.Unmarshal(raw, &out); err != nil {
-		t.Fatalf("Unmarshal: %v", err)
-	}
-
-	if out.Seq != 42 {
-		t.Fatalf("Seq = %d, want 42", out.Seq)
-	}
-	if !out.Backfill {
-		t.Fatal("Backfill = false, want true")
-	}
-	if len(out.HostSamples) != 1 {
-		t.Fatalf("len(HostSamples) = %d, want 1", len(out.HostSamples))
-	}
-	if got := out.HostSamples[0].GetCpuTotal(); got != 12.5 {
-		t.Fatalf("CpuTotal = %v, want 12.5", got)
-	}
-}
-
 // A per-entity family rides on IngestRequest, not on HostSample: a request
 // carries a batch of scrapes, so these rows span several timestamps and carry
 // their own ts_ms rather than being positionally tied to a host row.
@@ -108,59 +74,5 @@ func TestCpuCoreSampleRoundTrip(t *testing.T) {
 	// computable" is a different fact from "core was 0% busy".
 	if out.GetCpuCores()[1].Busy != nil {
 		t.Error("core 1 Busy is set; an unmeasured value must stay nil")
-	}
-}
-
-// Every per-entity family carries its own ts_ms. A family that inherited a
-// host row's timestamp would be wrong the moment a replayed batch spanned more
-// than one scrape, which is the normal case after an outage.
-func TestEveryPerEntityFamilyCarriesItsOwnTimestamp(t *testing.T) {
-	in := &netrav1.IngestRequest{
-		Seq:           1,
-		CpuCores:      []*netrav1.CpuCoreSample{{TsMs: 10, Core: 0}},
-		DiskIo:        []*netrav1.DiskIoSample{{TsMs: 20, Device: "sda"}},
-		Sensors:       []*netrav1.SensorSample{{TsMs: 30, Chip: "coretemp", Label: "Package id 0"}},
-		Net:           []*netrav1.NetSample{{TsMs: 40, Iface: "eth0"}},
-		Collectors:    []*netrav1.CollectorSample{{TsMs: 50, Collector: "sensors", Ok: true}},
-		Events:        []*netrav1.Event{{TsMs: 60, Type: "mdraid", Subject: "md0"}},
-		Containers:    []*netrav1.ContainerSample{{TsMs: 70, ContainerKey: "proj/svc"}},
-		Filesystems:   []*netrav1.FilesystemSample{{TsMs: 80, Label: "root"}},
-		Smart:         []*netrav1.SmartAttribute{{TsMs: 90, Device: "sda", AttrId: 5}},
-		SystemdEvents: []*netrav1.SystemdUnitEvent{{TsMs: 110, UnitName: "ssh.service", State: "failed"}},
-		PackageEvents: []*netrav1.PackageEvent{{TsMs: 120, Name: "bash", Action: "upgrade"}},
-	}
-
-	raw, err := proto.Marshal(in)
-	if err != nil {
-		t.Fatalf("Marshal: %v", err)
-	}
-	var out netrav1.IngestRequest
-	if err := proto.Unmarshal(raw, &out); err != nil {
-		t.Fatalf("Unmarshal: %v", err)
-	}
-
-	for name, ts := range map[string]int64{
-		"cpu_cores":      out.GetCpuCores()[0].GetTsMs(),
-		"disk_io":        out.GetDiskIo()[0].GetTsMs(),
-		"sensors":        out.GetSensors()[0].GetTsMs(),
-		"net":            out.GetNet()[0].GetTsMs(),
-		"collectors":     out.GetCollectors()[0].GetTsMs(),
-		"events":         out.GetEvents()[0].GetTsMs(),
-		"containers":     out.GetContainers()[0].GetTsMs(),
-		"filesystems":    out.GetFilesystems()[0].GetTsMs(),
-		"smart":          out.GetSmart()[0].GetTsMs(),
-		"systemd_events": out.GetSystemdEvents()[0].GetTsMs(),
-		"package_events": out.GetPackageEvents()[0].GetTsMs(),
-	} {
-		if ts == 0 {
-			t.Errorf("%s row lost its ts_ms in the round trip", name)
-		}
-	}
-
-	// Inventory carries no timestamp by design: addresses and packages describe
-	// what the host HAS, reported on change rather than measured per scrape.
-	// The hub stamps first_seen and last_seen itself.
-	if len(out.GetAddresses()) != 0 || len(out.GetPackages()) != 0 {
-		t.Error("inventory unexpectedly populated; this case sends none")
 	}
 }

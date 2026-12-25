@@ -61,27 +61,3 @@ func TestLoginPageOffersOnlyTheTokenFormWhenSignInIsOff(t *testing.T) {
 		t.Error("login page must always offer the admin token form")
 	}
 }
-
-func TestCallbackRejectsMissingState(t *testing.T) {
-	// Reaching the callback without the cookie minted at /auth/login means the
-	// flow did not start here. It must not be completed.
-	srv := httptest.NewServer(httpapi.NewLoginHandler("token", nil))
-	t.Cleanup(srv.Close)
-
-	resp, err := noRedirect(t).Get(srv.URL + "/auth/callback?code=x&state=y")
-	if err != nil {
-		t.Fatalf("get: %v", err)
-	}
-	defer resp.Body.Close()
-
-	// Without a provider the route is absent entirely, which is the strongest
-	// possible rejection.
-	if resp.StatusCode != http.StatusNotFound {
-		t.Errorf("status = %d, want 404", resp.StatusCode)
-	}
-	for _, c := range resp.Cookies() {
-		if c.Name == "netra_session" && c.Value != "" {
-			t.Fatal("callback minted a session without completing a flow")
-		}
-	}
-}

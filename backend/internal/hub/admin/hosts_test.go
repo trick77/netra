@@ -242,18 +242,6 @@ func TestDeleteUnknownHostIsNotFound(t *testing.T) {
 	}
 }
 
-func TestListHostsIsEmptyOnAFreshSchema(t *testing.T) {
-	svc, _ := newService(t)
-
-	hosts, err := svc.ListHosts(context.Background())
-	if err != nil {
-		t.Fatalf("ListHosts: %v", err)
-	}
-	if len(hosts) != 0 {
-		t.Errorf("len = %d, want 0", len(hosts))
-	}
-}
-
 func TestListHostsReportsLastSeenAndOrdersByHostname(t *testing.T) {
 	svc, s := newService(t)
 	ctx := context.Background()

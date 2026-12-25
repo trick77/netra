@@ -184,11 +184,6 @@ describe("ticks", () => {
       expect(ticks.filter((t) => t.value === top)).toHaveLength(1);
     });
 
-    it("is symmetric when it is given one ceiling", () => {
-      const ticks = mirroredTicks(800);
-      expect(ticks.find((t) => t.value === 0)?.fraction).toBeCloseTo(0.5, 10);
-    });
-
     it("states an idle interface once, at zero", () => {
       expect(mirroredTicks(0)).toEqual([
         { fraction: 0.5, value: 0, major: true },

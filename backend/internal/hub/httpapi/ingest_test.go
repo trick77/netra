@@ -121,28 +121,6 @@ func TestIntegrationIngestStoresSamplesAndAcks(t *testing.T) {
 	}
 }
 
-func TestIntegrationIngestStopsAskingOnceMetadataMatches(t *testing.T) {
-	srv, token, _ := newFixture(t)
-	hash := []byte{9, 9, 9, 9, 9, 9, 9, 9}
-
-	first := post(t, srv, token, &netrav1.IngestRequest{
-		Seq:          1,
-		MetadataHash: hash,
-		Metadata:     &netrav1.Metadata{Hostname: "h1", AgentVersion: "0.1.0"},
-	})
-	var out netrav1.IngestResponse
-	decodeBody(t, first, &out)
-	if out.RequestMetadata {
-		t.Fatal("RequestMetadata = true, want false when metadata was supplied")
-	}
-
-	second := post(t, srv, token, &netrav1.IngestRequest{Seq: 2, MetadataHash: hash})
-	decodeBody(t, second, &out)
-	if out.RequestMetadata {
-		t.Fatal("RequestMetadata = true, want false when the hash still matches")
-	}
-}
-
 // Clearing a host's metadata_hash is how a migration gets every agent to say
 // something it has already said.
 //

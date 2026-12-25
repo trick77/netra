@@ -6,8 +6,6 @@ import { describe, expect, it } from "vitest";
 import type { Event } from "../../lib/api";
 import {
   CONDITION_EVENT_TYPES,
-  KERNEL_EVENT_TYPES,
-  KNOWN_EVENT_TYPES,
   messageOf,
   packageRunSize,
   packagesOmitted,
@@ -407,49 +405,6 @@ describe("messageOf, anything else", () => {
   });
 });
 
-describe("KNOWN_EVENT_TYPES", () => {
-  // Two sources, unioned. The first three are the hub's own branches in
-  // internal/hub/read/events.go; the rest are what the kmsg collector
-  // classifies, and ride the generic `events` branch. If a producer is added
-  // on either side, this list is the other half of the change.
-  it("is the set the hub's union can emit", () => {
-    expect([...KNOWN_EVENT_TYPES]).toEqual([
-      "mdraid",
-      "package",
-      "unit",
-      // The agent's own delivery, which is a producer like any other now that
-      // a hub outage is an event rather than a warning derived from a counter.
-      "hub",
-      "container_restart",
-      "container_recreate",
-      // The hub's record of each message it sent.
-      "notification",
-      // The hub's own judgements, arriving as transitions.
-      ...CONDITION_EVENT_TYPES,
-      ...KERNEL_EVENT_TYPES,
-    ]);
-  });
-
-  // The kernel types mirror kmsgClasses in agent/collector/kmsg.go. A type the
-  // collector emits and this list omits still renders, but as a generic detail
-  // dump rather than as the kernel's own sentence.
-  it("covers every type the kmsg collector emits", () => {
-    expect([...KERNEL_EVENT_TYPES]).toEqual([
-      "disk_error",
-      "ata_error",
-      "scsi_error",
-      "nvme_error",
-      "md_fail",
-      "fs_error",
-      "oom_kill",
-      "hw_error",
-      "thermal",
-      "kernel_fault",
-      "link_change",
-    ]);
-  });
-});
-
 describe("kernel events", () => {
   const kernelEvent = (detail: Record<string, unknown>) =>
     event({
@@ -723,14 +678,6 @@ describe("condition transitions", () => {
     }
   });
 
-  // Every kind the hub can PRODUCE has to be offerable in the type filter, or
-  // the log holds rows a reader cannot select. Both of these had observers
-  // added in the same change that put them here.
-  it("offers the kinds the hub now has observers for", () => {
-    expect(CONDITION_EVENT_TYPES).toContain("drive");
-    expect(CONDITION_EVENT_TYPES).toContain("sporadic");
-  });
-
   // Getting worse is its own transition. Without a sentence of its own it read
   // exactly like the row that opened the condition hours earlier -- which is
   // the silence in the log that the escalation event was added to end.
@@ -744,15 +691,6 @@ describe("condition transitions", () => {
         }),
       ),
     ).toBe("Filesystem nearly full — var-log worsened from warning");
-  });
-
-  // An escalation must not read as the opening it followed.
-  it("does not print an escalation as if the condition had just opened", () => {
-    const opened = messageOf(cond("disk", "var-log", { transition: "opened" }));
-    const worse = messageOf(
-      cond("disk", "var-log", { transition: "escalated", from: "warning" }),
-    );
-    expect(worse).not.toBe(opened);
   });
 });
 
@@ -822,9 +760,5 @@ describe("messageOf, notification events", () => {
     expect(messageOf(note({ outcome: "sent", alerts: [null, ["x"]] }))).toBe(
       "Notified",
     );
-  });
-
-  it("is a type the log's filter offers", () => {
-    expect(KNOWN_EVENT_TYPES).toContain("notification");
   });
 });

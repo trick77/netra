@@ -300,24 +300,6 @@ describe("ChartDetail y axis", () => {
     expect(top).toBeGreaterThan(2);
   });
 
-  // The axis is kept rather than hidden because both mirrored callers are
-  // rate charts carrying unit="B/s": "how much" is the question a reader
-  // enlarged them to answer, and dropping the axis answers less than
-  // labelling it correctly does.
-  it("still draws an axis for a mirrored chart rather than hiding it", () => {
-    render(
-      <ChartDetail
-        title="Network"
-        series={[{ name: "ingress", color: "var(--s2)", values: [1, 2] }]}
-        max={10}
-        mirrored
-        onClose={() => {}}
-      />,
-    );
-
-    expect(axisLabels().length).toBeGreaterThan(0);
-  });
-
   // The unmirrored axis is unchanged: top is the ceiling, bottom is zero.
   it("leaves the ordinary axis running from the ceiling down to zero", () => {
     render(

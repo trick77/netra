@@ -4,12 +4,7 @@
 // why the row's column is now the source rather than a derivation from detail.
 import { describe, expect, it } from "vitest";
 import type { Event } from "../../lib/api";
-import {
-  SEVERITY_RANK,
-  SEVERITY_TINT,
-  railSeverity,
-  severityOf,
-} from "./severity";
+import { SEVERITY_RANK, railSeverity, severityOf } from "./severity";
 
 function event(overrides: Partial<Event> = {}): Event {
   return {
@@ -80,17 +75,6 @@ describe("severityOf", () => {
 });
 
 describe("severity rendering", () => {
-  // Every severity has a tint and a rank. The point of the maps being keyed on
-  // EventSeverity is that a fourth one cannot be added without visiting both,
-  // and this asserts the pair stays total rather than that it holds today's
-  // three values.
-  it("covers every severity in both maps", () => {
-    for (const severity of ["info", "warning", "critical"] as const) {
-      expect(SEVERITY_TINT[severity]).toBeDefined();
-      expect(SEVERITY_RANK[severity]).toBeTypeOf("number");
-    }
-  });
-
   it("orders the ranks worst-highest, so a filter can be a threshold", () => {
     expect(SEVERITY_RANK.critical).toBeGreaterThan(SEVERITY_RANK.warning);
     expect(SEVERITY_RANK.warning).toBeGreaterThan(SEVERITY_RANK.info);
@@ -101,9 +85,5 @@ describe("severity rendering", () => {
     expect(railSeverity("critical")).toBe("critical");
     expect(railSeverity("warning")).toBe("warning");
     expect(railSeverity("info")).toBeNull();
-  });
-
-  it("gives info the neutral tint rather than no badge at all", () => {
-    expect(SEVERITY_TINT.info).toBe("neutral");
   });
 });

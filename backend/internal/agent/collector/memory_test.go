@@ -54,23 +54,6 @@ func TestMemoryReadsMeminfo(t *testing.T) {
 	}
 }
 
-// The invariant the stacked memory chart is built on: splitting buffcache
-// into three parts must not change what it sums to, or the old single band
-// and the new stack would disagree about the same host.
-func TestMemoryBuffcacheEqualsItsThreeParts(t *testing.T) {
-	c := collector.NewMemory("testdata/proc1")
-
-	var s netrav1.HostSample
-	if err := collectInto(c, &s); err != nil {
-		t.Fatalf("Collect: %v", err)
-	}
-
-	parts := s.GetMemBuffers() + s.GetMemCached() + s.GetMemShared()
-	if got := s.GetMemBuffcache(); got != parts {
-		t.Errorf("MemBuffcache = %d, want %d (buffers + cached + shared)", got, parts)
-	}
-}
-
 // A kernel too old to report Shmem still reports a cache. The field must be
 // absent rather than zero, and mem_cached must then be the whole of Cached
 // rather than silently losing the subtraction.

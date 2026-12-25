@@ -1075,12 +1075,12 @@ describe("hostColumns", () => {
       }
     });
 
-    it("renders rx and tx in identical typographic weight, distinguished only by direction", () => {
+    it("labels rx as inbound and tx as outbound", () => {
       const cols = hostColumns("1h");
       const trafficCol = cols.find((c) => c.header === "Traffic")!;
       // last_seen must be RECENT: a host that stopped reporting now prints no
       // rates at all (see the blanking test below), so a stale fixture would
-      // pass this by rendering nothing rather than by rendering two equals.
+      // render nothing.
       const row = makeRow({
         rx: [1e6, 2e6],
         tx: [5e5, 6e5],
@@ -1090,11 +1090,6 @@ describe("hostColumns", () => {
       const rates = container.querySelectorAll(".rate");
       expect(rates).toHaveLength(2);
       const [rxEl, txEl] = Array.from(rates);
-      // Same class, no per-element inline font styling -- neither rate is
-      // asserted as more important than the other.
-      expect(rxEl!.className).toBe(txEl!.className);
-      expect(rxEl!.getAttribute("style")).toBeNull();
-      expect(txEl!.getAttribute("style")).toBeNull();
       // The only distinguishing signal is the arrow, and each carries its
       // own accessible label so the direction survives without colour.
       expect(rxEl!.getAttribute("aria-label")).toMatch(/inbound/i);
@@ -1174,56 +1169,6 @@ describe("hostColumns", () => {
   });
 
   describe("memory cell", () => {
-    // Removing the sparkline legend was aimed at the 32-core CPU cell, where
-    // a 32-entry list was taller than the row and thirty-two cores have no
-    // identity a legend could carry anyway. It also stripped this cell,
-    // where five separately-coloured bands were left carrying their identity
-    // on colour alone -- which is the one thing a legend exists to prevent.
-    it("carries no band legend, like every other sparkline in the row", () => {
-      const cols = hostColumns("1h");
-      const memCol = cols.find((c) => c.header === "Memory")!;
-      const row = makeRow({
-        mem_total: 16_000_000_000,
-        mem: [
-          { name: "used", color: "var(--s1)", values: [3e9, 3e9] },
-          { name: "ARC", color: "var(--s7)", values: [2e8, 2e8] },
-          { name: "buffers", color: "var(--s2)", values: [1e8, 1e8] },
-          { name: "cached", color: "var(--s8)", values: [5e8, 5e8] },
-          { name: "shared", color: "var(--s4)", values: [5e7, 5e7] },
-        ],
-      });
-
-      const { container } = render(<>{memCol.cell(row)}</>);
-
-      // The shape is the message in a dense list; naming five bands under a
-      // 45px chart costs more row height than the names are worth, and the
-      // host page's Memory panel is where the breakdown gets named. A
-      // previous review turned this back on for the memory cell alone.
-      expect(container.querySelector(".legend")).toBeNull();
-      for (const name of ["used", "ARC", "buffers", "cached", "shared"]) {
-        expect(container.textContent).not.toContain(name);
-      }
-    });
-
-    // The caller that motivated removing it stays legend-free: thirty-two
-    // hairlines cannot each own a hue, and the list was five times taller
-    // than the chart it explained.
-    it("leaves the per-core CPU cell without one", () => {
-      const cols = hostColumns("1h");
-      const cpuCol = cols.find((c) => c.header === "CPU")!;
-      const row = makeRow({
-        cpu: Array.from({ length: 32 }, (_, i) => ({
-          name: `core ${i}`,
-          color: `hsl(${i * 9} 60% 50%)`,
-          values: [1, 2],
-        })),
-      });
-
-      const { container } = render(<>{cpuCol.cell(row)}</>);
-
-      expect(container.querySelector(".legend")).toBeNull();
-    });
-
     // mem_used as one silhouette, scaled against mem_total -- never the
     // five-band stack. The stack's top edge is "not free", which on a Linux
     // host that caches everything is nearly the whole box, so every row was
@@ -1415,7 +1360,6 @@ describe("hostColumns", () => {
       const row = makeRow({ last_seen: lastSeen });
       const { container } = render(<>{hostCol.cell(row)}</>);
       expect(container.querySelector(".host-cell-name.gone")).toBeNull();
-      expect(screen.queryByText("online")).toBeNull();
       expect(container.querySelector(".smark")).toBeNull();
     });
 

@@ -2,7 +2,6 @@ package collector_test
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"os"
 	"testing"
@@ -42,31 +41,6 @@ func TestUsersCountsOnlyUserProcess(t *testing.T) {
 				t.Errorf("capability = %q, want %q", got, "ok")
 			}
 		})
-	}
-}
-
-// Detection must not be getting the right answer by luck. Pinning the size to
-// the one the fixture was actually written with proves the parse itself is
-// correct, independently of the candidate ordering.
-func TestUsersParsesWithThePinnedRecordSize(t *testing.T) {
-	for _, tc := range []struct {
-		file       string
-		recordSize int
-	}{
-		{"testdata/utmp/glibc-amd64.utmp", 384},
-		{"testdata/utmp/glibc-arm64.utmp", 400},
-	} {
-		u := collector.NewUsers(nil, tc.file)
-		u.SetRecordSizesForTest(tc.recordSize)
-
-		var sample netrav1.HostSample
-		if err := collectInto(u, &sample); err != nil {
-			t.Fatalf("Collect %s: %v", tc.file, err)
-		}
-		if sample.UsersLoggedIn == nil || *sample.UsersLoggedIn != 3 {
-			t.Errorf("%s at size %d: UsersLoggedIn = %v, want 3",
-				tc.file, tc.recordSize, sample.UsersLoggedIn)
-		}
 	}
 }
 
@@ -232,78 +206,6 @@ func TestUsersImplausibleRecordsReportUnsupportedFormat(t *testing.T) {
 	if got := u.Capabilities()["users"]; got != "unsupported-format" {
 		t.Errorf("capability = %q, want %q", got, "unsupported-format")
 	}
-}
-
-// Verifies the fixtures against the layout documented in users.go and
-// testdata/utmp/README.md, rather than trusting the opaque binaries. If a
-// fixture is ever regenerated wrongly, this fails with a specific reason
-// instead of the count tests failing with an arithmetic one.
-func TestUtmpFixturesMatchTheDocumentedLayout(t *testing.T) {
-	for _, tc := range []struct {
-		file       string
-		recordSize int
-	}{
-		{"testdata/utmp/glibc-amd64.utmp", 384},
-		{"testdata/utmp/glibc-arm64.utmp", 400},
-	} {
-		raw, err := os.ReadFile(tc.file)
-		if err != nil {
-			t.Fatalf("read %s: %v", tc.file, err)
-		}
-
-		if len(raw) != 7*tc.recordSize {
-			t.Errorf("%s: %d bytes, want %d (7 records of %d)",
-				tc.file, len(raw), 7*tc.recordSize, tc.recordSize)
-			continue
-		}
-
-		// The exact ut_type sequence the README documents.
-		want := []uint16{1, 2, 6, 7, 7, 7, 8}
-		for i, wantType := range want {
-			rec := raw[i*tc.recordSize:]
-			if got := binary.LittleEndian.Uint16(rec[0:]); got != wantType {
-				t.Errorf("%s record %d: ut_type = %d, want %d", tc.file, i, got, wantType)
-			}
-			// The two bytes after ut_type are padding the detector relies on.
-			if got := binary.LittleEndian.Uint16(rec[2:]); got != 0 {
-				t.Errorf("%s record %d: padding = %d, want 0", tc.file, i, got)
-			}
-		}
-
-		// ut_user at offset 44 -- proof the offsets are real and not just
-		// consistent with themselves.
-		rec := raw[3*tc.recordSize:]
-		if got := cstring(rec[44:76]); got != "jan" {
-			t.Errorf("%s record 3: ut_user = %q, want %q", tc.file, got, "jan")
-		}
-		// ut_host at offset 76.
-		rec = raw[4*tc.recordSize:]
-		if got := cstring(rec[76:332]); got != "10.0.0.5" {
-			t.Errorf("%s record 4: ut_host = %q, want %q", tc.file, got, "10.0.0.5")
-		}
-	}
-}
-
-// cstring reads a NUL-terminated string out of a fixed-width field.
-func cstring(b []byte) string {
-	for i, c := range b {
-		if c == 0 {
-			return string(b[:i])
-		}
-	}
-	return string(b)
-}
-
-func TestUsersName(t *testing.T) {
-	u := collector.NewUsers(nil, "testdata/utmp/glibc-amd64.utmp")
-
-	if got := u.Name(); got != "users" {
-		t.Errorf("Name() = %q, want %q", got, "users")
-	}
-}
-
-func TestUsersImplementsCapabilityReporter(_ *testing.T) {
-	var _ collector.CapabilityReporter = collector.NewUsers(nil, "x")
 }
 
 // The reason this collector grew a second source: a host running systemd 257

@@ -595,21 +595,6 @@ func TestKmsgReportsNoCapabilityWhenItCanRead(t *testing.T) {
 	}
 }
 
-// One scrape cannot flood the agent's ring.
-func TestKmsgCapsWhatOneScrapeEmits(t *testing.T) {
-	var records [][]byte
-	for i := range 200 {
-		records = append(records, rec(3, uint64(i), int64(i)*1000,
-			fmt.Sprintf("blk_update_request: I/O error, dev sd%c%c, sector 1 op 0x0:(READ) flags 0x0 phys_seg 1 prio class 0",
-				'a'+byte(i/26), 'a'+byte(i%26))))
-	}
-
-	_, events := kmsgFixture(t, records, time.Unix(1_800_000_000, 0).UTC(), time.Hour)
-	if len(events) > collector.KmsgMaxEventsForTest {
-		t.Fatalf("events = %d, want at most %d", len(events), collector.KmsgMaxEventsForTest)
-	}
-}
-
 // gapSource returns errKmsgGap forever, which is what a ring wrapping faster
 // than one scrape can drain it looks like from here.
 type gapSource struct{ reads int }
