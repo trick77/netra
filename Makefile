@@ -19,9 +19,12 @@ test:
 # is dash or busybox ash. ship's shellcheck lints it (the #!/bin/sh shebang
 # selects sh); running the suite under a real dash is what catches the
 # bashisms shellcheck misses and bash-as-sh accepts. A ship.yaml step.
+# On Debian and Ubuntu (CI) sh is dash: one pass, not the same one twice.
 test-setup-agent:
 	sh test/setup-agent/run.sh
-	@if command -v dash >/dev/null 2>&1; then \
+	@if [ "$$(readlink -f /bin/sh)" = "$$(command -v dash | xargs -r readlink -f)" ]; then \
+		echo "sh is dash - no second pass"; \
+	elif command -v dash >/dev/null 2>&1; then \
 		dash test/setup-agent/run.sh; \
 	else \
 		echo "dash not installed - skipping the dash pass (CI runs it)"; \
