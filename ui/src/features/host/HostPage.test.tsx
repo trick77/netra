@@ -368,8 +368,7 @@ describe("HostPage", () => {
   });
 
   // The header names the host and says how it is doing; where the machine
-  // stands is the Overview tab's System card's to state, and it does. A host
-  // that reports a location gets no subtitle for it either.
+  // stands is the Overview tab's System card's to state, and it does.
   it("shows uptime and last seen beside the status", async () => {
     render(<HostPage hostId={7} tab="overview" onTabChange={() => {}} />);
 
@@ -486,6 +485,9 @@ describe("HostPage", () => {
   // RANGE justifies. A chart cannot change faster than its own buckets, and a
   // tab asks for up to twelve families at once.
   describe("the tab's families on the tick", () => {
+    // The answer carries CPU alone; the other panels say so once it is drawn.
+    const answered = /not stored at the raw resolution/;
+
     async function refetches(range: Range, ms: number): Promise<number> {
       render(
         <HostPage
@@ -497,6 +499,9 @@ describe("HostPage", () => {
         />,
       );
       await waitFor(() => expect(api.getMetrics).toHaveBeenCalled());
+      // The first answer must be on the page: until then the series still
+      // count as never fetched, and the next tick rightly asks again.
+      await screen.findAllByText(answered);
       const before = vi.mocked(api.getMetrics).mock.calls.length;
       await act(async () => {
         vi.advanceTimersByTime(ms);
@@ -542,10 +547,8 @@ describe("HostPage", () => {
         />,
       );
       await waitFor(() => expect(api.getMetrics).toHaveBeenCalled());
+      await screen.findAllByText(answered);
       const unread = /No data has been read for this family yet/;
-      await waitFor(() =>
-        expect(screen.queryAllByText(unread)).toHaveLength(0),
-      );
       const fetched = vi.mocked(api.getMetrics).mock.calls.length;
 
       await act(async () => {
