@@ -24,9 +24,7 @@ export default defineConfig({
     },
   },
   test: {
-    environment: "jsdom",
     globals: true,
-    setupFiles: ["./src/test/setup.ts"],
     // Dates render in the operator's zone; the expectations are written for
     // Zurich, so the suite pins it rather than following the machine's.
     env: { TZ: "Europe/Zurich" },
@@ -34,6 +32,25 @@ export default defineConfig({
     // with its own message.
     testTimeout: 60_000,
     hookTimeout: 60_000,
+    // A jsdom per file is the largest cost of the run: only component tests
+    // (.tsx) get one and its setup, logic tests (.ts) run in plain node.
+    projects: [
+      {
+        test: {
+          name: "logic",
+          environment: "node",
+          include: ["src/**/*.test.ts"],
+        },
+      },
+      {
+        test: {
+          name: "dom",
+          environment: "jsdom",
+          setupFiles: ["./src/test/setup.ts"],
+          include: ["src/**/*.test.tsx"],
+        },
+      },
+    ],
     coverage: {
       provider: "v8",
       // lcov feeds ship's coverage gates (ship.yaml ui.lcov); text-summary is
