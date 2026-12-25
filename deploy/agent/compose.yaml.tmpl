@@ -25,6 +25,9 @@ services:
   netra-agent:
     image: ghcr.io/trick77/netra-agent:latest
     restart: unless-stopped
+    labels:
+      # Lets the host's ship-agent pull and restart this service.
+      ship.deploy: "true"
 
     # Required, not a convenience: the network collector reads /proc/net/dev and
     # the address collector talks netlink, both of which see the container's
