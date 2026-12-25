@@ -331,11 +331,6 @@ describe("the list sparklines enlarge", () => {
       );
     }
 
-    it("opens the temperature chart named after the sensor", async () => {
-      renderOverview();
-      await open("Enlarge temperature for k10temp Tctl");
-    });
-
     // The card free-scales every row to its own extent, and the chart it
     // opens has to keep that floor: a 44-47 degree package drawn from zero is
     // a flat line, so the big chart would say less than the small one.

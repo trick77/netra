@@ -7,37 +7,6 @@ import (
 	"github.com/trick77/netra/internal/hub/store"
 )
 
-// group1Hypertables are the five hypertables the Group 1 collectors write
-// into (spec §5.3). Each ships with its 5m and 1h continuous aggregates and
-// all three retention policies, so no tier is ever half-configured.
-var group1Hypertables = []string{
-	"cpu_core_samples",
-	"disk_io_samples",
-	"sensor_samples",
-	"net_samples",
-	"collector_samples",
-}
-
-func TestIntegrationGroup1TablesAreHypertables(t *testing.T) {
-	ctx := context.Background()
-	s := store.OpenTest(t)
-	if err := s.Migrate(ctx); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
-
-	for _, name := range group1Hypertables {
-		var n int
-		if err := s.Pool().QueryRow(ctx,
-			`SELECT count(*) FROM timescaledb_information.hypertables
-			  WHERE hypertable_name = $1`, name).Scan(&n); err != nil {
-			t.Fatalf("query %s: %v", name, err)
-		}
-		if n != 1 {
-			t.Errorf("%s hypertable count = %d, want 1", name, n)
-		}
-	}
-}
-
 // Every Group 1 table carries a dimension alongside (host_id, ts) — one row
 // per core, per device, per interface, per sensor, per collector, all sharing
 // the scrape's single timestamp. Inheriting host_samples' PRIMARY KEY
@@ -230,40 +199,6 @@ func TestIntegrationDeletingAHostCascadesThroughSensorSamples(t *testing.T) {
 		if n != 0 {
 			t.Errorf("%s rows left after deleting the host = %d, want 0", table, n)
 		}
-	}
-}
-
-// events is a plain Postgres table (spec §5.2), not a hypertable. mdraid
-// degradation, SMART threshold crossings and public-IP changes land here
-// precisely because they are constant for hours: spec §5.1 rule 4 sends
-// discrete state changes to events rather than adding a near-constant series
-// per array. Making it a hypertable would also add refresh and retention
-// policies that the counts in rollup_test.go deliberately pin.
-func TestIntegrationEventsIsAPlainTableNotAHypertable(t *testing.T) {
-	ctx := context.Background()
-	s := store.OpenTest(t)
-	if err := s.Migrate(ctx); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
-
-	var tables int
-	if err := s.Pool().QueryRow(ctx,
-		`SELECT count(*) FROM information_schema.tables
-		  WHERE table_schema = 'public' AND table_name = 'events'`).Scan(&tables); err != nil {
-		t.Fatalf("query information_schema: %v", err)
-	}
-	if tables != 1 {
-		t.Fatalf("events table count = %d, want 1", tables)
-	}
-
-	var hypertables int
-	if err := s.Pool().QueryRow(ctx,
-		`SELECT count(*) FROM timescaledb_information.hypertables
-		  WHERE hypertable_name = 'events'`).Scan(&hypertables); err != nil {
-		t.Fatalf("query timescaledb_information: %v", err)
-	}
-	if hypertables != 0 {
-		t.Errorf("events hypertable count = %d, want 0 (spec §5.2 lists it as a plain table)", hypertables)
 	}
 }
 

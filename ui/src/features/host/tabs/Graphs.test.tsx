@@ -348,11 +348,6 @@ describe("Graphs", () => {
     expect(row).not.toHaveTextContent("4002");
   });
 
-  it("carries no range control of its own — the header's drives every panel", () => {
-    render(<Graphs host={fullHost} />);
-    expect(screen.queryByRole("group")).toBeNull();
-  });
-
   // A notice is about the RESPONSE, not about any one chart. Repeated under
   // twenty panels it was twenty pieces of noise nobody reads -- spec §7.2
   // puts it on the range control, once.

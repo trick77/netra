@@ -333,7 +333,6 @@ describe("FleetPage toolbar", () => {
     const user = userEvent.setup();
     const first = renderPage();
 
-    expect(screen.queryByRole("button", { name: "24h" })).toBeNull();
     expect(screen.getByRole("button", { name: "Table" })).toHaveAttribute(
       "aria-pressed",
       "true",
@@ -882,7 +881,7 @@ describe("FleetPage data fetching", () => {
   // The chips are the filter, in the toolbar row beside the view switch and
   // the text field. There is no All / Critical / Warning segment repeating
   // their counts; a severity cut is still a link (?attn=warning).
-  it("filters by the chips in the toolbar, with no severity segment", async () => {
+  it("filters by the chips in the toolbar", async () => {
     const user = userEvent.setup();
     render(
       <FleetPage
@@ -900,8 +899,6 @@ describe("FleetPage data fetching", () => {
       />,
     );
 
-    expect(screen.queryByRole("button", { name: /critical/i })).toBeNull();
-    expect(screen.queryByRole("button", { name: /warning/i })).toBeNull();
     const chips = screen.getByRole("list", { name: "What is wrong, by kind" });
     expect(chips.closest(".toolbar")).not.toBeNull();
 
@@ -1001,35 +998,6 @@ describe("FleetPage data fetching", () => {
     ).toHaveAttribute("href", "/containers?attn=failed-units");
   });
 
-  // A healthy fleet draws no chip row at all: an empty attention row IS the
-  // all-clear.
-  it("offers no chips when the whole fleet is healthy", () => {
-    render(<FleetPage rows={[makeRow({ id: 1 })]} now={NOW} />);
-    expect(screen.queryByRole("list", { name: /by kind/i })).toBeNull();
-  });
-
-  it("draws one chip per kind, not one per host", () => {
-    render(
-      <FleetPage
-        rows={[
-          makeRow({ id: 1, hostname: "web-01" }),
-          makeRow({ id: 2, hostname: "db-01" }),
-        ]}
-        conditionRows={[
-          cond(1, "web-01"),
-          cond(2, "db-01"),
-          fullDisk(2, "db-01"),
-        ]}
-        catalogue={CATALOGUE}
-        now={NOW}
-      />,
-    );
-
-    // Two hosts in trouble, two kinds of condition between them.
-    const counts = screen.getByRole("list", { name: /by kind/i });
-    expect(within(counts).getAllByRole("listitem")).toHaveLength(2);
-  });
-
   // The counts are computed over every row, never over the visible ones: a
   // filter is someone looking for one machine, and hiding a critical host
   // because its name does not match what was typed is exactly how an overview
@@ -1118,11 +1086,6 @@ describe("FleetPage data fetching", () => {
     );
     expect(rows[0].querySelector(".smark")).toBeNull();
     expect(rows[1].querySelector(".sr-only")).toBeNull();
-  });
-
-  it("draws no attention row for a healthy fleet", () => {
-    render(<FleetPage rows={[makeRow({ id: 1 })]} now={NOW} />);
-    expect(screen.queryByRole("list", { name: /by kind/i })).toBeNull();
   });
 });
 

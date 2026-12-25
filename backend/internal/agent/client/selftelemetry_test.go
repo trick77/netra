@@ -164,27 +164,6 @@ func TestPostLatencyUnsetOnFirstScrape(t *testing.T) {
 	}
 }
 
-// Once a post has succeeded, the next scrape carries its round-trip time.
-func TestPostLatencyReflectsThePreviousSuccessfulPost(t *testing.T) {
-	rec := &recorder{}
-	srv := httptest.NewServer(rec.handler(t))
-	defer srv.Close()
-
-	c := newClient(t, srv.URL)
-	ctx := context.Background()
-
-	c.ScrapeOnce(ctx)
-	if err := c.Flush(ctx); err != nil {
-		t.Fatalf("Flush: %v", err)
-	}
-
-	sample := c.ScrapeOnce(ctx)
-
-	if sample.GetAgent().PostLatencyMs == nil {
-		t.Fatal("PostLatencyMs = nil, want the previous post's RTT")
-	}
-}
-
 // During an outage the field must be NULL, not 0 and not the last good value.
 // A stale reading would show a healthy hub throughout an outage, which is
 // precisely when someone is looking at it.

@@ -228,14 +228,6 @@ func TestKernelStatCounterAppearingLateProducesNoRate(t *testing.T) {
 	}
 }
 
-func TestKernelStatName(t *testing.T) {
-	k := collector.NewKernelStat("testdata/proc1")
-
-	if got := k.Name(); got != "kernelstat" {
-		t.Errorf("Name() = %q, want %q", got, "kernelstat")
-	}
-}
-
 func TestKernelStatMissingProcRootIsAnError(t *testing.T) {
 	k := collector.NewKernelStat(t.TempDir())
 

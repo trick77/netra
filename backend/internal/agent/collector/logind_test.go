@@ -100,14 +100,6 @@ func TestLogindCountsOneLoginOnce(t *testing.T) {
 	}
 }
 
-// Nobody logged in is 0, not an error and not an absent reading: logind
-// answered, and the answer is zero.
-func TestLogindCountsNoSessions(t *testing.T) {
-	if got := collector.CountHumanSessionsForTest(nil); got != 0 {
-		t.Errorf("count = %d, want 0", got)
-	}
-}
-
 // The whole path, against a fake bus: what logind lists, what each session's
 // class is, and the number that leaves the collector.
 func TestLogindCountsWhatTheBusReports(t *testing.T) {

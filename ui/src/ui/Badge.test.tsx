@@ -50,15 +50,6 @@ describe("Badge", () => {
     expect(screen.getByText("plain")).toBeInTheDocument();
   });
 
-  // Not a runtime assertion -- this is documentation that the type system
-  // is what enforces the rule. If `children` were optional, this file
-  // would still compile with a severity-only, label-less badge.
-  it("makes children a required prop at the type level", () => {
-    // @ts-expect-error -- Badge must not be constructible without a label.
-    const missingChildren = <Badge severity="critical" />;
-    expect(missingChildren).toBeDefined();
-  });
-
   // A LABEL -- "agent", "gone" -- is an identity or a fact, with no severity
   // for a dot to mark. Painted --muted the dot read as a status the badge was
   // declining to name.

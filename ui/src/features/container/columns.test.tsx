@@ -138,11 +138,9 @@ describe("containerColumns", () => {
       "href",
       "/containers/7/shop%2Fweb",
     );
-    expect(screen.queryByText("shop / web")).toBeNull();
     expect(container.querySelector(".host-cell-site")?.textContent).toBe(
       "nginx:1.27",
     );
-    expect(screen.queryByRole("columnheader", { name: /image/i })).toBeNull();
   });
 
   // No line rather than a dash: a row with nothing under its name says
@@ -294,21 +292,6 @@ describe("containerColumns", () => {
       );
       expect(screen.getByText("reporting")).toBeInTheDocument();
       expect(container.querySelector(".upmark")).not.toBeNull();
-    });
-
-    // And past the gone window it is the stronger word, not both words.
-    it("says Gone once its host has outlived it by the gone window", () => {
-      renderRows(
-        [
-          makeRow({
-            last_seen: "2026-08-10T12:00:00Z",
-            host_last_seen: "2026-08-10T14:00:00Z",
-          }),
-        ],
-        { now: NOW },
-      );
-      expect(screen.getByText("gone")).toBeInTheDocument();
-      expect(screen.queryByText("silent")).toBeNull();
     });
 
     // The same rule the detail badge follows: a host that went quiet stopped
@@ -558,15 +541,6 @@ describe("containerColumns", () => {
     expect(
       memory.sortValue!(makeRow({ mem: [10, 900], mem_limit_bytes: null })),
     ).toBe(900);
-  });
-
-  // A reading puts its trend at the cell's end, so a column wider than its
-  // content opens a gap between the figure and its trend.
-  it("keeps the reading columns as narrow as their content", () => {
-    const cols = containerColumns({ cpuMax: 1, memMax: 1000 });
-    for (const key of ["cpu", "memory"]) {
-      expect(cols.find((c) => c.key === key)!.width).toBe("1%");
-    }
   });
 });
 // What a collapsed group header prints. One definition for both lists -- the

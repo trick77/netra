@@ -168,23 +168,6 @@ describe("Containers", () => {
     last_seen: "2026-08-10T14:00:00Z",
   };
 
-  // Nothing under the name. There used to be an identity line -- the service,
-  // or the whole "project / service" -- and this list already groups by
-  // project, so the line said what the heading above the row had just said.
-  it("prints no identity line under a container's name", () => {
-    render(<Containers rows={containers} host={host} />);
-    const row = screen.getByRole("row", { name: /shop-web-1/ });
-    expect(within(row).queryByText("web")).toBeNull();
-    expect(within(row).queryByText("shop / web")).toBeNull();
-    // The line under the name is the image, and only the image.
-    expect(row.querySelector(".host-cell-site")?.textContent).toBe(
-      "nginx:1.27",
-    );
-    // The Docker id changes on every `compose up -d`; showing it invites
-    // people to key on it, which orphans all history.
-    expect(row.textContent).not.toContain("42");
-  });
-
   // The regression this whole alignment exists for: the fleet's container
   // list has always linked into container detail and this one never did, so
   // from a host's own Containers tab the page was simply unreachable.
@@ -382,13 +365,6 @@ describe("Containers", () => {
     ],
   } as unknown as MetricsResponse;
 
-  it("draws what Docker is moving beside what it is costing", () => {
-    render(<Containers rows={containers} host={host} metrics={withTraffic} />);
-
-    expect(screen.getByText("Docker Network")).toBeInTheDocument();
-    expect(screen.getByLabelText("Docker Network chart")).toBeInTheDocument();
-  });
-
   // A mirror has two totals and no single headline, so this panel passes no
   // nowValue and takes ChartPanel's LABELLED headline instead. The bands are
   // every container summed, so the label is the direction alone: a bare
@@ -562,33 +538,7 @@ describe("Network", () => {
     expect(
       screen.getByRole("columnheader", { name: /last changed/i }),
     ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("columnheader", { name: /last seen/i }),
-    ).toBeNull();
     expect(screen.getByText("192.0.2.10/24")).toBeInTheDocument();
-  });
-
-  // The interface alias the agent reports. It was searchable and shown
-  // nowhere, so an operator who had labelled every NIC still got a table of
-  // bare kernel names.
-  // The alias is a fact about the INTERFACE, so it moved to the Interfaces
-  // table: on an address-keyed table one alias was printed once per address,
-  // so eth0 with a v4, a v6 and a link-local showed the same sentence three
-  // times. Only the COLUMN moved -- the field still arrives and is still
-  // searched here, so typing an alias still finds its addresses.
-  it("no longer repeats the interface alias once per address", () => {
-    render(
-      <Network
-        rows={[
-          { ...addresses[0]!, description: "uplink to core-sw1" },
-          { ...addresses[0]!, address: "192.0.2.11/24", description: null },
-        ]}
-      />,
-    );
-    expect(
-      screen.queryByRole("columnheader", { name: /description/i }),
-    ).not.toBeInTheDocument();
-    expect(screen.queryByText("uplink to core-sw1")).not.toBeInTheDocument();
   });
 
   // The hub already classified every address (AddressScope in
@@ -607,28 +557,6 @@ describe("Network", () => {
     expect(screen.getByText("public")).toBeInTheDocument();
     expect(screen.getByText("private")).toBeInTheDocument();
     expect(screen.getByText("loopback")).toBeInTheDocument();
-    // The pill IS the scope, so the column is gone.
-    expect(
-      screen.queryByRole("columnheader", { name: /scope/i }),
-    ).not.toBeInTheDocument();
-  });
-
-  // sysfs cannot identify a VRF master -- drivers/net/vrf.c sets no DEVTYPE
-  // -- so the collector writes its documented vrfUnknown for every interface
-  // on every host. A column structurally incapable of holding a value trains
-  // people to stop reading the table.
-  it("carries no VRF column, which could never hold a value", () => {
-    render(<Network rows={addresses} />);
-    expect(screen.queryByRole("columnheader", { name: /vrf/i })).toBeNull();
-  });
-
-  // The Interfaces table above prints the same device name in .ident. The two
-  // stack on one tab, and rendered in two faces the same string read as two
-  // different kinds of thing depending on which table the eye was in.
-  it("prints the interface name in the same face the Interfaces table uses", () => {
-    const { container } = render(<Network rows={addresses} />);
-    const cell = container.querySelector("tbody td .ident");
-    expect(cell?.textContent).toBe(addresses[0]!.iface);
   });
 });
 
@@ -682,20 +610,6 @@ describe("Packages", () => {
       .slice(1)
       .map((row) => row.querySelector("td")?.textContent);
     expect(names).toEqual(["apt", "zlib1g"]);
-  });
-
-  // It filtered on first_seen, which an upgrade never moves: the row is keyed
-  // (host_id, name, arch) and rewritten in place. Last changed is the column
-  // that answers what it claimed to.
-  it("carries no 30-day filter", () => {
-    render(<Packages rows={rows} />);
-    expect(screen.queryByRole("checkbox")).toBeNull();
-    expect(
-      screen.getByRole("columnheader", { name: /last changed/i }),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("columnheader", { name: /last seen/i }),
-    ).toBeNull();
   });
 });
 

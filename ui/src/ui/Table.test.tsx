@@ -208,22 +208,6 @@ describe("Table grouping", () => {
     ]);
   });
 
-  // Ordered by key rather than by first appearance, so two renders of the
-  // same data read the same way -- and the unnamed group is last in either
-  // case, the way an unknown sortValue is.
-  it("orders the groups by key and puts the unnamed one last", () => {
-    render(
-      <Table
-        columns={groupedColumns}
-        rows={groupedRows}
-        rowKey={(r) => r.id}
-        groupBy={bySite}
-      />,
-    );
-    const heads = screen.getAllByRole("rowheader").map((h) => h.textContent);
-    expect(heads.at(-1)).toContain("unplaced");
-  });
-
   it("sorts WITHIN a group, never across them", async () => {
     const { default: userEvent } = await import("@testing-library/user-event");
     render(

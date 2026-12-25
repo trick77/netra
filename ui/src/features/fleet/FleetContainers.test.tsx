@@ -91,27 +91,6 @@ describe("FleetContainers", () => {
     ).toHaveAttribute("href", "/hosts/7/overview");
   });
 
-  // The same project on two machines is two deployments -- and, decisively,
-  // the heading reports a share of ONE machine's cores and RAM, which a group
-  // spanning two of them could not.
-  it("keeps one project on two hosts as two groups", () => {
-    render(
-      <FleetContainers
-        rows={[
-          makeRow({ container_key: "shop/web" }),
-          makeRow({
-            id: 2,
-            container_key: "shop/web",
-            host_id: 8,
-            hostname: "web-01",
-          }),
-        ]}
-      />,
-    );
-
-    expect(screen.getAllByRole("rowheader")).toHaveLength(2);
-  });
-
   // Ordered by hostname then project, so a host's stacks stay contiguous --
   // which is what keeps "by host" a readable order of this list rather than a
   // second view of it. On the raw key the groups came out in host

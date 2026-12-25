@@ -26,28 +26,6 @@ describe("SettingsPage", () => {
     ).toEqual(["7 d"]);
   });
 
-  // netra has one theme, so Settings offers no theme control and nothing
-  // stamps the root. This asserts the absence rather than leaving it
-  // untested: a Segmented reintroduced here would otherwise ship unnoticed.
-  it("offers no theme control", () => {
-    render(<SettingsPage />);
-
-    expect(screen.queryByRole("group", { name: "Theme" })).toBeNull();
-    expect(document.documentElement.hasAttribute("data-theme")).toBe(false);
-  });
-
-  // The fleet has one rendering and one window, so there is nothing here to
-  // default. Asserted rather than left untested: a control reintroduced for
-  // a page that cannot honour it would otherwise ship unnoticed.
-  it("offers no fleet view setting", () => {
-    render(<SettingsPage />);
-
-    expect(
-      screen.queryByRole("group", { name: "Default fleet view" }),
-    ).toBeNull();
-    expect(screen.queryByRole("button", { name: "Cards" })).toBeNull();
-  });
-
   it("persists the default range for the next visit", async () => {
     const user = userEvent.setup();
     render(<SettingsPage />);

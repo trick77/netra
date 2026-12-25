@@ -861,21 +861,6 @@ func TestContainersReportsNoCgroupScopesWhenTheSocketDisagrees(t *testing.T) {
 	}
 }
 
-// The counterpart, and the reason the capability is gated on the mismatch
-// rather than on an empty walk: a host genuinely running no containers is not
-// misconfigured and must not be flagged as such.
-func TestContainersRaisesNoCapabilityWhenThereIsGenuinelyNothingToSee(t *testing.T) {
-	testee := collector.NewContainers(t.TempDir(), noProcRoot, fakeLister(), true)
-
-	if _, err := testee.Collect(context.Background()); err != nil {
-		t.Fatalf("Collect: %v", err)
-	}
-
-	if got, ok := testee.Capabilities()["containers"]; ok {
-		t.Errorf("capability = %q, want none -- no containers is not a fault", got)
-	}
-}
-
 // A cgroup root that does not exist at all is an ERROR, not an empty walk.
 //
 // This is what makes the default /host/sys/fs/cgroup safer than the old

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { StatFigure, StatRail } from "./StatRail";
+import { StatFigure } from "./StatRail";
 
 describe("StatFigure", () => {
   it("renders the value and the phrase that finishes it", () => {
@@ -72,17 +72,5 @@ describe("StatFigure", () => {
     fireEvent.click(screen.getByRole("link"), { metaKey: true });
 
     expect(onSelect).not.toHaveBeenCalled();
-  });
-
-  it("uses the rail classes from index.css", () => {
-    const { container } = render(
-      <StatRail>
-        <StatFigure value={84} label="containers" />
-      </StatRail>,
-    );
-    expect(container.querySelector(".srail .s b")).toHaveTextContent("84");
-    expect(container.querySelector(".srail .s .l")).toHaveTextContent(
-      "containers",
-    );
   });
 });

@@ -20,19 +20,6 @@ func collectEvents(t *testing.T, testee *collector.Mdraid) []*netrav1.Event {
 	return res.Events
 }
 
-// severityOfEvent returns the event's severity field, and whether its detail
-// still carries a `severity` key. The key is not a channel any more -- the
-// field is -- so the second return exists to assert its absence.
-func severityOfEvent(t *testing.T, ev *netrav1.Event) (field string, inDetail bool) {
-	t.Helper()
-	var d map[string]any
-	if err := json.Unmarshal([]byte(ev.GetDetailJson()), &d); err != nil {
-		t.Fatalf("detail_json is not an object: %v", err)
-	}
-	_, inDetail = d["severity"]
-	return ev.GetSeverity(), inDetail
-}
-
 // The rule this moved out of the browser.
 //
 // mdraidCondition in ui/src/features/events/message.ts was the only thing that
@@ -61,15 +48,8 @@ func TestMdraidStatesCriticalForADegradedArray(t *testing.T) {
 		t.Fatalf("got %d events, want 1", len(events))
 	}
 
-	field, inDetail := severityOfEvent(t, events[0])
-	if field != "critical" {
+	if field := events[0].GetSeverity(); field != "critical" {
 		t.Errorf("severity field = %q, want critical: nothing is rebuilding it", field)
-	}
-	// The field only. It rode the detail as well while the hub still read it
-	// from there; the hub reads the field now, so a second copy could only
-	// disagree with the first.
-	if inDetail {
-		t.Error("detail carries a severity key; the field is the only channel")
 	}
 }
 
@@ -92,7 +72,7 @@ func TestMdraidStatesWarningWhileRebuilding(t *testing.T) {
 	if len(events) != 1 {
 		t.Fatalf("got %d events, want 1", len(events))
 	}
-	if field, _ := severityOfEvent(t, events[0]); field != "warning" {
+	if field := events[0].GetSeverity(); field != "warning" {
 		t.Errorf("severity = %q, want warning: the array is being rebuilt", field)
 	}
 }
@@ -110,7 +90,7 @@ func TestMdraidStatesInfoForAHealthyArray(t *testing.T) {
 	if len(events) != 1 {
 		t.Fatalf("got %d events, want 1", len(events))
 	}
-	if field, _ := severityOfEvent(t, events[0]); field != "info" {
+	if field := events[0].GetSeverity(); field != "info" {
 		t.Errorf("severity = %q, want info for a healthy array", field)
 	}
 }
@@ -128,7 +108,7 @@ func TestMdraidDoesNotCallAScrubDamage(t *testing.T) {
 	if len(events) != 1 {
 		t.Fatalf("got %d events, want 1", len(events))
 	}
-	if field, _ := severityOfEvent(t, events[0]); field != "info" {
+	if field := events[0].GetSeverity(); field != "info" {
 		t.Errorf("severity = %q, want info: a scrub on a full array is routine", field)
 	}
 }

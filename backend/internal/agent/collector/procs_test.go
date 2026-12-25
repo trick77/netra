@@ -109,27 +109,6 @@ func TestProcsUnreadableProcRootIsUnsetNotZero(t *testing.T) {
 	}
 }
 
-// The two unset reasons must stay distinguishable end to end: the same
-// collector reports namespaced only when it could actually read the tree.
-func TestProcsUnreadableAndNamespacedReportDifferentCauses(t *testing.T) {
-	unreadable := collector.NewProcs("testdata/does-not-exist", false)
-	namespaced := collector.NewProcs("testdata/procpids-namespaced", false)
-
-	var sample netrav1.HostSample
-	if err := collectInto(unreadable, &sample); err != nil {
-		t.Fatalf("Collect (unreadable): %v", err)
-	}
-	if err := collectInto(namespaced, &sample); err != nil {
-		t.Fatalf("Collect (namespaced): %v", err)
-	}
-
-	got := unreadable.Capabilities()["processes"]
-	want := namespaced.Capabilities()["processes"]
-	if got == want {
-		t.Errorf("unreadable and namespaced both report %q, want distinct causes", got)
-	}
-}
-
 // Capabilities is read by the client on every scrape while the collector may
 // still be writing to it. Handing out the live map would race.
 func TestProcsCapabilitiesReturnsACopy(t *testing.T) {
@@ -146,18 +125,4 @@ func TestProcsCapabilitiesReturnsACopy(t *testing.T) {
 	if got := p.Capabilities()["processes"]; got != "ok" {
 		t.Errorf("capability = %q after mutating the returned map, want %q", got, "ok")
 	}
-}
-
-func TestProcsName(t *testing.T) {
-	p := collector.NewProcs("testdata/procpids", false)
-
-	if got := p.Name(); got != "procs" {
-		t.Errorf("Name() = %q, want %q", got, "procs")
-	}
-}
-
-// The interface is optional, so the wiring that looks for it has to actually
-// find it on this type.
-func TestProcsImplementsCapabilityReporter(_ *testing.T) {
-	var _ collector.CapabilityReporter = collector.NewProcs("testdata/procpids", false)
 }

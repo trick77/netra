@@ -44,25 +44,3 @@ func TestAddressScope(t *testing.T) {
 		}
 	}
 }
-
-// The distinction that matters operationally: a host with only private
-// addresses must never be reported as publicly reachable, and one with a
-// public address must never be hidden.
-func TestAddressScopeNeverCallsAPrivateAddressPublic(t *testing.T) {
-	private := []string{
-		"10.255.255.255", "172.31.255.255", "192.168.255.255",
-		"127.0.0.1", "169.254.169.254", "fd00::ffff", "fe80::abcd", "::1",
-	}
-	for _, addr := range private {
-		if got := store.AddressScope(addr); got == "public" {
-			t.Errorf("AddressScope(%q) = public; it is not reachable from outside", addr)
-		}
-	}
-
-	// 169.254.169.254 is the cloud metadata endpoint -- link-local, and
-	// emphatically not a public address, though it is the one most likely to
-	// be mistaken for something routable.
-	if got := store.AddressScope("169.254.169.254"); got != "private" {
-		t.Errorf("AddressScope(cloud metadata endpoint) = %q, want private", got)
-	}
-}

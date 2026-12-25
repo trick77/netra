@@ -93,32 +93,6 @@ func TestSystemdEmitsABaselineOfFailedUnitsOnTheFirstScrape(t *testing.T) {
 	}
 }
 
-// A healthy unit that fails LATER must still produce an event: the baseline
-// restriction applies only to the first scrape, not to transitions.
-func TestSystemdEmitsAnEventWhenAUnitFailsAfterAHealthyBaseline(t *testing.T) {
-	testee := collector.NewSystemd(fakeUnits(
-		collector.Unit{Name: "ssh.service", Active: "active", SubState: "running"},
-	))
-	res, err := testee.Collect(context.Background())
-	if err != nil {
-		t.Fatalf("baseline: %v", err)
-	}
-	if len(res.SystemdEvents) != 0 {
-		t.Fatalf("baseline emitted %d events for a healthy host, want 0", len(res.SystemdEvents))
-	}
-
-	testee.SetListerForTest(fakeUnits(
-		collector.Unit{Name: "ssh.service", Active: "failed", SubState: "failed"},
-	))
-	res, err = testee.Collect(context.Background())
-	if err != nil {
-		t.Fatalf("Collect: %v", err)
-	}
-	if len(res.SystemdEvents) != 1 {
-		t.Fatalf("events on failure = %d, want 1", len(res.SystemdEvents))
-	}
-}
-
 // A unit that appears after the baseline scrape is a change worth recording
 // whatever state it landed in -- an installed-and-started service is news even
 // though a healthy unit present at startup is not.

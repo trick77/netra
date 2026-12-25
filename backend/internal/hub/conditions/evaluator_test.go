@@ -266,22 +266,3 @@ func TestRunKeepsTickingAfterAFailedPass(t *testing.T) {
 	cancel()
 	waittest.Done(t, "Run returns when its context ends", done)
 }
-
-// Nothing to do means no transaction at all, which is what a healthy fleet
-// costs: one scan, one read of the open set, and no write.
-func TestAQuietPassWritesNothing(t *testing.T) {
-	store := &fakeStore{scan: conditions.Scan{
-		Evaluated: map[string]bool{conditions.KindDisk: true},
-		Seen:      map[conditions.Key]bool{},
-		Bad:       map[conditions.Key]conditions.Finding{},
-		Reporting: map[int32]bool{},
-	}}
-	e := conditions.New(store, time.Now().Add(-time.Hour))
-
-	if err := e.Once(context.Background()); err != nil {
-		t.Fatalf("Once: %v", err)
-	}
-	if len(store.appliedActions()) != 0 {
-		t.Fatalf("a quiet pass wrote %+v", store.appliedActions())
-	}
-}

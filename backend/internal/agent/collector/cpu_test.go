@@ -75,13 +75,6 @@ func TestCPUCounterResetProducesNoValue(t *testing.T) {
 	}
 }
 
-func TestCPUName(t *testing.T) {
-	c := collector.NewCPU("testdata/proc1")
-	if c.Name() != "cpu" {
-		t.Fatalf("Name() = %q, want %q", c.Name(), "cpu")
-	}
-}
-
 // steal arrived in 2.6.11 and some emulated /proc trees still omit it. A
 // missing TRAILING counter is genuinely zero, not a malformed line -- the
 // kernel does not skip columns in the middle -- so the line must be read

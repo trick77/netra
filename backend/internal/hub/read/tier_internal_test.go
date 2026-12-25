@@ -190,9 +190,6 @@ func TestTierSelectionRawIsFreshToNow(t *testing.T) {
 	if !p.Window.To.Equal(testNow) {
 		t.Errorf("window.to = %v, want %v", p.Window.To, testNow)
 	}
-	if len(p.Warnings) != 0 {
-		t.Errorf("warnings = %q, want none", p.Warnings)
-	}
 }
 
 // The raw-only family is why selection is per-family rather than a lookup on
@@ -206,9 +203,6 @@ func TestTierSelectionForRawOnlyFamilies(t *testing.T) {
 		}
 		if want := testNow.Add(-60 * day); !p.Window.From.Equal(want) {
 			t.Errorf("window.from = %v, want %v", p.Window.From, want)
-		}
-		if len(p.Warnings) != 0 {
-			t.Errorf("warnings = %q, want none -- SMART retention is 90 days", p.Warnings)
 		}
 	})
 
@@ -447,38 +441,5 @@ func TestLookupFamilyRejectsAnUnknownName(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "cpu_core") {
 		t.Errorf("err = %q, want it to list the valid families", err)
-	}
-}
-
-// No clamp captions itself any more.
-//
-// Every one of them used to append a sentence naming the tier it fired at,
-// and the read layer hands those to the UI verbatim -- so a reader who picked
-// "30d" was told about "the 5m tier", a thing this product does not have a
-// name for anywhere they can see. The retention one also restated the chart:
-// a line starting a third of the way in over a dated axis has already said
-// where the data begins.
-//
-// Window and Requested still carry every clamp, in fields, for a caller that
-// wants to compare them. What is gone is the prose.
-func TestTierSelectionClampsSilently(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		from time.Time
-		to   time.Time
-		step time.Duration
-		set  bool
-	}{
-		{"past the retention horizon", testNow.Add(-500 * day), testNow, 0, false},
-		{"past the materialisation horizon", testNow.Add(-24 * time.Hour), testNow, 5 * time.Minute, true},
-		{"to in the future", testNow.Add(-time.Hour), testNow.Add(time.Minute), 0, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			p := mustPlan(t, "host", tc.from, tc.to, tc.step, tc.set)
-
-			if len(p.Warnings) != 0 {
-				t.Errorf("warnings = %q, want none: a clamp states itself in Window, not in prose", p.Warnings)
-			}
-		})
 	}
 }

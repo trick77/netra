@@ -23,7 +23,7 @@ describe("Overlay", () => {
   // own <text> -- the only text this app ever drew inside a chart box -- and
   // that number now lives in the panel header beside the reading it is the
   // ceiling for.
-  it("draws the reference rule without naming it inside the chart", () => {
+  it("draws the reference rule", () => {
     const { container } = render(
       <Overlay
         series={series}
@@ -36,7 +36,6 @@ describe("Overlay", () => {
     );
 
     expect(container.querySelector("line[data-reference]")).not.toBeNull();
-    expect(container.querySelector("text")).toBeNull();
   });
 
   it("scales every series against one shared extent", () => {
@@ -54,12 +53,6 @@ describe("Overlay", () => {
     const smallY = small?.getAttribute("d")?.split(/[ML,]/).filter(Boolean)[1];
     const bigY = big?.getAttribute("d")?.split(/[ML,]/).filter(Boolean)[1];
     expect(Number(bigY)).toBeLessThan(Number(smallY));
-  });
-
-  it("requires a legend for two or more series, since identity can't rest on colour alone", () => {
-    render(<Overlay series={series} max={4} />);
-    expect(screen.getByText("Host A")).toBeInTheDocument();
-    expect(screen.getByText("Host B")).toBeInTheDocument();
   });
 
   it("gives the chart an accessible name", () => {

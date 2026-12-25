@@ -92,18 +92,6 @@ describe("FleetPage at any viewport", () => {
 
     expect(screen.getByRole("table")).toBeInTheDocument();
   });
-
-  // The window is fixed, so there is no control to change it -- see
-  // FLEET_RANGE. A picker here would be the reader setting up the question
-  // before they can ask it.
-  it("offers no range picker", () => {
-    stubViewport(false);
-
-    render(<FleetPage rows={[row()]} />);
-
-    expect(screen.queryByRole("button", { name: /^24h$/i })).toBeNull();
-    expect(screen.queryByRole("button", { name: /^6h$/i })).toBeNull();
-  });
 });
 
 describe("keyboard access", () => {

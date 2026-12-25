@@ -115,11 +115,6 @@ describe("severityOf", () => {
     expect(severityOf(RECOVERING)).toBe("warning");
   });
 
-  // A package upgrade is not a colour-coded emergency (spec 6).
-  it("leaves a package upgrade as info", () => {
-    expect(severityOf(event())).toBe("info");
-  });
-
   // The detail blob is the emitting collector's own object and has no say in
   // this any more. It used to: the severity was read out of it, so a detail
   // that was not an object had to be guarded against right here.

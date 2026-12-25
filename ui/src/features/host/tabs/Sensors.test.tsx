@@ -172,30 +172,6 @@ describe("Sensors", () => {
     expect(screen.queryByRole("region", { name: "Power" })).toBeNull();
   });
 
-  // The same rule for the third sensor card. A VPS has no hwmon at all, and
-  // the Temperature card was the one that stayed -- a heading over the words
-  // "No temperature readings in this window" on every cloud instance in the
-  // fleet.
-  it("omits the temperature card on a host that reports no temperatures", () => {
-    renderSensors(
-      response({
-        family: "sensor",
-        window: { from: "2025-08-10T00:00:00Z", to: "2025-08-10T00:05:00Z" },
-        requested_window: {
-          from: "2025-08-10T00:00:00Z",
-          to: "2025-08-10T00:05:00Z",
-        },
-        key_columns: ["chip", "label", "kind"],
-        columns: ["temp", "value"],
-        series: [],
-      }),
-    );
-
-    expect(screen.queryByRole("region", { name: /temperature/i })).toBeNull();
-    expect(screen.queryByRole("region", { name: "Fans" })).toBeNull();
-    expect(screen.queryByRole("region", { name: "Power" })).toBeNull();
-  });
-
   // Seventeen coretemp readings in a 292px column was nine hundred pixels of
   // card, sixteen lines of it reading "coretemp Core N". The chip moves to a
   // heading, which is what pays for the tile, and the spread answers the

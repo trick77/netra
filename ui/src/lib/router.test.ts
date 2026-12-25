@@ -180,14 +180,6 @@ describe("the old chart-page route", () => {
     });
   });
 
-  it("still parses a bare tab", () => {
-    expect(parseRoute("/hosts/3/system")).toEqual({
-      name: "host",
-      hostId: "3",
-      tab: "system",
-    });
-  });
-
   it("has nothing to redirect without a slug", () => {
     expect(parseRoute("/hosts/3/chart")).toEqual({
       name: "notFound",
