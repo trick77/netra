@@ -56,7 +56,7 @@ const gib = int64(1024) * 1024 * 1024
 // A step that cannot read its tables costs its own kinds and says so; it must
 // not fail the scan, and its kinds must not count as evaluated.
 func TestIntegrationFailedScanStepsAreLoggedNotEvaluated(t *testing.T) {
-	ctx, s := condCtx(t)
+	ctx, s := condCtx(t, store.Serial)
 	for _, table := range []string{"filesystems", "systemd_units", "host_samples", "devices", "stuck_tasks", "sensors"} {
 		if _, err := s.Pool().Exec(ctx, "ALTER TABLE "+table+" RENAME TO "+table+"_gone"); err != nil {
 			t.Fatalf("rename %s: %v", table, err)

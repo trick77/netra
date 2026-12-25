@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/trick77/netra/internal/hub/read"
+	"github.com/trick77/netra/internal/hub/store"
 )
 
 // refresh materialises a continuous aggregate.
@@ -530,7 +531,7 @@ func TestIntegrationMetricsAnswersAnEmptyWindowWithNoSeries(t *testing.T) {
 // is.
 func TestIntegrationMetricsReportsTruncation(t *testing.T) {
 	ctx := context.Background()
-	svc, pool := newService(t)
+	svc, pool := newService(t, store.Serial)
 	now := time.Now()
 	id := seedHost(t, pool, "verbose")
 
@@ -1061,7 +1062,7 @@ func TestIntegrationFleetMetricsKeepsHostsApartWhenTheyShareAKey(t *testing.T) {
 // neither may be starved by the other.
 func TestIntegrationFleetMetricsCapsEachHostSeparately(t *testing.T) {
 	ctx := context.Background()
-	svc, pool := newService(t)
+	svc, pool := newService(t, store.Serial)
 	now := time.Now()
 
 	a := seedHost(t, pool, "cap-a")

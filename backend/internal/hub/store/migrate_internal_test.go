@@ -23,7 +23,7 @@ import (
 // would hold it.
 func TestIntegrationMigrateTimesOutWaitingForTheLock(t *testing.T) {
 	ctx := context.Background()
-	s := OpenTest(t)
+	s := OpenTest(t, Serial)
 
 	holder, err := s.pool.Acquire(ctx)
 	if err != nil {
@@ -75,7 +75,7 @@ func TestIntegrationMigrateTimesOutWaitingForTheLock(t *testing.T) {
 // never actually acquired by Migrate at all.
 func TestIntegrationMigrateProceedsOnceTheLockIsFree(t *testing.T) {
 	ctx := context.Background()
-	s := OpenTest(t)
+	s := OpenTest(t, Serial)
 
 	holder, err := s.pool.Acquire(ctx)
 	if err != nil {

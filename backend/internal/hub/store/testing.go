@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -35,6 +36,18 @@ const lockNotAvailableSQLState = "55P03"
 // isSchedulerRaceError, which pairs it with the message.
 const internalErrorSQLState = "XX000"
 
+// TestOption changes how OpenTest runs its test.
+type TestOption int
+
+// Serial keeps the test off t.Parallel: it swaps a process global that a
+// parallel test would see.
+const Serial TestOption = iota
+
+// parallelTests caps the tests of one package that hold a database at once: on
+// a machine with many cores -parallel's default would run past Postgres' 100
+// connections.
+var parallelTests = make(chan struct{}, 4)
+
 // OpenTest gives the test its own database, cloned from a template that was
 // migrated once per run, and drops it again on cleanup.
 //
@@ -57,12 +70,24 @@ const internalErrorSQLState = "XX000"
 // A database per test also means tests stop sharing one, which was its own
 // running cost: a red run in this package usually meant another checkout was
 // pointed at the same SHIP_TEST_DSN, not a fault in the branch under test.
-func OpenTest(t *testing.T) *Store {
+//
+// It also marks the test parallel, since nothing but the process is shared any
+// more. A test that swaps a process global (slog.SetDefault, a package
+// variable) passes Serial.
+func OpenTest(t *testing.T, opts ...TestOption) *Store {
 	t.Helper()
+	if !slices.Contains(opts, Serial) {
+		t.Parallel()
+	}
 
 	dsn := os.Getenv("SHIP_TEST_DSN")
 	if dsn == "" {
 		t.Skip("SHIP_TEST_DSN not set; skipping integration test")
+	}
+	if !slices.Contains(opts, Serial) {
+		// Released last: cleanups run in reverse, the clone's drop comes first.
+		parallelTests <- struct{}{}
+		t.Cleanup(func() { <-parallelTests })
 	}
 
 	s, err := openTestClone(t, dsn)

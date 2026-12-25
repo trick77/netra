@@ -15,9 +15,9 @@ import (
 	netrav1 "github.com/trick77/netra/internal/shared/gen/netra/v1"
 )
 
-func condCtx(t *testing.T) (context.Context, *store.Store) {
+func condCtx(t *testing.T, opts ...store.TestOption) (context.Context, *store.Store) {
 	t.Helper()
-	s := store.OpenTest(t)
+	s := store.OpenTest(t, opts...)
 	ctx := context.Background()
 	if err := s.Migrate(ctx); err != nil {
 		t.Fatalf("migrate: %v", err)
