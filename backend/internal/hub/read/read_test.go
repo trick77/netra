@@ -16,11 +16,11 @@ import (
 )
 
 // newService brings up a migrated test database and a Service over it.
-func newService(t *testing.T) (*read.Service, *pgxpool.Pool) {
+func newService(t *testing.T, opts ...store.TestOption) (*read.Service, *pgxpool.Pool) {
 	t.Helper()
 
 	ctx := context.Background()
-	s := store.OpenTest(t)
+	s := store.OpenTest(t, opts...)
 	if err := s.Migrate(ctx); err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}

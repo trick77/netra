@@ -442,7 +442,7 @@ func TestIntegrationInsertHostSamplesFloatNullVsZero(t *testing.T) {
 // fingerprint must still be stored.
 func TestIntegrationSaveMetadataFlagsFingerprintMismatch(t *testing.T) {
 	ctx := context.Background()
-	s := store.OpenTest(t)
+	s := store.OpenTest(t, store.Serial)
 	if err := s.Migrate(ctx); err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
@@ -490,7 +490,7 @@ func TestIntegrationSaveMetadataFlagsFingerprintMismatch(t *testing.T) {
 // must not be logged as a mismatch.
 func TestIntegrationSaveMetadataDoesNotFlagFirstSighting(t *testing.T) {
 	ctx := context.Background()
-	s := store.OpenTest(t)
+	s := store.OpenTest(t, store.Serial)
 	if err := s.Migrate(ctx); err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}

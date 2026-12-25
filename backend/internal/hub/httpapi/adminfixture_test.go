@@ -24,10 +24,10 @@ const testAdminToken = "test-admin-token"
 //
 // It deliberately does not pre-create a host: the admin tests create their
 // own through the API under test, so nothing passes because of fixture setup.
-func newAdminFixture(t *testing.T) (*httptest.Server, *store.Store) {
+func newAdminFixture(t *testing.T, opts ...store.TestOption) (*httptest.Server, *store.Store) {
 	t.Helper()
 
-	s := store.OpenTest(t)
+	s := store.OpenTest(t, opts...)
 	if err := s.Migrate(context.Background()); err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}

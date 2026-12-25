@@ -15,6 +15,7 @@ import (
 
 	"github.com/trick77/netra/internal/hub/auth"
 	"github.com/trick77/netra/internal/hub/httpapi"
+	"github.com/trick77/netra/internal/hub/store"
 )
 
 // "Shown once" is a property of the whole system, not of one handler: it is
@@ -130,7 +131,7 @@ func TestIntegrationAdmin500LogLineCarriesTheRequestID(t *testing.T) {
 	if _, err := logging.Setup(logging.Options{Level: "debug", Writer: &logs}); err != nil {
 		t.Fatalf("logging.Setup: %v", err)
 	}
-	srv, s := newAdminFixture(t)
+	srv, s := newAdminFixture(t, store.Serial)
 	if _, err := s.Pool().Exec(context.Background(), `ALTER TABLE hosts RENAME TO hosts_gone`); err != nil {
 		t.Fatalf("rename hosts: %v", err)
 	}

@@ -830,23 +830,26 @@ func TestIntegrationStolenCPUDoesNotExplainLoad(t *testing.T) {
 // The same waiting load on two hosts: more than one task per thread on the
 // small one, less on the large one. The line follows the host's own threads.
 func TestIntegrationTheLoadLineFollowsTheThreads(t *testing.T) {
-	scan, key := loadSpike{load: 6, cpu: 1, threads: 4}.run(t, "small")
-	f, bad := scan.Bad[key]
-	if !bad {
-		t.Fatalf("6 waiting on 4 threads was not raised; unjudged=%v seen=%v",
-			scan.Unjudged[key], scan.Seen[key])
-	}
-	if f.Severity != conditions.SeverityWarning {
-		t.Errorf("severity = %q, want warning", f.Severity)
-	}
-	if crit, ok := f.Detail["crit"]; ok {
-		t.Errorf("detail carries crit = %v, a line load never acts on", crit)
-	}
-
-	scan, key = loadSpike{load: 6, cpu: 1, threads: 16}.run(t, "large")
-	if f, bad := scan.Bad[key]; bad || !scan.Seen[key] {
-		t.Errorf("6 waiting on 16 threads: bad=%v (%v), want judged and fine", bad, f.Detail)
-	}
+	t.Run("small", func(t *testing.T) {
+		scan, key := loadSpike{load: 6, cpu: 1, threads: 4}.run(t, "small")
+		f, bad := scan.Bad[key]
+		if !bad {
+			t.Fatalf("6 waiting on 4 threads was not raised; unjudged=%v seen=%v",
+				scan.Unjudged[key], scan.Seen[key])
+		}
+		if f.Severity != conditions.SeverityWarning {
+			t.Errorf("severity = %q, want warning", f.Severity)
+		}
+		if crit, ok := f.Detail["crit"]; ok {
+			t.Errorf("detail carries crit = %v, a line load never acts on", crit)
+		}
+	})
+	t.Run("large", func(t *testing.T) {
+		scan, key := loadSpike{load: 6, cpu: 1, threads: 16}.run(t, "large")
+		if f, bad := scan.Bad[key]; bad || !scan.Seen[key] {
+			t.Errorf("6 waiting on 16 threads: bad=%v (%v), want judged and fine", bad, f.Detail)
+		}
+	})
 }
 
 // A host with a thread count whose newest reading has no CPU sample in the
