@@ -106,6 +106,11 @@ func TestAbsentSubsystemsAreUnsetRatherThanZero(t *testing.T) {
 // exactly the gap it was built to close.
 func TestTheFleetPopulatesEveryFamily(t *testing.T) {
 	opt := Options{Smart: true, Collectors: true, Inventory: true}
+	families := []string{
+		"host", "agent", "cores", "disks", "sensors", "nets", "collectors",
+		"containers", "filesystems", "smart", "events",
+		"systemd_events", "package_events", "addresses", "packages",
+	}
 	seen := map[string]bool{}
 
 	for _, p := range Fleet() {
@@ -129,14 +134,13 @@ func TestTheFleetPopulatesEveryFamily(t *testing.T) {
 			mark(seen, "package_events", len(s.PackageEvents) > 0)
 			mark(seen, "addresses", len(s.Addresses) > 0)
 			mark(seen, "packages", len(s.Packages) > 0)
+			if len(seen) == len(families) {
+				return
+			}
 		}
 	}
 
-	for _, family := range []string{
-		"host", "agent", "cores", "disks", "sensors", "nets", "collectors",
-		"containers", "filesystems", "smart", "events",
-		"systemd_events", "package_events", "addresses", "packages",
-	} {
+	for _, family := range families {
 		if !seen[family] {
 			t.Errorf("no simulated host ever emits %s, so that table stays empty", family)
 		}
@@ -521,9 +525,10 @@ func TestSplittingAnOversizedBatchStillDeliversTheMetadata(t *testing.T) {
 	h := &host{profile: p, gen: g, meta: meta, metaHash: HashMetadata(meta), sendMeta: true}
 
 	// Enough scrapes to push the marshalled request past the split threshold.
-	opt := Options{Smart: true, Collectors: true, Inventory: true}
-	for ts := testTo.Add(-2000 * time.Minute); ts.Before(testTo); ts = ts.Add(time.Minute) {
-		h.append(g.Scrape(ts, opt))
+	// One, repeated: what it holds does not matter here, only its size.
+	scrape := g.Scrape(testTo.Add(-time.Minute), Options{Smart: true, Collectors: true, Inventory: true})
+	for range 2 * maxBodyBytes / proto.Size(h.request([]*Scrape{scrape}, true)) {
+		h.append(scrape)
 	}
 	if proto.Size(h.request(h.pending, true)) <= maxBodyBytes-bodyHeadroom {
 		t.Fatal("the test batch is not large enough to trigger a split")
@@ -718,19 +723,17 @@ func TestLiveModeStillHasEventsAfterTheBackfillWindowEnds(t *testing.T) {
 	p := Fleet()[2]
 	g := NewGenerator(p, 1, testFrom, testTo)
 
-	// Consume everything inside the backfill window first.
-	for ts := testFrom; ts.Before(testTo); ts = ts.Add(30 * time.Minute) {
-		g.Scrape(ts, Options{})
-	}
+	// Consume everything inside the backfill window first: a scrape takes
+	// every event due up to it.
+	g.Scrape(testTo.Add(-30*time.Minute), Options{})
 
-	var events int
 	for ts := testTo; ts.Before(testTo.Add(30 * 24 * time.Hour)); ts = ts.Add(30 * time.Minute) {
 		s := g.Scrape(ts, Options{})
-		events += len(s.Events) + len(s.SystemdEvents) + len(s.PackageEvents)
+		if len(s.Events)+len(s.SystemdEvents)+len(s.PackageEvents) > 0 {
+			return
+		}
 	}
-	if events == 0 {
-		t.Error("no discrete event in 30 days of live mode; the event tables would stay frozen")
-	}
+	t.Error("no discrete event in 30 days of live mode; the event tables would stay frozen")
 }
 
 func TestByNameRejectsAProfileThatDoesNotExist(t *testing.T) {
