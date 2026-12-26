@@ -122,7 +122,7 @@ func (h *loginHandler) oidcCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		slog.Warn("OIDC callback failed", "area", "login", logging.Err(err))
-		h.fail(w, r, http.StatusUnauthorized, "Sign-in did not complete.")
+		h.fail(w, r, http.StatusUnauthorized, "Login did not complete.")
 		return
 	}
 

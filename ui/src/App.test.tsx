@@ -518,7 +518,7 @@ describe("the top bar", () => {
     render(<App />);
     await screen.findByText("web-01");
 
-    const button = screen.getByRole("button", { name: "Sign out" });
+    const button = screen.getByRole("button", { name: "Log out" });
 
     expect(button).toHaveAttribute("type", "submit");
     const form = button.closest("form");
