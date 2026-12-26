@@ -173,9 +173,9 @@ export default function App() {
             does not -- the same reason the login page it lands on is
             server-rendered. */}
         <form method="post" action="/logout" className="signout">
-          <button type="submit" data-tip="Sign out">
+          <button type="submit" data-tip="Log out">
             <LogOut aria-hidden="true" />
-            <span className="sr-only">Sign out</span>
+            <span className="sr-only">Log out</span>
           </button>
         </form>
       </header>
