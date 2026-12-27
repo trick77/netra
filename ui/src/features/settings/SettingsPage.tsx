@@ -87,12 +87,7 @@ export function SettingsPage({
 
   return (
     <>
-      {/* A heading ROW, with the cards as its siblings -- see the same note
-          in HostAdminPage: `.pagehead` is a flex line, so a card nested
-          inside it is laid out beside the title, not under it. */}
-      <div className="pagehead">
-        <h1>Settings</h1>
-      </div>
+      <h1 className="sr-only">Settings</h1>
 
       {/* Appearance held one control, Theme, and netra has one theme now --
           so the card went with it rather than becoming an empty box titled

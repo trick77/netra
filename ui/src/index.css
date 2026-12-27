@@ -2585,13 +2585,8 @@ tbody tr:hover .host-cell-name {
 }
 
 /* ── The page head ────────────────────────────────────────────────────
-   One row on every page: the page's name, and off the right end whatever
-   narrows what is under it. Every page states its own name now -- the bar
-   carries no labels, so the heading is what says where you landed -- and
-   they all state it the same way.
-
-   Where .section was a baseline-aligned line of title + hint, this is a
-   flex ROW with a spacer, so the filter has the right end to itself. */
+   The hosts page's only. No page the bar names repeats its name under it:
+   those carry an .sr-only h1, for whoever reads by headings. */
 .pagehead {
   display: flex;
   align-items: center;
@@ -2603,12 +2598,10 @@ tbody tr:hover .host-cell-name {
   flex: 1;
   min-width: var(--space-4);
 }
-/* The page's name, in the serif the wordmark uses. Display size and a normal
-   weight rather than a heavier one: it is the quietest possible way to say
-   what page this is, and everything under it -- the chips, the figures, the
-   list -- is louder on purpose. */
-.pagehead h1 {
+/* How many hosts need attention, in the wordmark's serif and white. */
+.pagehead h1:not(.sr-only) {
   margin: 0;
+  color: var(--wordmark);
   font-family: var(--font-serif);
   font-size: var(--text-display);
   font-weight: 500;
@@ -2697,12 +2690,9 @@ tbody tr:hover .host-cell-name {
    .atiles row above is gone entirely and this is the only thing left, and a
    page that collapses to a single sentence reads as broken rather than as
    calm. */
-/* The figure line sits directly under the page head, tight to it and loose
-   from the chips below, so the two read as one block. It used to hang under a
-   heading that was a SENTENCE about the fleet -- "4 hosts, 2 need
-   attention" -- and was what that sentence was measured against; the heading
-   names the list now and these are the only place the counts are said. */
-.pagehead + .srail {
+/* The figure line opens the containers page, tight to the bar and loose from
+   the chips below. */
+.sr-only + .srail {
   margin-top: 0;
   margin-bottom: var(--space-4);
 }

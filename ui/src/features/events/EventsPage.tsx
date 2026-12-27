@@ -326,18 +326,7 @@ export function EventsPage({
 
   return (
     <>
-      {/* The same head every page draws: the name of the page and nothing
-          else. No glyph -- the bar carries the marks now, and a page that
-          repeats its own is saying the same thing twice.
-
-          The free-text box used to sit off the right end here. It is a FILTER,
-          and every other control that narrows this page lives one line down; a
-          box doing the same job as the four beside it, parked up in the title
-          rail, reads as a search over something larger than the list it
-          actually narrows. */}
-      <div className="pagehead">
-        <h1>Events</h1>
-      </div>
+      <h1 className="sr-only">Events</h1>
 
       {/* Everything that narrows the log, on one line: three selects by
           field, then the free text, then the window. The text box sits

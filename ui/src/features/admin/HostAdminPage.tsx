@@ -437,20 +437,7 @@ export function HostAdminPage() {
 
   return (
     <>
-      {/* `.pagehead` is a heading ROW -- a flex line holding the title and
-          whatever narrows the page (see EventsPage). Everything below is a
-          sibling of it, not a child: as a child it was laid out as another
-          column of that row, which put the whole page beside its own
-          heading. */}
-      <div className="pagehead">
-        {/* "Agents", the word the bar uses to reach this page. It headed
-            itself "Hosts" while the bar entry said Agents and the monitoring
-            list beside it also said Hosts -- one word claiming two pages,
-            which is the confusion the rename set out to end rather than to
-            move one level down. The line under it is what ties the two words
-            together: this page is where a host's AGENT gets its token. */}
-        <h1>Agents</h1>
-      </div>
+      <h1 className="sr-only">Agents</h1>
       {loadError ? (
         <p className="error" role="alert">
           {loadError}

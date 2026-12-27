@@ -461,6 +461,17 @@ describe("the top bar", () => {
     ).toHaveLength(1);
   });
 
+  // The bar names the page right above it, so the page does not again; the
+  // heading stays for whoever navigates by headings.
+  it.each(DESTINATIONS)("draws no title on %s", async (label, path) => {
+    goTo(path);
+    render(<App />);
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: label }),
+    ).toHaveClass("sr-only");
+  });
+
   // Hosts and Containers were one route with a different query string, and
   // the rail could not decide between them on route.name alone -- both lit up
   // and "you are here" stopped meaning anything. They are two routes now, and

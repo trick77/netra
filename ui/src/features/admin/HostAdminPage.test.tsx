@@ -433,40 +433,6 @@ describe("HostAdminPage", () => {
   });
 });
 
-describe("heading rows", () => {
-  it("keeps every .pagehead a heading row, with the page body as its sibling", async () => {
-    getHosts.mockResolvedValue([host]);
-    const { container } = render(<HostAdminPage />);
-
-    // Rendered, and not empty: without this the loop below would pass on a
-    // page that has drawn nothing yet, which is no assertion at all. One
-    // table and one section now that the Sites section is gone.
-    expect(await screen.findByText("web-01")).toBeInTheDocument();
-    expect(container.querySelectorAll("table")).toHaveLength(1);
-
-    const sections = [...container.querySelectorAll(".pagehead")];
-    expect(sections).toHaveLength(1);
-
-    for (const section of sections) {
-      // Keyed by the heading text rather than asserted bare: a failure has to
-      // say WHICH section leaked, and what leaked into it.
-      const heading = section.querySelector("h1")?.textContent;
-      // The spacer is part of the head row itself -- it is what pushes a
-      // filter to the right end -- so it is not a stray. Anything else is.
-      const strays = [...section.children]
-        .filter((el) => !el.classList.contains("spacer"))
-        .map((el) => el.tagName)
-        .filter((tag) => tag !== "H1" && tag !== "SPAN");
-
-      expect({ heading, strays }).toEqual({ heading, strays: [] });
-      expect({
-        heading,
-        body: section.querySelector("table, .card, .toolbar"),
-      }).toEqual({ heading, body: null });
-    }
-  });
-});
-
 // Both admin tables were hand-rolled <table> markup, which is also how they
 // came to be the only two lists in the app with no sorting: the shared Table
 // is where click-to-sort lives, and a page writing its own <thead> opts out
