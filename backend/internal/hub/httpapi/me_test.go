@@ -33,6 +33,9 @@ func TestMeNamesTheCaller(t *testing.T) {
 			Subject: opaque, Name: "Jan Muster", PreferredUsername: "jan"}), "Jan Muster"},
 		{"a username alone", session(kitauth.Claims{
 			Subject: opaque, PreferredUsername: "jan"}), "jan"},
+		{"an email alone", session(kitauth.Claims{
+			Subject: opaque, Email: "jan@example.com"}), "jan@example.com"},
+		{"an opaque subject alone", session(kitauth.Claims{Subject: opaque}), ""},
 		{"a token session", func(r *http.Request) {
 			r.AddCookie(httpapi.NewSessionCookieForTest("s3cret", ""))
 		}, "admin"},
