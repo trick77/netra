@@ -63,11 +63,9 @@
      different jobs (the size a control or a cell is set in, and the size a
      label beside it is), and a later change to one should not silently move
      the other. */
-  /* 24px, which is the wordmark's size in the bar overhead (.topbar
-     .wordmark, stated in px there because it is measured against the bar's
-     52px rather than against this scale). It was 28px, so the page title
-     out-sized the product's own name on every screen. Feeds .pagehead h1 and
-     .hosthead h1 and nothing else, so the two move together. */
+  /* 24px. At 28px the page title shouted down the product's own name in the
+     bar overhead. Feeds .pagehead h1 and .hosthead h1 and nothing else, so
+     the two move together. */
   --text-display: 1.5rem;
   --text-title: 1.25rem;
   --text-body: 1rem;
@@ -86,13 +84,6 @@
   --radius-sm: 5px;
   --radius-pill: 999px;
 
-  /* The top bar. A token rather than a literal because it is what every
-     sticky thing under it would have to clear, and what the page's first line
-     of content is measured from. It replaced a 56px RAIL, whose width was the
-     one number every breakpoint below was really about -- with the bar across
-     the top, content is the full window at every width and those thresholds
-     came down by the rail's width. */
-  --bar-h: 52px;
   /* The measure for running text. The page is --page-max wide, far wider
      than a line of prose should run, so prose is bounded per block instead.
      .note is the one prose class the app has and caps itself here; a block of
@@ -155,6 +146,9 @@
   --border-strong: #3b3b38;
   --ink: #c7c4bb;
   --ink-2: #a3a099;
+  /* The product's name and the page you are on, in the bar: trakk's value,
+     above --ink because everything beside them is quieted to --muted. */
+  --wordmark: #f4f0e8;
   /* A THIRD neutral, for a mark rather than for text: the lower half of the
      fleet row's mirrored traffic chart, against --ink-2 above the midline.
      Drawn in one neutral both halves fused into a single grey mass, which is
@@ -2331,116 +2325,84 @@ tbody tr:hover .host-cell-name {
 
 .topbar {
   /* min-width:0 for the same reason as .app > main: as a grid item at
-     min-width:auto the bar's min-content set the TRACK's width, and that
-     counts the search at its full label, which min-width:0 on .searchbox
-     does not take back. Between the 700px rule and ~775px the whole page
-     ran 775 wide and scrolled sideways (iPad mini portrait, 744: 31px).
-     With it the search shrinks into what the fixed items leave. */
+     min-width:auto a bar wider than the window widens the whole page. */
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: var(--space-4);
-  height: var(--bar-h);
-  padding-block: 0;
-  /* The bar's background runs edge to edge; its contents sit on the page's
-     own edges (--page-gutter, the same as .app > main), so the wordmark
-     lines up with the heading under it at any window width. */
+  gap: var(--space-1);
+  padding-block: var(--space-2);
+  /* The page's own edges (--page-gutter, the same as .app > main), so the
+     wordmark lines up with the heading under it at any window width. */
   padding-inline: var(--page-gutter);
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
-  /* Sticky rather than fixed: fixed would take the bar out of the grid and
-     leave the content row sized against a track nothing occupies. */
-  position: sticky;
-  top: 0;
-  /* Stated because sticky makes this a stacking context whatever we do, and
-     an unstated one sits at level 0 -- under every positioned thing in main
-     that comes after it, which is most of a page. The tooltip is the bar's
-     only label, and at level 0 it drew behind stat tiles and chart panels:
-     the one word the bar has, hidden. 5 clears main's own z-index:1 layers
-     while staying under the skip link (10), which lands on top of the bar
-     when focused, and under .cd-back (20), which has to dim the bar along
-     with everything else. */
-  z-index: 5;
 }
-/* The product's name, and the link home. Serif, at the size the login card
-   sets its own brand -- it is the one piece of type in the bar, and the bar
-   is the only place the app ever says what it is. At 32px it stood as tall
-   as the search field and took the bar over; at 24px on a 26px line box it
-   stands a step above the labels around it without owning the bar. Painted --accent, not --ink: colour
-   is what makes it the masthead now that size does not, and the bar holds
-   no severity marks for a warm hue to be confused with. The line height is
-   stated so the leading cannot push the bar past its own 52px. */
+/* The operator's dashboards share this bar, trakk's: no surface, no frame,
+   and it scrolls away with the page. The product's name is the link home. */
 .topbar .wordmark {
   flex: none;
-  font-family: var(--font-serif);
-  font-size: 24px;
-  line-height: 26px;
-  font-weight: 500;
-  letter-spacing: -0.01em;
-  color: var(--accent);
+  margin-right: var(--space-4);
+  font: 400 22px/32px var(--font-serif);
+  letter-spacing: 0.01em;
+  color: var(--wordmark);
   text-decoration: none;
-  /* On top of the bar's own --space-4: the name is the masthead and the
-     field beside it is a control, and at the bar's uniform gap the two read
-     as one group. --space-5 in total sets the name off from the row of
-     controls without a rule between them. */
-  margin-right: calc(var(--space-5) - var(--space-4));
+  white-space: nowrap;
 }
 .topbar .wordmark:hover {
   color: #fff;
 }
-.topbar .spacer {
-  flex: 1;
-}
-/* The bar's search, drawn as a field and behaving as a button: see
-   ui/CommandPalette.tsx for why it is not an input. .ctl's own frame and
-   height, so it stands in the bar exactly as a filter box stands in a
-   toolbar, with the glyph and the key cap inset at either end. It is the
-   only thing in the bar that gives width: the wordmark, the five squares
-   and the action are all fixed, so the shrink has to land somewhere, and a
-   field is the one control that reads the same 200px narrower. */
-.searchbox {
-  flex: 0 1 320px;
+/* The bar's right end: controls and who is logged in, a size under the
+   destinations and as quiet as they are at rest. */
+.barend {
+  display: flex;
+  align-items: center;
+  gap: 18px;
   min-width: 0;
+  margin-left: auto;
+  font-size: 13px;
+  line-height: 32px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.barend a,
+.barend button {
+  flex: none;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--muted);
+  text-decoration: none;
+  cursor: pointer;
+  transition: color 120ms ease;
+}
+.barend a:hover,
+.barend button:hover {
+  color: var(--ink);
+}
+/* An identity provider may name a person by a whole email address. */
+.barname {
+  min-width: 0;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.barend .barsearch {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: var(--space-2);
-  height: 34px;
-  padding: 0 8px 0 9px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-ui);
-  background: var(--surface);
-  color: var(--muted-2);
-  font: inherit;
-  font-size: var(--text-label);
-  text-align: left;
-  cursor: pointer;
+  min-width: 32px;
 }
-.searchbox:hover {
-  background: var(--surface-2);
-  color: var(--ink-2);
-}
-.searchbox:focus-visible {
-  outline: 2px solid var(--accent-fill);
-  outline-offset: 1px;
-  border-color: var(--accent-fill);
-}
-.searchbox > svg {
+.barsearch > svg {
   flex: none;
   width: 15px;
   height: 15px;
   stroke-width: 1.75;
 }
-/* The label is what gives, before the field does: a placeholder is a hint,
-   and a hint is the first thing a narrow window can afford to lose. */
-.searchbox-label {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.searchbox .kbd {
-  flex: none;
+/* The hint without its cap: a frame here would be the bar's only one. */
+.barsearch .kbd {
+  padding: 0;
+  border: 0;
 }
 
 /* --- the palette itself --- */
@@ -2448,7 +2410,7 @@ tbody tr:hover .host-cell-name {
 /* Near the top rather than centred, unlike the chart dialog: this one is
    typed into and read downwards, so the list grows away from the caret
    instead of shifting it. Same dim over the page, and it covers the bar the
-   control sits in -- the bar is z-index 5, this is 20. */
+   control sits in. */
 .pal-back {
   position: fixed;
   inset: 0;
@@ -2564,127 +2526,43 @@ tbody tr:hover .host-cell-name {
   font-size: var(--text-micro);
   color: var(--muted);
 }
-/* The bar's action, drawn as the app's other filter-row controls are: the
-   plain .btn, on --surface inside a --border-strong frame. It shipped as
-   .btn.primary -- an accent-filled block -- which made the loudest thing in
-   the app a link to a page nobody visits twice, and left the bar with two
-   competing marks once the current-page square was there too. .btn's own
-   34px is a .seg's 32 plus its frame, so the two already stand the same
-   height; only the ink is quieted, to the glyphs' own --ink-2. Written
-   .btn.addhost because .btn sets its own colour further down the file, and
-   a bare .addhost -- same specificity, earlier -- lost the cascade to it. */
-.btn.addhost {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--ink-2);
-}
-.btn.addhost:hover {
-  color: var(--ink);
-  background: var(--surface-2);
-}
-.addhost svg {
-  width: 15px;
-  height: 15px;
-  stroke-width: 2;
-}
 .nav {
   display: flex;
   align-items: center;
   flex: none;
+  /* The two groups, what is watched and what is set up, apart by space
+     alone. */
+  gap: 20px;
 }
 .navgroup {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--space-1);
 }
-/* The destinations by name; sign out, a control and no destination, as a
-   glyph in a square at the end of the bar. */
-.nav a,
-.signout button {
-  display: grid;
-  place-items: center;
-  height: 32px;
-  padding: 0 11px;
-  border-radius: var(--radius-sm);
+.nav a {
+  padding: 0 10px;
   font-size: var(--text-label);
-  color: var(--ink-2);
-  /* A control: it answers the pointer with a ground below. Stated rather
-     than inherited from `a`, which the hover underline now outranks. */
+  line-height: 32px;
+  color: var(--muted);
+  /* Stated: the hover underline outranks what `a` says at rest. */
   text-decoration: none;
-  position: relative;
-  /* Same 120ms ease .atile uses -- this app has one hover timing. */
-  transition:
-    background 120ms ease,
-    color 120ms ease;
-}
-.nav a:hover,
-.signout button:hover {
-  background: var(--surface-2);
-  color: var(--ink);
-}
-.signout {
-  flex: none;
-  margin-left: calc(-1 * var(--space-2));
-}
-.signout button {
-  width: 36px;
-  height: 36px;
-  padding: 0;
-  border: 0;
-  background: none;
-  font-family: inherit;
-  cursor: pointer;
-}
-.signout svg {
-  width: 20px;
-  height: 20px;
-  stroke-width: 1.5;
-}
-/* Where you are: the fill, and nothing else. An accent bar under the current
-   glyph was tried and removed -- in a bar whose one coloured thing is Add
-   host, a second accent mark competes with the only action on the page, and
-   it read as a stray rule rather than as a marker.
-   --surface-2 was enough against the page's --bg while this was a rail; the
-   bar is itself --surface, so the square goes a rung further up the ladder to
-   --raised and the glyph to full --ink. That is a step you see without
-   looking for it, which is the whole job. */
-.nav a[aria-current],
-.nav a[aria-current]:hover {
-  background: var(--raised);
-  color: var(--ink);
-}
-/* Sign out's label. Drawn in CSS rather than with the title attribute: the
-   native tooltip waits about a second. Decorative by necessity -- generated
-   content is not reliably announced -- so the button also carries the word
-   in .sr-only. Anchored by its right edge: the button is a few px from the
-   window's, and even an invisible bubble past it scrolls the page. */
-.signout button::after {
-  content: attr(data-tip);
-  position: absolute;
-  right: 0;
-  top: calc(100% + var(--space-2));
   white-space: nowrap;
-  background: var(--raised);
-  color: var(--ink);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  padding: 5px var(--space-2);
-  font-size: var(--text-micro);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 90ms ease;
-  z-index: 10;
+  transition: color 120ms ease;
 }
-.signout button:hover::after,
-.signout button:focus-visible::after {
-  opacity: 1;
+.nav a:hover {
+  color: var(--ink);
+}
+/* Where you are. The line works only while it is the bar's one accent mark:
+   beside a framed or filled Add host it read as a stray rule and was removed
+   once. */
+.nav a[aria-current] {
+  color: var(--wordmark);
+  box-shadow: inset 0 -2px 0 var(--accent);
 }
 @media (prefers-reduced-motion: reduce) {
   .nav a,
-  .signout button,
-  .signout button::after {
+  .barend a,
+  .barend button {
     transition: none;
   }
 }
@@ -4634,50 +4512,31 @@ svg.spark {
   white-space: nowrap;
 }
 
-/* Between the full bar and the two-line one: the search gives up its words. */
-@media (max-width: 940px) {
-  .searchbox-label,
-  .searchbox .kbd {
+/* Between the full bar and the two-line one: first the name goes, then the
+   search's words. */
+@media (max-width: 1099px) {
+  .barname {
     display: none;
   }
-  .searchbox {
-    flex: none;
-    width: 36px;
-    justify-content: center;
-    padding: 0;
+}
+@media (max-width: 940px) {
+  .barsearch-label,
+  .barsearch .kbd {
+    display: none;
   }
 }
 
 /* ── The bar takes a second line ───────────────────────────────────────
    The five words and everything beside them need about 720px. Under that the
-   nav gets a row of its own and nothing is dropped but Add host's words: the
-   "+" is the same target in the same frame. */
+   nav gets a row of its own. */
 @media (max-width: 760px) {
-  .btn.addhost {
-    padding-inline: var(--space-2);
-  }
-  /* Off the screen but not out of the link's name. */
-  .addhost span {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
-  .addhost svg {
-    width: 18px;
-    height: 18px;
-  }
   /* One narrower gutter for the bar AND the page, so the wordmark stays
      over the heading here too. */
   :root {
     --gutter: var(--space-3);
   }
   .topbar {
-    gap: var(--space-2);
-    height: auto;
     flex-wrap: wrap;
-    padding-block: var(--space-2);
   }
   /* Ordered, not just wrapped: in source order the nav would push what
      follows it onto a third line. */
@@ -4685,9 +4544,10 @@ svg.spark {
     order: 2;
     flex: 1 0 100%;
     margin-inline: -8px;
+    gap: var(--space-2);
   }
   .navgroup {
-    width: 100%;
+    gap: 0;
   }
   .nav a {
     padding-inline: 8px;
@@ -4696,13 +4556,13 @@ svg.spark {
     padding-block: var(--space-4) 64px;
   }
 }
-/* 320px: five words with 8px either side are 20px more than the row. */
+/* 320px less a classic scrollbar is 305: the five words fit with 1px spare. */
 @media (max-width: 360px) {
-  .nav a {
-    padding-inline: 5px;
+  .topbar .nav {
+    gap: 2px;
   }
-  .navgroup {
-    gap: 0;
+  .nav a {
+    padding-inline: 4px;
   }
 }
 

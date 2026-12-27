@@ -705,6 +705,13 @@ export function getConfig(): Promise<HubConfig> {
   return request<HubConfig>("/api/v1/config");
 }
 
+/** Who is logged in; "admin" for a session minted from the admin token. */
+export type Me = { name: string };
+
+export function getMe(): Promise<Me> {
+  return request<Me>("/api/v1/me");
+}
+
 /** One channel's answer to a test notification. error is the channel's own
  * reason, scrubbed of credentials by the hub. */
 export type NotifyDelivery = { channel: string; ok: boolean; error?: string };
