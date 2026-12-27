@@ -47,6 +47,9 @@ func NewRouter(a *auth.Authenticator, s *store.Store, cfg config.Config, oidcSvc
 	// to a login page instead. Both accept the same credential.
 	mux.Handle("/api/v1/", RequireAdmin(cfg.AdminToken, false,
 		NewAdminHandler(svc, rd, time.Now, cfg.HubURL, channels)))
+	// Not on the admin handler's mux: it reads the session cookie, which only
+	// the auth code around that handler knows.
+	mux.Handle("GET /api/v1/me", RequireAdmin(cfg.AdminToken, false, NewMeHandler(cfg.AdminToken)))
 
 	// /login and /logout sit outside RequireAdmin: this is where an
 	// unauthenticated browser is sent, so gating them would loop.
