@@ -184,6 +184,24 @@ describe("the bar's search", () => {
     expect(focus).toHaveBeenCalledWith({ preventScroll: true });
   });
 
+  it("hands focus back to where the shortcut was pressed", async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <BarSearch go={vi.fn()} />
+        <input aria-label="Filter hosts" />
+      </>,
+    );
+    const filter = screen.getByRole("textbox", { name: "Filter hosts" });
+    await user.click(filter);
+
+    await user.keyboard("{Meta>}k{/Meta}");
+    await screen.findByRole("option", { name: /db-011/ });
+    await user.keyboard("{Escape}");
+
+    expect(filter).toHaveFocus();
+  });
+
   it("opens outside the bar, whose link styles would reach its rows", async () => {
     const user = userEvent.setup();
     const { container } = render(<BarSearch go={vi.fn()} />);

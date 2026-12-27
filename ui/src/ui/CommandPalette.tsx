@@ -36,6 +36,8 @@ import { routePath } from "../lib/router";
 export function BarSearch({ go }: { go: (to: string) => void }) {
   const [open, setOpen] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
+  /** What had the focus when the chord opened the palette. */
+  const openerRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     // Cmd+K on a Mac, Ctrl+K elsewhere -- and both are accepted on both, so
@@ -51,6 +53,15 @@ export function BarSearch({ go }: { go: (to: string) => void }) {
       if (e.key !== "k" && e.key !== "K") return;
       if (!e.metaKey && !e.ctrlKey) return;
       e.preventDefault();
+      // Pressed again while open, the focus is the palette's own field.
+      const at = document.activeElement;
+      if (
+        at instanceof HTMLElement &&
+        at !== document.body &&
+        !at.closest(".pal")
+      ) {
+        openerRef.current = at;
+      }
       setOpen(true);
     };
     document.addEventListener("keydown", onKey);
@@ -59,13 +70,23 @@ export function BarSearch({ go }: { go: (to: string) => void }) {
 
   const close = useCallback(() => {
     setOpen(false);
-    // Back to the control that opened it. Without this focus lands on
+    // Back to where the reader was. Without this focus lands on
     // document.body and the next Tab starts from the top of the page --
-    // the same return ChartDetail makes for the same reason. Without
-    // scrolling: the bar is off screen on a scrolled page, and closing the
-    // palette there must not throw the reader back to the top.
-    buttonRef.current?.focus({ preventScroll: true });
+    // the same return ChartDetail makes for the same reason. The button is
+    // the fallback, and without scrolling: the bar is off screen on a
+    // scrolled page, and closing the palette there must not throw the reader
+    // back to the top.
+    const from = openerRef.current;
+    openerRef.current = null;
+    const back = from?.isConnected ? from : buttonRef.current;
+    back?.focus({ preventScroll: true });
   }, []);
+
+  // A row was taken: what had the focus is on the page being left.
+  const pick = (to: string) => {
+    openerRef.current = null;
+    go(to);
+  };
 
   return (
     <>
@@ -88,7 +109,8 @@ export function BarSearch({ go }: { go: (to: string) => void }) {
       </button>
       {/* On the body: inside the bar its rows would take the bar's own link
           styles, size and nowrap. */}
-      {open && createPortal(<Palette go={go} onClose={close} />, document.body)}
+      {open &&
+        createPortal(<Palette go={pick} onClose={close} />, document.body)}
     </>
   );
 }
