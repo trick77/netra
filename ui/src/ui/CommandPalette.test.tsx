@@ -170,13 +170,26 @@ describe("the bar's search", () => {
     const user = userEvent.setup();
     render(<BarSearch go={vi.fn()} />);
     await open(user);
+    const button = screen.getByRole("button", {
+      name: "Search hosts and containers",
+    });
+    const focus = vi.spyOn(button, "focus");
 
     await user.keyboard("{Escape}");
 
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(
-      screen.getByRole("button", { name: "Search hosts and containers" }),
-    ).toHaveFocus();
+    expect(button).toHaveFocus();
+    // The bar scrolls away with the page: a plain focus() would pull the
+    // reader back to the top.
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+  });
+
+  it("opens outside the bar, whose link styles would reach its rows", async () => {
+    const user = userEvent.setup();
+    const { container } = render(<BarSearch go={vi.fn()} />);
+    await open(user);
+
+    expect(container).not.toContainElement(screen.getByRole("dialog"));
   });
 
   it("says so when nothing matches, quoting what was typed", async () => {

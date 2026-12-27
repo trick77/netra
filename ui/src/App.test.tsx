@@ -536,6 +536,30 @@ describe("the top bar", () => {
     );
   });
 
+  // The app outlives a session: the login page is one of its routes, so the
+  // name in the bar has to be asked for again behind it.
+  it("names the next person after a login, not the last one", async () => {
+    goTo("/login");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("", { status: 200 })),
+    );
+    try {
+      render(<App />);
+      expect(api.getMe).not.toHaveBeenCalled();
+      vi.mocked(api.getMe).mockResolvedValue({ name: "admin" });
+
+      await userEvent.type(screen.getByLabelText("Admin token"), "s3cret");
+      await userEvent.click(screen.getByRole("button", { name: "Log in" }));
+
+      expect(
+        await screen.findByTitle("Logged in as admin"),
+      ).toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   // The name is an extra: an older hub without the route, or one failed
   // request, must not take the bar or the page with it.
   it("keeps the bar without a name when nobody can be named", async () => {

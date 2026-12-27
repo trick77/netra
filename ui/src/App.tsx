@@ -100,10 +100,6 @@ export default function App() {
 
   useDocumentTitle(route);
 
-  // Polled only so a failed first answer is made up for; the error goes
-  // nowhere, since an expired session is every screen's own poll to notice.
-  const { data: me } = usePoll(getMe, POLL_MAX_MS);
-
   return (
     <div className="app" onClick={onClick}>
       {/* A keyboard user should not have to walk the nav and the toolbar on
@@ -177,11 +173,9 @@ export default function App() {
               keeps its own button until adding a host is a dialog this can
               open. */}
           <a href="/admin/hosts">Add host</a>
-          {me && (
-            <span className="barname" title={`Logged in as ${me.name}`}>
-              {me.name}
-            </span>
-          )}
+          {/* Unmounted on the login page, which this app outlives: the next
+              person to log in there must not read the last one's name. */}
+          {route.name !== "login" && <LoggedInAs />}
           {/* A form, not a link: POST /logout is what clears the cookie, and a
               GET would let a prefetch or a link-scanner sign someone out.
               Posting for real also means sign-out still works when the bundle
@@ -196,6 +190,18 @@ export default function App() {
         <Screen route={route} search={search} go={go} />
       </main>
     </div>
+  );
+}
+
+function LoggedInAs() {
+  // Polled only so a failed first answer is made up for; the error goes
+  // nowhere, since an expired session is every screen's own poll to notice.
+  const { data: me } = usePoll(getMe, POLL_MAX_MS);
+  if (me === null) return null;
+  return (
+    <span className="barname" title={`Logged in as ${me.name}`}>
+      {me.name}
+    </span>
   );
 }
 
