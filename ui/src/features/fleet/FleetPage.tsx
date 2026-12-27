@@ -548,13 +548,14 @@ export function FleetPage({
   // what a filter left: the title is about the fleet.
   const markFor = marksOf(hostRows, rowSeverity, rowSporadic, now);
   const needAttention = hostRows.filter((row) => markFor(row) !== null).length;
-  // Whether anybody has said what is wrong. Without an answer the title must
-  // not call the fleet healthy.
+  // Whether anybody has said what is wrong. Without an answer any count would
+  // be too low.
   const judged =
     (conditionError === null || conditionError === undefined) &&
     (injectedConditions !== undefined ||
       conditionRows !== undefined ||
       fetchedConditions !== null);
+  const title = judged ? fleetTitle(needAttention) : null;
   const traffic = fleetTraffic(hostRows, now);
 
   const filterLabel = entity === "hosts" ? "Filter hosts" : "Filter containers";
@@ -661,7 +662,9 @@ export function FleetPage({
       {entity === "hosts" ? (
         <div className="pagehead fleethead">
           <div className="fleetsum">
-            <h1>{fleetTitle(hostRows.length, needAttention, judged)}</h1>
+            <h1 className={title === null ? "sr-only" : undefined}>
+              {title ?? "Hosts"}
+            </h1>
             {hostRows.length > 0 ? (
               <p className="fleetline">
                 {freshness(hostRows, now)}{" "}
@@ -926,23 +929,15 @@ function plainClick(event: MouseEvent): boolean {
 }
 
 /**
- * The hosts page's title: how many hosts need someone. "Hosts" while there is
- * no answer to give -- no hosts, or nobody could be asked what is wrong.
+ * The hosts page's title: how many hosts need someone, and null when none
+ * does. A healthy fleet gets no line saying so, and the count is not set
+ * against the fleet's size.
  */
-export function fleetTitle(
-  hosts: number,
-  needAttention: number,
-  judged: boolean,
-): string {
-  if (hosts === 0 || !judged) return "Hosts";
-  if (hosts === 1)
-    return needAttention === 1
-      ? "1 host needs attention"
-      : "1 host, nothing needs attention";
-  if (needAttention === 0) return `All ${hosts} hosts are healthy`;
-  return `${needAttention} of ${hosts} hosts ${
-    needAttention === 1 ? "needs" : "need"
-  } attention`;
+export function fleetTitle(needAttention: number): string | null {
+  if (needAttention === 0) return null;
+  return needAttention === 1
+    ? "1 host needs attention"
+    : `${needAttention} hosts need attention`;
 }
 
 /** How fresh the fleet is, said once: the oldest report among the hosts that

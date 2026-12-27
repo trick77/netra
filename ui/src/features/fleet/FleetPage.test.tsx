@@ -190,18 +190,27 @@ describe("FleetPage entity tabs", () => {
     expect(
       screen.getByRole("heading", {
         level: 1,
-        name: "1 of 2 hosts needs attention",
+        name: "1 host needs attention",
       }),
     ).toBeInTheDocument();
   });
 
-  it("claims nothing about a fleet nobody has judged", () => {
-    expect(fleetTitle(3, 0, false)).toBe("Hosts");
-    expect(fleetTitle(0, 0, true)).toBe("Hosts");
-    expect(fleetTitle(3, 0, true)).toBe("All 3 hosts are healthy");
-    expect(fleetTitle(3, 2, true)).toBe("2 of 3 hosts need attention");
-    expect(fleetTitle(1, 1, true)).toBe("1 host needs attention");
-    expect(fleetTitle(1, 0, true)).toBe("1 host, nothing needs attention");
+  it("counts the hosts that need attention, never the fleet", () => {
+    expect(fleetTitle(2)).toBe("2 hosts need attention");
+    expect(fleetTitle(1)).toBe("1 host needs attention");
+    expect(fleetTitle(0)).toBeNull();
+  });
+
+  // No line about a healthy fleet; the page's name stays for screen readers.
+  it("shows no headline when nothing needs attention", () => {
+    renderPage({
+      rows: [makeRow({ id: 1 })],
+      conditionRows: [],
+      catalogue: CATALOGUE,
+    });
+
+    expect(screen.getByRole("heading", { level: 1 })).toHaveClass("sr-only");
+    expect(screen.queryByText(/healthy|needs? attention/i)).toBeNull();
   });
 
   it("names the host in the group header and not again on every row", () => {
