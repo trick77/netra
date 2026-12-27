@@ -25,13 +25,12 @@ import { routePath } from "../lib/router";
  * Sensors tab is nothing at all. This reaches the whole inventory from
  * anywhere, which is why it lives in the bar rather than in a toolbar.
  *
- * The control is a BUTTON drawn as a field, not a field. A real input would
- * have to either search in place -- a second results surface in a 52px bar --
- * or open this on focus, which traps a Tab: focus enters, the dialog steals
- * it, and the next Tab is inside a thing the reader never asked to open.
- * Clicking it opens the palette and the palette's own input takes the caret,
- * so typing straight after the click still works, which is the only thing
- * the field shape was promising.
+ * The control is a BUTTON, not a field. A real input would have to either
+ * search in place -- a second results surface in the bar -- or open this on
+ * focus, which traps a Tab: focus enters, the dialog steals it, and the next
+ * Tab is inside a thing the reader never asked to open. Clicking it opens the
+ * palette and the palette's own input takes the caret, so typing straight
+ * after the click works.
  */
 export function BarSearch({ go }: { go: (to: string) => void }) {
   const [open, setOpen] = useState(false);
@@ -70,11 +69,13 @@ export function BarSearch({ go }: { go: (to: string) => void }) {
       <button
         type="button"
         ref={buttonRef}
-        className="searchbox"
+        className="barsearch"
+        // Stated, because a narrow window hides the word.
+        aria-label="Search hosts and containers"
         onClick={() => setOpen(true)}
       >
         <Search aria-hidden="true" />
-        <span className="searchbox-label">Search hosts and containers</span>
+        <span className="barsearch-label">Search</span>
         {/* Decoration: the shortcut is announced by the button's own name
             instead, because a screen reader spelling out "command K" as a
             second label after the words reads as two controls. */}

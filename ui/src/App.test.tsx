@@ -20,6 +20,7 @@ vi.mock("./lib/api", async () => {
     getPackages: vi.fn(),
     getUnits: vi.fn(),
     getConfig: vi.fn(),
+    getMe: vi.fn(),
   };
 });
 
@@ -58,6 +59,7 @@ beforeEach(() => {
   vi.mocked(api.getAddresses).mockResolvedValue([]);
   vi.mocked(api.getPackages).mockResolvedValue([]);
   vi.mocked(api.getUnits).mockResolvedValue([]);
+  vi.mocked(api.getMe).mockResolvedValue({ name: "jan" });
   // The host admin page's own two calls. Unmocked they fall through to the
   // real fetch, so a test that only asks which nav link is current would make
   // a network request in jsdom and settle after the test had finished.
@@ -524,6 +526,26 @@ describe("the top bar", () => {
     const form = button.closest("form");
     expect(form).toHaveAttribute("action", "/logout");
     expect(form?.getAttribute("method")?.toLowerCase()).toBe("post");
+  });
+
+  it("names who is logged in", async () => {
+    render(<App />);
+
+    expect(await screen.findByTitle("Logged in as jan")).toHaveTextContent(
+      "jan",
+    );
+  });
+
+  // The name is an extra: an older hub without the route, or one failed
+  // request, must not take the bar or the page with it.
+  it("keeps the bar without a name when nobody can be named", async () => {
+    vi.mocked(api.getMe).mockRejectedValue(new ApiError(404, "not found"));
+    render(<App />);
+    await screen.findByText("web-01");
+
+    expect(api.getMe).toHaveBeenCalled();
+    expect(screen.queryByTitle(/Logged in as/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Log out" })).toBeInTheDocument();
   });
 
   // The wordmark is the only way home now that the first nav item is not the

@@ -7,13 +7,20 @@ import {
   getEvents,
   getHost,
   getHosts,
+  getMe,
   getMetrics,
   type Container,
   type Event,
   type Host,
   type MetricsResponse,
 } from "./lib/api";
-import { POLL_MS, seriesWhenDue, usePoll, type HeldSeries } from "./lib/poll";
+import {
+  POLL_MAX_MS,
+  POLL_MS,
+  seriesWhenDue,
+  usePoll,
+  type HeldSeries,
+} from "./lib/poll";
 import {
   rangeFromSearch,
   useLocation,
@@ -70,7 +77,7 @@ import {
 import { SettingsPage, loadRange } from "./features/settings/SettingsPage";
 import { LoginPage } from "./features/auth/LoginPage";
 import { HostAdminPage } from "./features/admin/HostAdminPage";
-import { LogOut, Plus, Prohibition } from "iconoir-react";
+import { Prohibition } from "iconoir-react";
 
 /**
  * The composition root: it owns the URL, the polling, and the one decision
@@ -92,6 +99,10 @@ export default function App() {
   const onClick = useDelegatedNavigation(go);
 
   useDocumentTitle(route);
+
+  // Polled only so a failed first answer is made up for; the error goes
+  // nowhere, since an expired session is every screen's own poll to notice.
+  const { data: me } = usePoll(getMe, POLL_MAX_MS);
 
   return (
     <div className="app" onClick={onClick}>
@@ -140,6 +151,8 @@ export default function App() {
             <NavLink href="/events" active={here(route.name, "events")}>
               Events
             </NavLink>
+          </div>
+          <div className="navgroup">
             {/* "Agents", not "Hosts", now that the list of machines is called
                 Hosts: this is where an agent's token is minted and the
                 command that installs it is shown, which is the fleet's other
@@ -154,30 +167,30 @@ export default function App() {
             </NavLink>
           </div>
         </nav>
-        <div className="spacer" />
-        {/* Reachable from every page: the fleet filter only ever reaches the
-            list it sits in, and a container could not be found at all
-            without knowing its host first. */}
-        <BarSearch go={go} />
-        {/* The one action the app has. It goes to Agents, which is where a
-            token is minted and the install command is shown -- that page
-            keeps its own button until adding a host is a dialog this can
-            open. */}
-        <a className="btn addhost" href="/admin/hosts">
-          <Plus aria-hidden="true" />
-          <span>Add host</span>
-        </a>
-        {/* A form, not a link: POST /logout is what clears the cookie, and a
-            GET would let a prefetch or a link-scanner sign someone out.
-            Posting for real also means sign-out still works when the bundle
-            does not -- the same reason the login page it lands on is
-            server-rendered. */}
-        <form method="post" action="/logout" className="signout">
-          <button type="submit" data-tip="Log out">
-            <LogOut aria-hidden="true" />
-            <span className="sr-only">Log out</span>
-          </button>
-        </form>
+        <div className="barend">
+          {/* Reachable from every page: the fleet filter only ever reaches the
+              list it sits in, and a container could not be found at all
+              without knowing its host first. */}
+          <BarSearch go={go} />
+          {/* The one action the app has. It goes to Agents, which is where a
+              token is minted and the install command is shown -- that page
+              keeps its own button until adding a host is a dialog this can
+              open. */}
+          <a href="/admin/hosts">Add host</a>
+          {me && (
+            <span className="barname" title={`Logged in as ${me.name}`}>
+              {me.name}
+            </span>
+          )}
+          {/* A form, not a link: POST /logout is what clears the cookie, and a
+              GET would let a prefetch or a link-scanner sign someone out.
+              Posting for real also means sign-out still works when the bundle
+              does not -- the same reason the login page it lands on is
+              server-rendered. */}
+          <form method="post" action="/logout">
+            <button type="submit">Log out</button>
+          </form>
+        </div>
       </header>
       <main id="main" tabIndex={-1}>
         <Screen route={route} search={search} go={go} />
