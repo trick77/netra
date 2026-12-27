@@ -195,6 +195,23 @@ docker compose restart timescaledb
 
 A fresh install needs none of this.
 
+### Updating TimescaleDB
+
+A new image only replaces the files; the database keeps the extension version
+it was created with until it is told otherwise. The hub does that on startup
+and logs `timescaledb extension updated`. There is no way back to the older
+version except a backup, so take one before bumping the image.
+
+If it logs `timescaledb extension update failed` instead, the hub still runs on
+the old version. Update by hand, with the hub stopped:
+
+```sh
+docker compose stop netra
+docker compose exec timescaledb psql -X -U netra -d netra -c 'ALTER EXTENSION timescaledb UPDATE'
+docker compose restart timescaledb
+docker compose up -d
+```
+
 ---
 
 ## Notifications
