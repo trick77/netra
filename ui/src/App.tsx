@@ -197,7 +197,7 @@ function LoggedInAs() {
   // Polled only so a failed first answer is made up for; the error goes
   // nowhere, since an expired session is every screen's own poll to notice.
   const { data: me } = usePoll(getMe, POLL_MAX_MS);
-  if (me === null) return null;
+  if (!me?.name) return null;
   return (
     <span className="barname" title={`Logged in as ${me.name}`}>
       {me.name}

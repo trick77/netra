@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"cmp"
 	"net/http"
 
 	"github.com/trick77/ship/kit/httpx"
@@ -17,13 +18,10 @@ func NewMeHandler(adminToken string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		name := adminName
 		if c, ok := sessions.Read(r); ok && c.Subject != adminTokenSubject {
-			// The full name first, as trakk does: a provider may send it
-			// without a username or email, and Username then answers with the
-			// opaque subject.
-			name = c.Name
-			if name == "" {
-				name = c.Username()
-			}
+			// The full name first, as trakk does. Not Claims.Username, which
+			// ends at the subject: an opaque id is no name, and "" lets the UI
+			// show none.
+			name = cmp.Or(c.Name, c.PreferredUsername, c.Email)
 		}
 		// The answer belongs to the cookie: a cached one would survive a
 		// logout and name the previous user.

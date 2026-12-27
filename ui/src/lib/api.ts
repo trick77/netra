@@ -705,7 +705,8 @@ export function getConfig(): Promise<HubConfig> {
   return request<HubConfig>("/api/v1/config");
 }
 
-/** Who is logged in; "admin" for a session minted from the admin token. */
+/** Who is logged in; "admin" for a session minted from the admin token, ""
+ * when the identity provider sent nothing but an id. */
 export type Me = { name: string };
 
 export function getMe(): Promise<Me> {
