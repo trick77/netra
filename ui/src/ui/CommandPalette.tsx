@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { BoxIso, Search, Server } from "iconoir-react";
 import {
   getFleetContainers,
@@ -60,8 +61,10 @@ export function BarSearch({ go }: { go: (to: string) => void }) {
     setOpen(false);
     // Back to the control that opened it. Without this focus lands on
     // document.body and the next Tab starts from the top of the page --
-    // the same return ChartDetail makes for the same reason.
-    buttonRef.current?.focus();
+    // the same return ChartDetail makes for the same reason. Without
+    // scrolling: the bar is off screen on a scrolled page, and closing the
+    // palette there must not throw the reader back to the top.
+    buttonRef.current?.focus({ preventScroll: true });
   }, []);
 
   return (
@@ -83,7 +86,9 @@ export function BarSearch({ go }: { go: (to: string) => void }) {
           {shortcutHint()}
         </span>
       </button>
-      {open && <Palette go={go} onClose={close} />}
+      {/* On the body: inside the bar its rows would take the bar's own link
+          styles, size and nowrap. */}
+      {open && createPortal(<Palette go={go} onClose={close} />, document.body)}
     </>
   );
 }
@@ -207,8 +212,7 @@ function Palette({
 
   return (
     // The backdrop closes on a click and the panel stops the click inside
-    // itself, exactly as the chart dialog does -- and it dims the bar too,
-    // which sits three stacking levels below this one.
+    // itself, exactly as the chart dialog does -- and it dims the bar too.
     <div className="pal-back" onClick={onClose}>
       <div
         className="pal"
