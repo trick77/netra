@@ -264,6 +264,12 @@ What is sent, one message per host per minute at most:
 - **Critical events** (kernel disk/NVMe/ATA errors, OOM kills, ...): only events
   at most 15 minutes old, so an agent replaying its buffer after an outage does
   not resend the past hour. One message per host, type and device per hour.
+- **The hub's own database jobs** (rollups, retention, pruning): one message
+  when jobs are more than an hour overdue for a success, repeated every
+  `BACKEND_NOTIFY_REPEAT`, and one when all succeed again. About no host, so it
+  cannot be muted and is not in the events log; the hub's log has each job,
+  with or without channels. A hub restart during an outage warns again,
+  or sends no all-clear when the jobs recover right after it.
 
 **Mutes** silence one alert: on the host page, each alert line and each
 notifying critical event has a Mute, for 1 h, 24 h, permanently or (for an
@@ -279,7 +285,7 @@ ends if it is still open; an all-clear under a mute is dropped.
 none) and sends a test message through each, reporting per channel whether it
 was accepted and why not. The test bypasses mutes and is not logged as an event.
 
-Every message sent is an event of type `notification` in the events log, on
+Every message about a host is an event of type `notification` in the events log, on
 its host, listing the alerts it carried and any channel it failed on. A
 message that reached no channel is logged once, as a warning, until one gets
 through again (and again for each alert that joins it meanwhile).

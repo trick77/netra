@@ -980,6 +980,18 @@ Indexes:
 
 ## Types not stored as rows
 
+### dbjobs.Job
+
+In `internal/hub/dbjobs`. Job is one job that has gone too long without a success.
+
+| Field | Type | Doc |
+| --- | --- | --- |
+| `ID` | `int32` |  |
+| `Proc` | `string` |  |
+| `Target` | `string` | Target is the aggregate or hypertable it works on, "" for none. |
+| `LastSuccess` | `*time.Time` | LastSuccess is nil when it never succeeded. |
+| `LastError` | `string` | LastError is the newest recorded error, "" for none. |
+
 ### read.Event
 
 In `internal/hub/read`. Event is one row of /api/v1/events.

@@ -24,6 +24,7 @@ import (
 	"github.com/trick77/netra/internal/hub/auth"
 	"github.com/trick77/netra/internal/hub/conditions"
 	"github.com/trick77/netra/internal/hub/config"
+	"github.com/trick77/netra/internal/hub/dbjobs"
 	"github.com/trick77/netra/internal/hub/httpapi"
 	"github.com/trick77/netra/internal/hub/notify"
 	"github.com/trick77/netra/internal/hub/store"
@@ -157,12 +158,15 @@ func run() error {
 	// The settings page's test: nil when off (a nil *Channels would read as
 	// off too, its methods are nil-safe).
 	var testChannels httpapi.NotifyChannels
+	// Same for the database job watcher, which then only logs.
+	var jobSender dbjobs.Sender
 	if cfg.Notify.Enabled() {
 		channels, err := tknotify.NewChannels(cfg.Notify.URLs)
 		if err != nil {
 			return notify.URLError(cfg.Notify.URLs, err)
 		}
 		testChannels = channels
+		jobSender = channels
 		notifier := notify.New(s, channels, cfg.HubURL, cfg.Notify.Repeat)
 		// Before the listener, so events an agent replays after this restart
 		// are not mistaken for ones the previous process announced. A failure
@@ -173,6 +177,7 @@ func run() error {
 		go notifier.Run(evalCtx)
 		slog.Info("notifications enabled", "channels", len(cfg.Notify.URLs), "repeat", cfg.Notify.Repeat)
 	}
+	go dbjobs.New(s, jobSender, cfg.Notify.Repeat).Run(evalCtx)
 
 	srv := httpx.NewServer(cfg.ListenAddr,
 		httpapi.NewRouter(auth.NewAuthenticator(s.Pool()), s, cfg, oidcSvc, testChannels))

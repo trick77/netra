@@ -6,6 +6,8 @@
 - Fresh clone: `make hooks` before the first push (no Makefile: `go run github.com/trick77/ship@master hooks`; check, conform and init install it too); without the pre-push hook a push skips the gate.
 - store/read tests need TimescaleDB: the gate starts one. Without `SHIP_TEST_DSN` they skip, `make test` alone never
   catches schema drift.
+- Gate starts on a fresh DB: it never sees what an image bump does to an existing one. Extension stayed old under a new
+  Postgres, all jobs failed 8 days unnoticed (2026-12).
 - Merge ships nothing: `gh workflow run Release -f bump=patch`. setup-agent.sh fetches `deploy/agent/` at the newest
   tag: a deploy/ change reaches hosts only with a release.
 
