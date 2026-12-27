@@ -1,5 +1,5 @@
 import { describe, expect, it, beforeEach, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { BarSearch } from "./CommandPalette";
 import * as api from "../lib/api";
@@ -200,6 +200,45 @@ describe("the bar's search", () => {
     await user.keyboard("{Escape}");
 
     expect(filter).toHaveFocus();
+  });
+
+  it("keeps that place when the shortcut is pressed again from elsewhere", async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <BarSearch go={vi.fn()} />
+        <input aria-label="Filter hosts" />
+        <button type="button">Elsewhere</button>
+      </>,
+    );
+    const filter = screen.getByRole("textbox", { name: "Filter hosts" });
+    await user.click(filter);
+    await user.keyboard("{Meta>}k{/Meta}");
+    await screen.findByRole("option", { name: /db-011/ });
+
+    act(() => screen.getByRole("button", { name: "Elsewhere" }).focus());
+    await user.keyboard("{Meta>}k{/Meta}{Escape}");
+
+    expect(filter).toHaveFocus();
+  });
+
+  it("does not hand focus to the page's content area", async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <BarSearch go={vi.fn()} />
+        <main tabIndex={-1}>text</main>
+      </>,
+    );
+    await user.click(screen.getByText("text"));
+    expect(screen.getByRole("main")).toHaveFocus();
+    await user.keyboard("{Meta>}k{/Meta}");
+    await screen.findByRole("option", { name: /db-011/ });
+    await user.keyboard("{Escape}");
+
+    expect(
+      screen.getByRole("button", { name: "Search hosts and containers" }),
+    ).toHaveFocus();
   });
 
   it("opens outside the bar, whose link styles would reach its rows", async () => {

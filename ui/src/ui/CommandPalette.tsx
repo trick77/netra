@@ -39,6 +39,19 @@ export function BarSearch({ go }: { go: (to: string) => void }) {
   /** What had the focus when the chord opened the palette. */
   const openerRef = useRef<HTMLElement | null>(null);
 
+  const onChord = useEffectEvent(() => {
+    // Pressed again while open, the focus is the palette's or has strayed.
+    if (open) return;
+    const at = document.activeElement;
+    // A control only: a click on plain content focuses <main>, and handing
+    // the focus back to that draws its ring around the whole page.
+    openerRef.current =
+      at instanceof HTMLElement && at !== document.body && at.tabIndex >= 0
+        ? at
+        : null;
+    setOpen(true);
+  });
+
   useEffect(() => {
     // Cmd+K on a Mac, Ctrl+K elsewhere -- and both are accepted on both, so
     // a reader who learned the other one still gets the palette. "/" was not
@@ -53,16 +66,7 @@ export function BarSearch({ go }: { go: (to: string) => void }) {
       if (e.key !== "k" && e.key !== "K") return;
       if (!e.metaKey && !e.ctrlKey) return;
       e.preventDefault();
-      // Pressed again while open, the focus is the palette's own field.
-      const at = document.activeElement;
-      if (
-        at instanceof HTMLElement &&
-        at !== document.body &&
-        !at.closest(".pal")
-      ) {
-        openerRef.current = at;
-      }
-      setOpen(true);
+      onChord();
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
