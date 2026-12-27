@@ -658,7 +658,7 @@ export function FleetPage({
       {/* The hosts page opens with the answer: how many hosts need someone.
           The line under it says once how fresh that answer is, which is why
           no row repeats an age unless its host is behind. The containers
-          page names its list and keeps the figure rail. */}
+          page opens with its figure rail. */}
       {entity === "hosts" ? (
         <div className="pagehead fleethead">
           <div className="fleetsum">
@@ -694,9 +694,7 @@ export function FleetPage({
         </div>
       ) : (
         <>
-          <div className="pagehead">
-            <h1>Containers</h1>
-          </div>
+          <h1 className="sr-only">Containers</h1>
           <StatRail>
             <StatFigure
               value={reporting}
