@@ -6,18 +6,33 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	kitauth "github.com/trick77/ship/kit/auth"
+
 	"github.com/trick77/netra/internal/hub/httpapi"
 )
 
 func TestMeNamesTheCaller(t *testing.T) {
+	session := func(c kitauth.Claims) func(*http.Request) {
+		return func(r *http.Request) {
+			rec := httptest.NewRecorder()
+			if err := httpapi.NewSessions("s3cret").Issue(rec, c); err != nil {
+				t.Fatal(err)
+			}
+			r.AddCookie(rec.Result().Cookies()[0])
+		}
+	}
+	const opaque = "0b8c6f0e-5a5e-4c39-9d5e-1f2a3b4c5d6e"
 	for _, tc := range []struct {
 		name string
 		auth func(*http.Request)
 		want string
 	}{
-		{"a person's session", func(r *http.Request) {
-			r.AddCookie(httpapi.NewSessionCookieForTest("s3cret", "jan"))
-		}, "jan"},
+		{"a full name and an opaque subject", session(kitauth.Claims{
+			Subject: opaque, Name: "Jan Muster"}), "Jan Muster"},
+		{"a full name beside a username", session(kitauth.Claims{
+			Subject: opaque, Name: "Jan Muster", PreferredUsername: "jan"}), "Jan Muster"},
+		{"a username alone", session(kitauth.Claims{
+			Subject: opaque, PreferredUsername: "jan"}), "jan"},
 		{"a token session", func(r *http.Request) {
 			r.AddCookie(httpapi.NewSessionCookieForTest("s3cret", ""))
 		}, "admin"},

@@ -17,7 +17,13 @@ func NewMeHandler(adminToken string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		name := adminName
 		if c, ok := sessions.Read(r); ok && c.Subject != adminTokenSubject {
-			name = c.Username()
+			// The full name first, as trakk does: a provider may send it
+			// without a username or email, and Username then answers with the
+			// opaque subject.
+			name = c.Name
+			if name == "" {
+				name = c.Username()
+			}
 		}
 		// The answer belongs to the cookie: a cached one would survive a
 		// logout and name the previous user.
