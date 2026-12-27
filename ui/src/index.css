@@ -146,9 +146,12 @@
   --border-strong: #3b3b38;
   --ink: #c7c4bb;
   --ink-2: #a3a099;
-  /* The product's name and the page you are on, in the bar: trakk's value,
-     above --ink because everything beside them is quieted to --muted. */
+  /* The top bar's own colours: trakk's, verbatim, so the two bars are one.
+     Not --ink, --muted and --accent, which are other values here. */
   --wordmark: #f4f0e8;
+  --bar-ink: #faf9f5;
+  --bar-muted: #9c9a92;
+  --bar-accent: #c6613f;
   /* A THIRD neutral, for a mark rather than for text: the lower half of the
      fleet row's mirrored traffic chart, against --ink-2 above the midline.
      Drawn in one neutral both halves fused into a single grey mass, which is
@@ -2359,7 +2362,7 @@ tbody tr:hover .host-cell-name {
   margin-left: auto;
   font-size: 13px;
   line-height: 32px;
-  color: var(--muted);
+  color: var(--bar-muted);
   white-space: nowrap;
 }
 .barend a,
@@ -2370,14 +2373,14 @@ tbody tr:hover .host-cell-name {
   border: 0;
   background: none;
   font: inherit;
-  color: var(--muted);
+  color: var(--bar-muted);
   text-decoration: none;
   cursor: pointer;
   transition: color 120ms ease;
 }
 .barend a:hover,
 .barend button:hover {
-  color: var(--ink);
+  color: var(--bar-ink);
 }
 /* An identity provider may name a person by a whole email address. */
 .barname {
@@ -2543,21 +2546,21 @@ tbody tr:hover .host-cell-name {
   padding: 0 10px;
   font-size: var(--text-label);
   line-height: 32px;
-  color: var(--muted);
+  color: var(--bar-muted);
   /* Stated: the hover underline outranks what `a` says at rest. */
   text-decoration: none;
   white-space: nowrap;
   transition: color 120ms ease;
 }
 .nav a:hover {
-  color: var(--ink);
+  color: var(--bar-ink);
 }
 /* Where you are. The line works only while it is the bar's one accent mark:
    beside a framed or filled Add host it read as a stray rule and was removed
    once. */
 .nav a[aria-current] {
-  color: var(--wordmark);
-  box-shadow: inset 0 -2px 0 var(--accent);
+  color: var(--bar-ink);
+  box-shadow: inset 0 -2px 0 var(--bar-accent);
 }
 @media (prefers-reduced-motion: reduce) {
   .nav a,
