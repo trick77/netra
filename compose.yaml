@@ -95,9 +95,13 @@ services:
     # service_healthy, not service_started: the hub runs migrations on startup
     # and a Postgres that is merely listening is not necessarily ready to
     # accept them.
+    #
+    # restart: a new timescaledb image needs a hub start too, which is what
+    # updates the extension inside the database.
     depends_on:
       timescaledb:
         condition: service_healthy
+        restart: true
 
     labels:
       traefik.enable: "true"

@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/trick77/ship/kit/logging"
 	"github.com/trick77/ship/kit/migrate"
 )
 
@@ -45,6 +47,12 @@ func (s *Store) Migrate(ctx context.Context) error {
 	sub, err := fs.Sub(migrationFS, "migrations")
 	if err != nil {
 		return fmt.Errorf("read migrations: %w", err)
+	}
+	// Before the migrations, so they run on the version the image ships. Not
+	// fatal: the old version still stores and serves data, and a hub that is
+	// down over it monitors nothing.
+	if err := s.updateExtension(ctx); err != nil {
+		slog.Error("timescaledb extension update failed, see README.md", logging.Err(err))
 	}
 	return s.migrateFS(ctx, sub)
 }
