@@ -220,6 +220,7 @@ export function FleetPage({
   attentionHref = (next) => (next === "all" ? "/" : `/?attn=${next}`),
   containerError: injectedContainerError,
   conditionError: injectedConditionError,
+  // eslint-disable-next-line react-hooks/purity -- ages are shown against the clock at render; a test passes now
   now = new Date(),
   onEntityChange,
   mutes,

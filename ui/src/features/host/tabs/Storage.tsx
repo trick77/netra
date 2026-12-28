@@ -803,7 +803,8 @@ function LastSync({
     // In minutes, not "57 m 24 s": the seconds tick and widen the column.
     text = stale
       ? "no report"
-      : `started ${etaText(((now ?? new Date()).getTime() - Date.parse(s.started_at)) / 1000)} ago`;
+      : // eslint-disable-next-line react-hooks/purity -- ages are shown against the clock at render; a test passes now
+        `started ${etaText(((now ?? new Date()).getTime() - Date.parse(s.started_at)) / 1000)} ago`;
   else if (s.completed === false)
     // "paused", not "stopped": mdcheck runs a check a few hours a night and
     // md resumes it from where it left off.

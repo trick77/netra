@@ -522,6 +522,7 @@ function Findings({
   now?: Date;
 }) {
   if (findings.length === 0) return null;
+  // eslint-disable-next-line react-hooks/purity -- ages are shown against the clock at render; a test passes now
   const at = now ?? new Date();
   return (
     <ul className="host-findings">

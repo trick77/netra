@@ -8,7 +8,7 @@ import { useEffect } from "react";
 
 export const PRODUCT = "Netra";
 
-// U+2002 by code: a literal en space trips eslint no-irregular-whitespace.
+// U+2002 by code: a literal en space trips oxlint no-irregular-whitespace.
 const EN_SPACE = String.fromCharCode(0x2002);
 export const SEP = `${EN_SPACE}·${EN_SPACE}`;
 
