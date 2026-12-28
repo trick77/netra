@@ -45,6 +45,14 @@ describe("SettingsPage", () => {
     expect(screen.getByRole("button", { name: "12 h" })).toBeInTheDocument();
   });
 
+  it("has the API tokens below the notifications", () => {
+    render(<SettingsPage />);
+
+    expect(
+      screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent),
+    ).toEqual(["Defaults", "Notifications", "API tokens"]);
+  });
+
   it("falls back to the default when nothing, or nonsense, is stored", () => {
     expect(loadRange()).toBe("24h");
 

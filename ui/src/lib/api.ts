@@ -727,6 +727,43 @@ export function testNotify(): Promise<NotifyDelivery[]> {
   return request<NotifyDelivery[]>("/api/v1/notify/test", { method: "POST" });
 }
 
+/** A read-only API token as the hub lists it, never with its secret: prefix
+ * is all of that it keeps. expires_at is null for one that never expires,
+ * last_used_at for one that was never used. */
+export type ApiToken = {
+  id: number;
+  name: string;
+  prefix: string;
+  created_at: string;
+  expires_at: string | null;
+  last_used_at: string | null;
+};
+
+/** Every API token, newest first, expired ones included. */
+export async function getApiTokens(): Promise<ApiToken[]> {
+  const { tokens } = await request<{ tokens: ApiToken[] }>(
+    "/api/v1/settings/tokens",
+  );
+  return tokens;
+}
+
+/** Mints a token; expiresInDays 0 never expires. This answer is the only one
+ * that ever holds the secret: the hub stores its hash. */
+export function createApiToken(
+  name: string,
+  expiresInDays: 0 | 30 | 90,
+): Promise<{ token: ApiToken; secret: string }> {
+  return request<{ token: ApiToken; secret: string }>(
+    "/api/v1/settings/tokens",
+    { method: "POST", body: { name, expiresInDays } },
+  );
+}
+
+/** Revokes a token: its next request is a 401. */
+export function deleteApiToken(id: number): Promise<void> {
+  return request<void>(`/api/v1/settings/tokens/${id}`, { method: "DELETE" });
+}
+
 // The token is returned exactly once, at creation and at each rotation, and
 // is never readable again: the hub stores only its hash
 // (internal/hub/admin). A UI that loses it can only rotate, never recover.
