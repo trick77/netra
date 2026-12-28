@@ -29,9 +29,9 @@ type apiTokenFixture struct {
 	store *store.Store
 }
 
-func newAPITokenFixture(t *testing.T) *apiTokenFixture {
+func newAPITokenFixture(t *testing.T, opts ...store.TestOption) *apiTokenFixture {
 	t.Helper()
-	s := store.OpenTest(t)
+	s := store.OpenTest(t, opts...)
 	if err := s.Migrate(t.Context()); err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
@@ -191,7 +191,7 @@ func TestAPITokenRefused(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
 	t.Cleanup(func() { slog.SetDefault(before) })
 
-	fx := newAPITokenFixture(t)
+	fx := newAPITokenFixture(t, store.Serial)
 	expired, revoked := fx.mint("old", 30), fx.mint("gone", 0)
 	session := NewSessionCookieForTest(apiTokenTestAdmin, "")
 	const path = "/api/v1/hosts"
@@ -305,7 +305,7 @@ func TestAPITokenWithoutADatabase(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	t.Cleanup(func() { slog.SetDefault(before) })
 
-	fx := newAPITokenFixture(t)
+	fx := newAPITokenFixture(t, store.Serial)
 	c := fx.mint("script", 0)
 	fx.store.Pool().Close()
 
