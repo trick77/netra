@@ -284,8 +284,8 @@ ends if it is still open; an all-clear under a mute is dropped.
 **Not always on**: a host that is switched off at times (a laptop, a lab box)
 can be flagged as such on the admin hosts page, or with
 `PATCH /api/v1/hosts/{id}` and `{"intermittent": true}`. The hub then never
-opens `silent` or `sporadic` on it, closes them if open, and sends nothing for
-either, so a real crash of that host is not reported. Going off and coming back
+opens `silent` or `sporadic` on it, so a real crash of that host is not
+reported; one already open is closed, with its all-clear. Going off and coming back
 are logged as info events of type `presence`, which never notify. Every other
 condition is judged as usual.
 
