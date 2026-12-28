@@ -25,8 +25,8 @@
   onto its own dark strip, and a filled chip reads on both without either being
   humoured.
 
-  The mark is PAINTED #131312 (netra's color-bg token — an XML comment cannot
-  carry the token's own two-dash prefix), not punched through the chip. A real
+  The mark is PAINTED #131312 (darker than the app's own ground, and not tied
+  to it), not punched through the chip. A real
   knockout would let whatever is behind the icon show through the mark, which
   on a light plate means a hollow-looking chip; the mark has to stay dark-on-warm
   wherever the icon lands.
