@@ -631,6 +631,7 @@ Indexes:
 Go types:
 
 - `admin.Host` (internal/hub/admin): Host is one row of the admin host list.
+- `admin.HostUpdate` (internal/hub/admin): HostUpdate is a partial change to a host. A nil field stays as it is.
 - `read.HostDetail` (internal/hub/read): HostDetail is everything the hub knows about one host that is not a time series.
 - `read.HostSummary` (internal/hub/read): HostSummary is one row of the host list. Every metric on it comes from host_current, which carries exactly one row per host: the list must stay cheap however much history sits behind it, so it touches no hypertable (spec 8).
 
@@ -657,6 +658,7 @@ Go types:
 | `location` | text | yes |  |  |
 | `provider` | text | yes |  |  |
 | `facility` | text | yes |  |  |
+| `intermittent` | boolean | no | `false` |  |
 
 Indexes:
 
@@ -1417,6 +1419,7 @@ erDiagram
         text location
         text provider
         text facility
+        boolean intermittent
     }
     md_arrays {
         integer host_id PK, FK

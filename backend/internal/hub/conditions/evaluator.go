@@ -54,6 +54,11 @@ type Store interface {
 	// what makes a reconnecting agent's buffered hour fold in as sixty readings
 	// a minute apart instead of as a single jump.
 	FoldSamples(ctx context.Context) error
+
+	// RecordPresence logs hosts flagged as not always on going off and coming
+	// back, as info events. Such a host raises no `silent`, so this is the only
+	// trace of it.
+	RecordPresence(ctx context.Context, now time.Time) error
 }
 
 // Evaluator keeps host_conditions in step with what the hub can see.
@@ -186,6 +191,11 @@ func (e *Evaluator) Once(ctx context.Context) error {
 				delete(scan.Bad, key)
 			}
 		}
+	} else if err := e.store.RecordPresence(ctx, now); err != nil {
+		// Behind the same warm-up: after a hub restart every host looks off.
+		// Logged and swallowed like the fold: the conditions owe it nothing,
+		// and the next pass writes what this one missed.
+		slog.Error("record presence failed", "area", "conditions", logging.Err(err))
 	}
 
 	actions := Diff(open, scan, now)

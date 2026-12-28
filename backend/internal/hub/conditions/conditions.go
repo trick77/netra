@@ -137,6 +137,11 @@ type Scan struct {
 	// machine that is off is still a 96% disk, and the row only stops claiming
 	// to describe this minute.
 	Reporting map[int32]bool
+	// Intermittent is the hosts flagged as not always on that have reported at
+	// least once. Going quiet is normal for them, so `silent` and `sporadic`
+	// are always Seen and never Bad: nothing opens, and what was open when the
+	// flag was set clears the ordinary way.
+	Intermittent map[int32]bool
 }
 
 // Action is one change the evaluator wants made, in the order it was decided.

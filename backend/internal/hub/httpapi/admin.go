@@ -55,7 +55,7 @@ func NewAdminHandler(svc *admin.Service, rd *read.Service, now func() time.Time,
 	// once, and the resulting command was complete, runnable and wrong.
 	mux.Handle("GET /api/v1/config", http.HandlerFunc(h.config))
 	mux.Handle("POST /api/v1/hosts", http.HandlerFunc(h.create))
-	mux.Handle("PATCH /api/v1/hosts/{id}", http.HandlerFunc(h.rename))
+	mux.Handle("PATCH /api/v1/hosts/{id}", http.HandlerFunc(h.update))
 	mux.Handle("POST /api/v1/hosts/{id}/token", http.HandlerFunc(h.rotate))
 	mux.Handle("DELETE /api/v1/hosts/{id}", http.HandlerFunc(h.delete))
 	mux.Handle("DELETE /api/v1/hosts/{id}/containers/{containerID}",
@@ -74,9 +74,10 @@ func NewAdminHandler(svc *admin.Service, rd *read.Service, now func() time.Time,
 // hostJSON is the wire shape of a host. last_seen is a pointer so a host that
 // has never posted renders as null rather than as a zero time reading as 1970.
 type hostJSON struct {
-	ID       int32      `json:"id"`
-	Hostname string     `json:"hostname"`
-	LastSeen *time.Time `json:"last_seen"`
+	ID           int32      `json:"id"`
+	Hostname     string     `json:"hostname"`
+	LastSeen     *time.Time `json:"last_seen"`
+	Intermittent bool       `json:"intermittent"`
 }
 
 func (h *adminHandler) create(w http.ResponseWriter, r *http.Request) {
@@ -100,26 +101,28 @@ func (h *adminHandler) create(w http.ResponseWriter, r *http.Request) {
 		hostJSON
 		Token string `json:"token"`
 	}{
-		hostJSON: hostJSON{ID: host.ID, Hostname: host.Hostname},
+		hostJSON: hostJSON{ID: host.ID, Hostname: host.Hostname, Intermittent: host.Intermittent},
 		Token:    token,
 	})
 }
 
-func (h *adminHandler) rename(w http.ResponseWriter, r *http.Request) {
+func (h *adminHandler) update(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r)
 	if !ok {
 		return
 	}
 
 	var req struct {
-		Hostname string `json:"hostname"`
+		Hostname     *string `json:"hostname"`
+		Intermittent *bool   `json:"intermittent"`
 	}
 	if !httpx.DecodeJSONWith(w, r, &req, maxAdminBodyBytes,
 		httpx.DecodeOptions{BadRequest: "malformed JSON body"}) {
 		return
 	}
 
-	host, err := h.svc.RenameHost(r.Context(), id, req.Hostname)
+	host, err := h.svc.UpdateHost(r.Context(), id,
+		admin.HostUpdate{Hostname: req.Hostname, Intermittent: req.Intermittent})
 	if err != nil {
 		writeAdminError(w, r, err)
 		return
@@ -128,9 +131,10 @@ func (h *adminHandler) rename(w http.ResponseWriter, r *http.Request) {
 	// Not hostJSON: its last_seen would always be null here, which reads as a
 	// host that never reported.
 	httpx.WriteJSON(w, http.StatusOK, struct {
-		ID       int32  `json:"id"`
-		Hostname string `json:"hostname"`
-	}{host.ID, host.Hostname})
+		ID           int32  `json:"id"`
+		Hostname     string `json:"hostname"`
+		Intermittent bool   `json:"intermittent"`
+	}{host.ID, host.Hostname, host.Intermittent})
 }
 
 func (h *adminHandler) rotate(w http.ResponseWriter, r *http.Request) {

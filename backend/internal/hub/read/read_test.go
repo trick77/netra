@@ -1787,3 +1787,28 @@ func TestIntegrationHostCarriesReceivedAtOnTheHubClock(t *testing.T) {
 		}
 	}
 }
+
+// The flag is on the list and on the detail that embeds it.
+func TestIntegrationHostCarriesTheIntermittentFlag(t *testing.T) {
+	ctx := context.Background()
+	svc, pool := newService(t)
+
+	id := seedHost(t, pool, "laptop")
+	exec(t, pool, `UPDATE hosts SET intermittent = true WHERE id = $1`, id)
+	seedHost(t, pool, "server")
+
+	hosts, err := svc.ListHosts(ctx)
+	if err != nil {
+		t.Fatalf("ListHosts: %v", err)
+	}
+	if len(hosts) != 2 || !hosts[0].Intermittent || hosts[1].Intermittent {
+		t.Errorf("hosts = %+v, want only laptop intermittent", hosts)
+	}
+	host, err := svc.Host(ctx, id)
+	if err != nil {
+		t.Fatalf("Host: %v", err)
+	}
+	if !host.Intermittent {
+		t.Error("the detail lost the intermittent flag")
+	}
+}

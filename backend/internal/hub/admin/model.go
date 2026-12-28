@@ -10,6 +10,17 @@ type Host struct {
 	Hostname string
 	// LastSeen is nil when the host has never posted a sample.
 	LastSeen *time.Time
+	// Intermittent marks a host that is not always on: no silent or sporadic
+	// condition is opened on it.
+	Intermittent bool
+}
+
+// HostUpdate is a partial change to a host. A nil field stays as it is.
+//
+// Table: hosts
+type HostUpdate struct {
+	Hostname     *string
+	Intermittent *bool
 }
 
 // Mute is one notification mute.

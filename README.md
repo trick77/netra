@@ -281,6 +281,14 @@ a new alert. The API also mutes a whole kind or host:
 `until_resolved`. A condition opened under a mute is announced when the mute
 ends if it is still open; an all-clear under a mute is dropped.
 
+**Not always on**: a host that is switched off at times (a laptop, a lab box)
+can be flagged as such on the admin hosts page, or with
+`PATCH /api/v1/hosts/{id}` and `{"intermittent": true}`. The hub then never
+opens `silent` or `sporadic` on it, closes them if open, and sends nothing for
+either, so a real crash of that host is not reported. Going off and coming back
+are logged as info events of type `presence`, which never notify. Every other
+condition is judged as usual.
+
 **Settings → Notifications** shows the configured channels (or that there are
 none) and sends a test message through each, reporting per channel whether it
 was accepted and why not. The test bypasses mutes and is not logged as an event.

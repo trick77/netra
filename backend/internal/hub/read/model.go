@@ -104,9 +104,12 @@ type Condition struct {
 //
 // Table: hosts
 type HostSummary struct {
-	ID       int32      `json:"id"`
-	Hostname string     `json:"hostname"`
-	LastSeen *time.Time `json:"last_seen"`
+	ID       int32  `json:"id"`
+	Hostname string `json:"hostname"`
+	// Intermittent marks a host that is not always on: being quiet is normal
+	// for it, so it never carries a silent or sporadic condition.
+	Intermittent bool       `json:"intermittent"`
+	LastSeen     *time.Time `json:"last_seen"`
 	// ReceivedAt is when the hub last took a batch from this host, on the
 	// hub's clock; last_seen is the agent's. Online/offline is judged on it.
 	ReceivedAt *time.Time `json:"received_at"`
