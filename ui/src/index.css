@@ -4455,6 +4455,36 @@ svg.spark {
   color: var(--st-warn-text);
 }
 
+/* The settings page's API tokens: the form, the box holding a new token's
+   secret, and the list's revoke step. */
+.tokenform {
+  margin-block: var(--space-4);
+}
+.newtoken {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-ui);
+  padding: var(--space-4);
+  margin-block: var(--space-4);
+}
+.newtoken > .note {
+  margin: 0 0 var(--space-3);
+}
+/* Wraps, so that on a phone Cancel lands under Confirm revoke rather than
+   beyond the table's scrolled edge. */
+.tokenactions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  white-space: nowrap;
+}
+/* Room for both buttons from the start: without it the confirm step widens
+   this column and every other one moves under the pointer. */
+@media (min-width: 641px) {
+  .tokenactions {
+    min-width: 14rem;
+  }
+}
+
 .note {
   font-size: var(--text-label);
   color: var(--muted);

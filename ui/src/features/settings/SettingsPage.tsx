@@ -3,6 +3,7 @@ import { Card } from "../../ui/Card";
 import { Segmented } from "../../ui/Segmented";
 import { clampRange, isRange, PAGE_RANGES, type Range } from "../../lib/range";
 import { RANGE_KEY, readPref, writePref } from "../../lib/prefs";
+import { ApiTokensCard } from "./ApiTokensCard";
 import { NotificationsCard } from "./NotificationsCard";
 
 /** The stored default range. It is lib/range's type and deliberately the
@@ -68,8 +69,8 @@ function Setting({
 /**
  * Defaults (spec §9), per-browser: none of them reaches the hub, so nothing
  * there needs saving or can fail. Below them, the hub's notification
- * channels, read-only here, with a test; onError receives their failed
- * calls, so the screen can route a 401 to the login page.
+ * channels, read-only here, with a test, and its API tokens; onError receives
+ * their failed calls, so the screen can route a 401 to the login page.
  */
 export function SettingsPage({
   onError,
@@ -123,6 +124,9 @@ export function SettingsPage({
       {/* The hub's own setting, after the browser's: configured in its
           environment, shown and tested here. */}
       <NotificationsCard onError={onError} />
+
+      {/* The hub's state too, like the card above. */}
+      <ApiTokensCard onError={onError} />
     </>
   );
 }
