@@ -11,6 +11,10 @@
 - Merge ships nothing: `gh workflow run Release -f bump=patch`. setup-agent.sh fetches `deploy/agent/` at the newest
   tag: a deploy/ change reaches hosts only with a release.
 
+## Read API
+- For scripts and agents: `docs/api.md`, opened by `api_…` tokens made under Settings. Rotating `BACKEND_ADMIN_TOKEN` signs sessions out, revokes no API token.
+- Metric routes, mutes, config closed to tokens on purpose: metric shape is built for the charts and still moving, an open route is a contract. New read route stays closed until added to `tokenRoutes`.
+
 ## Schema
 - Read `docs/schema.md` first; hypertables, continuous-aggregate queries and retention/compression/refresh policies are
   in the migrations only.
