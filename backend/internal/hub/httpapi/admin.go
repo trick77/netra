@@ -63,6 +63,9 @@ func NewAdminHandler(svc *admin.Service, rd *read.Service, now func() time.Time,
 	mux.Handle("GET /api/v1/mutes", http.HandlerFunc(h.listMutes))
 	mux.Handle("POST /api/v1/mutes", http.HandlerFunc(h.createMute))
 	mux.Handle("DELETE /api/v1/mutes/{id}", http.HandlerFunc(h.deleteMute))
+	mux.Handle("GET /api/v1/settings/tokens", http.HandlerFunc(h.listAPITokens))
+	mux.Handle("POST /api/v1/settings/tokens", http.HandlerFunc(h.createAPIToken))
+	mux.Handle("DELETE /api/v1/settings/tokens/{id}", http.HandlerFunc(h.deleteAPIToken))
 	// Registered with or without channels, so a 404 can only mean a hub too
 	// old to have it.
 	mux.Handle("POST /api/v1/notify/test", http.HandlerFunc(h.notify.test))

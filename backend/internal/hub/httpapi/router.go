@@ -27,6 +27,12 @@ import (
 // rather than defence in depth -- do not mount a route here without deciding,
 // explicitly, which credential it answers to.
 //
+// There are three. A host token opens the ingest route and nothing else. The
+// admin token, or a session, opens everything else. An API token opens the GET
+// routes in readHandler.tokenRoutes: withAPIToken sends its requests to a mux
+// that holds only those, so a new route under /api/v1/ is closed to API tokens
+// until somebody adds it to that list.
+//
 // channels are the notification channels, nil when notifications are off.
 func NewRouter(a *auth.Authenticator, s *store.Store, cfg config.Config, oidcSvc *kitauth.OIDC,
 	channels NotifyChannels) http.Handler {
@@ -44,12 +50,17 @@ func NewRouter(a *auth.Authenticator, s *store.Store, cfg config.Config, oidcSvc
 	mux.Handle("POST /api/agent/v1/ingest", NewIngestHandler(a, s))
 
 	// The admin API answers 401 to an unauthenticated caller; the UI sends it
-	// to a login page instead. Both accept the same credential.
-	mux.Handle("/api/v1/", RequireAdmin(cfg.AdminToken, false,
-		NewAdminHandler(svc, rd, time.Now, cfg.HubURL, channels)))
+	// to a login page instead. Both accept the same admin credential; an API
+	// token is good for the API only.
+	tokenAPI := newAPITokenHandler(rd, time.Now)
+	mux.Handle("/api/v1/", withAPIToken(a, cfg.AdminToken, time.Now, tokenAPI,
+		RequireAdmin(cfg.AdminToken, false,
+			NewAdminHandler(svc, rd, time.Now, cfg.HubURL, channels))))
 	// Not on the admin handler's mux: it reads the session cookie, which only
-	// the auth code around that handler knows.
-	mux.Handle("GET /api/v1/me", RequireAdmin(cfg.AdminToken, false, NewMeHandler(cfg.AdminToken)))
+	// the auth code around that handler knows. Behind withAPIToken all the
+	// same, so an API token gets the 403 it gets on every closed route.
+	mux.Handle("GET /api/v1/me", withAPIToken(a, cfg.AdminToken, time.Now, tokenAPI,
+		RequireAdmin(cfg.AdminToken, false, NewMeHandler(cfg.AdminToken))))
 
 	// /login and /logout sit outside RequireAdmin: this is where an
 	// unauthenticated browser is sent, so gating them would loop.
@@ -104,9 +115,7 @@ func NewRouter(a *auth.Authenticator, s *store.Store, cfg config.Config, oidcSvc
 	// the unread rest applies there as before.
 	return httpx.Chain(mux,
 		httpx.AccessLog(slog.Default(), httpx.AccessLogOptions{
-			// Traefik is the one hop in front (compose.yaml publishes no port):
-			// the TCP peer is always Traefik.
-			ClientIP: func(r *http.Request) string { return httpx.ClientIP(r, 1) },
+			ClientIP: clientIP,
 			Skip:     polledRead,
 		}),
 		httpx.Recover(slog.Default()),
@@ -114,6 +123,10 @@ func NewRouter(a *auth.Authenticator, s *store.Store, cfg config.Config, oidcSvc
 		httpx.MaxBody(maxBodyBytes),
 	)
 }
+
+// clientIP is the caller's address for the log. Traefik is the one hop in front
+// (compose.yaml publishes no port): the TCP peer is always Traefik.
+func clientIP(r *http.Request) string { return httpx.ClientIP(r, 1) }
 
 // polledRead is a successful GET under /api/v1/: the UI's poll traffic. Its
 // mutations (POST, DELETE) and the agents' ingest are not polled reads and keep

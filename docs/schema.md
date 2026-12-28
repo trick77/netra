@@ -2,7 +2,7 @@
 
 # Database schema
 
-34 tables, 33 continuous aggregates; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
+35 tables, 33 continuous aggregates; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
 
 ## agent_samples
 
@@ -56,6 +56,26 @@ Indexes:
 
 - `alert_mutes_condition_idx` (`condition_id`) where `condition_id IS NOT NULL`
 - `alert_mutes_host_idx` (`host_id`)
+
+## api_tokens
+
+Go types:
+
+- `admin.APIToken` (internal/hub/admin): APIToken is one read-only API token as the operator sees it. It carries neither the secret, which is not stored, nor its hash, so no listing can leak either.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `id` | integer | no | `identity always` | 1 |
+| `name` | text | no |  |  |
+| `token_hash` | bytea | no |  |  |
+| `prefix` | text | no |  |  |
+| `created_at` | timestamp with time zone | no |  |  |
+| `expires_at` | timestamp with time zone | yes |  |  |
+| `last_used_at` | timestamp with time zone | yes |  |  |
+
+Indexes:
+
+- `api_tokens_token_hash_key` (`token_hash`) unique
 
 ## collector_samples
 
@@ -1073,6 +1093,15 @@ erDiagram
         timestamp_with_time_zone created_ts
         text subject
         integer condition_id FK
+    }
+    api_tokens {
+        integer id PK
+        text name
+        bytea token_hash
+        text prefix
+        timestamp_with_time_zone created_at
+        timestamp_with_time_zone expires_at
+        timestamp_with_time_zone last_used_at
     }
     collector_samples {
         integer host_id PK, FK
