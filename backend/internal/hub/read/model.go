@@ -93,6 +93,41 @@ type Condition struct {
 	Stale bool `json:"stale"`
 }
 
+// ConditionRecord is one condition in the history, open or resolved.
+//
+// Not Condition with two more fields: staleness is a question about now, and a
+// resolved row has no current reading to be stale.
+//
+// Table: host_conditions
+type ConditionRecord struct {
+	ID       int64  `json:"id"`
+	HostID   int32  `json:"host_id"`
+	Hostname string `json:"hostname"`
+	Kind     string `json:"kind"`
+	Subject  string `json:"subject"`
+	Severity string `json:"severity"`
+	// OpenedTS and OpenedAtLeast mean what they mean on Condition.
+	OpenedTS      time.Time `json:"opened_ts"`
+	OpenedAtLeast bool      `json:"opened_at_least"`
+	// ResolvedTS is null while the condition is still open.
+	ResolvedTS *time.Time `json:"resolved_ts"`
+	// ResolvedReason is "cleared" when the problem went away and "vanished"
+	// when its subject did, which is not a recovery. Null while open.
+	ResolvedReason *string         `json:"resolved_reason"`
+	Detail         json.RawMessage `json:"detail"`
+}
+
+// ConditionHistoryResponse is the condition history's whole body: the rows,
+// and the window they were read for, because a caller who left the bounds out
+// or gave an age cannot know what they resolved to.
+//
+// Table: -
+type ConditionHistoryResponse struct {
+	Conditions []ConditionRecord `json:"conditions"`
+	Since      time.Time         `json:"since"`
+	Until      time.Time         `json:"until"`
+}
+
 // HostSummary is one row of the host list. Every metric on it comes from
 // host_current, which carries exactly one row per host: the list must stay
 // cheap however much history sits behind it, so it touches no hypertable

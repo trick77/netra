@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -62,6 +64,9 @@ func (h *readHandler) register(mux *http.ServeMux) {
 	// page fetches them all and filters in the browser, which is cheap because
 	// open conditions are bounded by what is wrong rather than by fleet size.
 	mux.Handle("GET /api/v1/conditions", http.HandlerFunc(h.conditions))
+	// The history does take filters: it answers a question about a time range,
+	// resolved conditions included, and that is not bounded by what is wrong now.
+	mux.Handle("GET /api/v1/conditions/history", http.HandlerFunc(h.conditionHistory))
 }
 
 // listing adapts the seven dimension listings, which differ only in their row
@@ -277,50 +282,147 @@ func (h *readHandler) conditions(w http.ResponseWriter, r *http.Request) {
 
 func (h *readHandler) events(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
+	now := h.now()
 
-	var hostID int32
-	if raw := q.Get("host"); raw != "" {
-		id, ok := parseID(raw)
-		if !ok {
-			httpx.WriteError(w, http.StatusBadRequest, "host must be an integer")
-			return
-		}
-		hostID = id
-	}
-
-	since, err := parseTime(q.Get("since"), "since")
+	f, err := h.parseLogFilter(r.Context(), q, now)
 	if err != nil {
 		writeReadError(w, r, err)
 		return
 	}
-	until, err := parseTime(q.Get("until"), "until")
-	if err != nil {
-		writeReadError(w, r, err)
-		return
-	}
-
-	var limit int
-	if raw := q.Get("limit"); raw != "" {
-		n, convErr := strconv.Atoi(raw)
-		if convErr != nil || n < 1 {
-			httpx.WriteError(w, http.StatusBadRequest, "limit must be a positive integer")
-			return
-		}
-		limit = n
-	}
-
 	events, err := h.svc.Events(r.Context(), read.EventQuery{
-		HostID: hostID,
-		Since:  since,
-		Until:  until,
-		Type:   q.Get("type"),
-		Limit:  limit,
-	}, h.now())
+		HostID:   f.hostID,
+		Since:    f.since,
+		Until:    f.until,
+		Type:     q.Get("type"),
+		Severity: q.Get("severity"),
+		Limit:    f.limit,
+	}, now)
 	if err != nil {
 		writeReadError(w, r, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, events)
+}
+
+func (h *readHandler) conditionHistory(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	now := h.now()
+
+	f, err := h.parseLogFilter(r.Context(), q, now)
+	if err != nil {
+		writeReadError(w, r, err)
+		return
+	}
+	res, err := h.svc.ConditionHistory(r.Context(), read.ConditionHistoryQuery{
+		HostID:   f.hostID,
+		Since:    f.since,
+		Until:    f.until,
+		Severity: q.Get("severity"),
+		Kind:     q.Get("kind"),
+		Limit:    f.limit,
+	}, now)
+	if err != nil {
+		writeReadError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, res)
+}
+
+// logFilter is what the event log and the condition history are both asked
+// with: which host, which window, how many rows.
+type logFilter struct {
+	hostID       int32
+	since, until time.Time
+	limit        int
+}
+
+// parseLogFilter reads the parameters the two share. now is passed in rather
+// than read here because the service judges the window against it: two clock
+// reads would put since=90d a moment past the history's 90-day limit.
+func (h *readHandler) parseLogFilter(ctx context.Context, q url.Values, now time.Time) (logFilter, error) {
+	var f logFilter
+	var err error
+	if f.hostID, err = h.parseHostFilter(ctx, q); err != nil {
+		return logFilter{}, err
+	}
+	if f.since, err = parseWhen(q.Get("since"), "since", now); err != nil {
+		return logFilter{}, err
+	}
+	if f.until, err = parseWhen(q.Get("until"), "until", now); err != nil {
+		return logFilter{}, err
+	}
+	if raw := q.Get("limit"); raw != "" {
+		n, convErr := strconv.Atoi(raw)
+		if convErr != nil || n < 1 {
+			return logFilter{}, errBadLimit
+		}
+		f.limit = n
+	}
+	return f, nil
+}
+
+// Answered verbatim, without the "invalid: " an invalidf message carries:
+// these two bodies predate it on /api/v1/events.
+var (
+	errBadHost  = errors.New("host must be an integer")
+	errBadLimit = errors.New("limit must be a positive integer")
+)
+
+// parseHostFilter reads the optional host filter: host is an id, hostname an
+// exact name. Zero means every host.
+//
+// Two parameters rather than one that takes either, because a hostname can be
+// all digits, and would then silently select the host with that id.
+func (h *readHandler) parseHostFilter(ctx context.Context, q url.Values) (int32, error) {
+	rawID, name := q.Get("host"), q.Get("hostname")
+	switch {
+	case rawID != "" && name != "":
+		return 0, invalidf("host and hostname cannot be combined")
+	case rawID != "":
+		id, ok := parseID(rawID)
+		if !ok {
+			return 0, errBadHost
+		}
+		return id, nil
+	case name != "":
+		return h.svc.HostIDByName(ctx, name)
+	}
+	return 0, nil
+}
+
+// parseWhen accepts what parseTime does, plus an age back from now: 3d, 72h,
+// 15m. Days are ours, exactly 24 hours; Go durations stop at hours.
+//
+// A bare integer stays unix milliseconds, never an age, so a timestamp from a
+// response can still be passed straight back.
+func parseWhen(raw, field string, now time.Time) (time.Time, error) {
+	if t, err := parseTime(raw, field); err == nil {
+		return t, nil
+	}
+	age, ok := parseAge(raw)
+	if !ok {
+		return time.Time{}, invalidf(
+			"%s must be RFC 3339, unix milliseconds or an age such as 3d, 72h or 15m", field)
+	}
+	if age <= 0 {
+		return time.Time{}, invalidf("%s must be a positive age", field)
+	}
+	return now.Add(-age).UTC(), nil
+}
+
+func parseAge(raw string) (time.Duration, bool) {
+	const day = 24 * time.Hour
+	if days, isDays := strings.CutSuffix(raw, "d"); isDays {
+		n, err := strconv.ParseInt(days, 10, 64)
+		// The bound keeps the product inside a Duration: wrapped around, an
+		// absurd age would come back as some arbitrary moment.
+		if err != nil || n > int64(math.MaxInt64/day) {
+			return 0, false
+		}
+		return time.Duration(max(n, 0)) * day, true
+	}
+	age, err := time.ParseDuration(raw)
+	return age, err == nil
 }
 
 // parseTime accepts RFC 3339 or unix milliseconds, and reports the zero time
@@ -390,7 +492,7 @@ func writeReadError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, read.ErrNotFound):
 		httpx.WriteError(w, http.StatusNotFound, "not found")
-	case errors.Is(err, read.ErrInvalid):
+	case errors.Is(err, read.ErrInvalid), errors.Is(err, errBadHost), errors.Is(err, errBadLimit):
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 	default:
 		httpx.ServerError(w, r, err, "internal error")

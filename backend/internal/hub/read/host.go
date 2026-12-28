@@ -161,3 +161,19 @@ func (s *Service) Host(ctx context.Context, hostID int32) (HostDetail, error) {
 	}
 	return h, nil
 }
+
+// HostIDByName resolves an exact hostname. Exact rather than case-folded or by
+// prefix: hosts.hostname is unique as stored, so anything looser could match
+// two hosts and have to pick one.
+func (s *Service) HostIDByName(ctx context.Context, hostname string) (int32, error) {
+	var id int32
+	err := s.pool.QueryRow(ctx,
+		`SELECT id FROM hosts WHERE hostname = $1`, hostname).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, ErrNotFound
+	}
+	if err != nil {
+		return 0, fmt.Errorf("query host by name: %w", err)
+	}
+	return id, nil
+}
