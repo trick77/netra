@@ -1049,6 +1049,93 @@ func TestIntegrationEventsLimitIsAppliedAndClamped(t *testing.T) {
 	}
 }
 
+// The threshold applies before each branch's own limit. Applied after it, a
+// page of newer info rows would push the critical one out and the log would
+// answer "nothing critical" while holding it.
+func TestIntegrationEventsSeverityIsAppliedBeforeTheLimit(t *testing.T) {
+	ctx := context.Background()
+	svc, pool := newService(t)
+	now := time.Now()
+	id := seedHost(t, pool, "noisy")
+
+	// Every info row, in all three tables, is newer than every notable one.
+	exec(t, pool, `
+		INSERT INTO events (host_id, ts, type, subject, severity)
+		SELECT $1, now() - (n || ' minutes')::INTERVAL, 'agent_upgrade', 'info', 'info'
+		  FROM generate_series(1, 10) AS n`, id)
+	exec(t, pool, `
+		INSERT INTO events (host_id, ts, type, subject, severity)
+		VALUES ($1, now() - INTERVAL '9 hours',  'mdraid', 'md-warning',  'warning'),
+		       ($1, now() - INTERVAL '10 hours', 'mdraid', 'md-critical', 'critical')`, id)
+	exec(t, pool, `
+		INSERT INTO package_events (host_id, ts, name, action, to_version)
+		SELECT $1, now() - (n || ' minutes')::INTERVAL, 'pkg-' || n, 'install', '1'
+		  FROM generate_series(1, 10) AS n`, id)
+	// Ten units that failed before the window and recovered in it: only the
+	// recoveries are in the window, and a recovery is info.
+	exec(t, pool, `
+		INSERT INTO systemd_units (host_id, unit_name, state, substate, state_ts)
+		SELECT $1, 'recovered-' || n, 'active', 'running', now()
+		  FROM generate_series(1, 10) AS n`, id)
+	exec(t, pool, `
+		INSERT INTO systemd_unit_events (host_id, unit_id, ts, state, substate)
+		SELECT u.host_id, u.id, now() - s.age, s.state, s.state
+		  FROM systemd_units u,
+		       (VALUES (INTERVAL '30 hours', 'failed'), (INTERVAL '1 hour', 'active')) AS s (age, state)
+		 WHERE u.host_id = $1`, id)
+	var failedID int32
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO systemd_units (host_id, unit_name, state, substate, state_ts)
+		VALUES ($1, 'broken.service', 'failed', 'failed', now()) RETURNING id`, id).Scan(&failedID); err != nil {
+		t.Fatalf("seed unit: %v", err)
+	}
+	exec(t, pool, `
+		INSERT INTO systemd_unit_events (host_id, unit_id, ts, state, substate)
+		VALUES ($1, $2, now() - INTERVAL '8 hours', 'failed', 'failed')`, id, failedID)
+
+	for _, tc := range []struct {
+		severity string
+		limit    int
+		want     []string
+	}{
+		{"critical", 2, []string{"broken.service", "md-critical"}},
+		{"warning", 3, []string{"broken.service", "md-warning", "md-critical"}},
+		// More room than there are rows, so an info row let through would show.
+		{"critical", 100, []string{"broken.service", "md-critical"}},
+	} {
+		got, err := svc.Events(ctx, read.EventQuery{
+			HostID: id, Severity: tc.severity, Limit: tc.limit}, now)
+		if err != nil {
+			t.Fatalf("Events(%s): %v", tc.severity, err)
+		}
+		subjects := []string{}
+		for _, e := range got {
+			subjects = append(subjects, *e.Subject)
+		}
+		if !slices.Equal(subjects, tc.want) {
+			t.Errorf("Events(%s, limit %d) = %v, want %v", tc.severity, tc.limit, subjects, tc.want)
+		}
+	}
+
+	// "info" is the lowest threshold, so it is no filter at all.
+	all, err := svc.Events(ctx, read.EventQuery{HostID: id}, now)
+	if err != nil {
+		t.Fatalf("Events: %v", err)
+	}
+	info, err := svc.Events(ctx, read.EventQuery{HostID: id, Severity: "info"}, now)
+	if err != nil {
+		t.Fatalf("Events(info): %v", err)
+	}
+	// 12 events, 10 packages, 10 recoveries, 1 failure.
+	if len(all) != 33 || len(info) != len(all) {
+		t.Errorf("no threshold = %d rows, info = %d, want 33 for both", len(all), len(info))
+	}
+
+	if _, err := svc.Events(ctx, read.EventQuery{Severity: "bogus"}, now); !errors.Is(err, read.ErrInvalid) {
+		t.Errorf("err = %v, want ErrInvalid", err)
+	}
+}
+
 // The log is a union of three tables, and this is the test that says so. Before
 // it, /api/v1/events read `events` alone -- so it showed mdraid and nothing
 // else, while package_events was written on every apt-get and read by nothing.

@@ -84,6 +84,92 @@ func (s *Service) Conditions(ctx context.Context, _ time.Time) (ConditionsRespon
 	return out, nil
 }
 
+// ConditionHistoryQuery is a parsed /api/v1/conditions/history request. A zero
+// HostID means every host, zero times the default window, and an empty Kind or
+// Severity no filter. Severity is a threshold, as on EventQuery.
+type ConditionHistoryQuery struct {
+	HostID   int32
+	Since    time.Time
+	Until    time.Time
+	Severity string
+	Kind     string
+	Limit    int
+}
+
+// conditionRetention is how long a resolved condition is kept:
+// netra_prune_conditions deletes it 90 days after it cleared (0016). A window
+// reaching further back would come back silently incomplete, so it is refused.
+const conditionRetention = 90 * 24 * time.Hour
+
+// ConditionHistory is every condition that was open at some point in the
+// window, resolved ones included, newest onset first.
+//
+// Overlap rather than onset: a disk that filled up last week and drained this
+// morning was wrong today, and filtering on opened_ts would leave it out.
+func (s *Service) ConditionHistory(ctx context.Context, q ConditionHistoryQuery, now time.Time) (ConditionHistoryResponse, error) {
+	if q.HostID != 0 {
+		if err := s.hostExists(ctx, q.HostID); err != nil {
+			return ConditionHistoryResponse{}, err
+		}
+	}
+
+	since, until, err := eventWindow(q.Since, q.Until, now)
+	if err != nil {
+		return ConditionHistoryResponse{}, err
+	}
+	if since.Before(now.Add(-conditionRetention)) {
+		return ConditionHistoryResponse{}, fmt.Errorf(
+			"%w: since is too far back, condition history is kept 90 days", ErrInvalid)
+	}
+	severities, err := severitiesFrom(q.Severity)
+	if err != nil {
+		return ConditionHistoryResponse{}, err
+	}
+
+	// NULL means "no filter", as in Events.
+	var hostFilter *int32
+	if q.HostID != 0 {
+		hostFilter = &q.HostID
+	}
+	var kindFilter *string
+	if q.Kind != "" {
+		kindFilter = &q.Kind
+	}
+
+	rows, err := s.pool.Query(ctx, `
+		SELECT c.id, c.host_id, coalesce(h.hostname, ''), c.kind, c.subject, c.severity,
+		       c.opened_ts, c.opened_at_least, c.resolved_ts, c.resolved_reason, c.detail
+		  FROM host_conditions c
+		  JOIN hosts h ON h.id = c.host_id
+		 WHERE c.opened_ts <= $2
+		   AND (c.resolved_ts IS NULL OR c.resolved_ts >= $1)
+		   AND ($3::integer IS NULL OR c.host_id = $3)
+		   AND ($4::text IS NULL OR c.kind = $4)
+		   AND ($5::text[] IS NULL OR c.severity = ANY($5))
+		 ORDER BY c.opened_ts DESC, c.id DESC
+		 LIMIT $6`, since, until, hostFilter, kindFilter, severities, eventLimit(q.Limit))
+	if err != nil {
+		return ConditionHistoryResponse{}, fmt.Errorf("query condition history: %w", err)
+	}
+	defer rows.Close()
+
+	out := ConditionHistoryResponse{
+		Conditions: []ConditionRecord{}, Since: since.UTC(), Until: until.UTC(),
+	}
+	for rows.Next() {
+		var c ConditionRecord
+		if err := rows.Scan(&c.ID, &c.HostID, &c.Hostname, &c.Kind, &c.Subject, &c.Severity,
+			&c.OpenedTS, &c.OpenedAtLeast, &c.ResolvedTS, &c.ResolvedReason, &c.Detail); err != nil {
+			return ConditionHistoryResponse{}, fmt.Errorf("scan condition record: %w", err)
+		}
+		out.Conditions = append(out.Conditions, c)
+	}
+	if err := rows.Err(); err != nil {
+		return ConditionHistoryResponse{}, fmt.Errorf("read condition history: %w", err)
+	}
+	return out, nil
+}
+
 // subjectIsStale applies the same window the scan applies, against the host's
 // OWN last_seen rather than the wall clock.
 //

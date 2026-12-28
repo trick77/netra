@@ -15,18 +15,67 @@ type EventQuery struct {
 	Since  time.Time
 	Until  time.Time
 	Type   string
-	Limit  int
+	// Severity is a threshold, not an exact match: "" and "info" mean no
+	// filter, "warning" means warning and critical, "critical" only that.
+	Severity string
+	Limit    int
 }
 
 // Event query bounds. The default window is a day because the endpoint
 // answers "what happened recently"; the limit exists because a fleet-wide
 // query with no host filter reads a table that spans every host, and a
 // crash-looping agent can put a lot in it.
+//
+// The condition history shares them: it is the same question asked of a
+// different table, and two defaults would be two things to look up.
 const (
 	defaultEventWindow = 24 * time.Hour
 	defaultEventLimit  = 500
 	maxEventLimit      = 5000
 )
+
+// eventWindow applies the defaults to a requested window: until now, and a
+// day back from there.
+func eventWindow(since, until, now time.Time) (time.Time, time.Time, error) {
+	if until.IsZero() {
+		until = now
+	}
+	if since.IsZero() {
+		since = until.Add(-defaultEventWindow)
+	}
+	if !since.Before(until) {
+		return time.Time{}, time.Time{}, fmt.Errorf("%w: since must be before until", ErrInvalid)
+	}
+	return since, until, nil
+}
+
+// eventLimit applies the default and the cap to a requested row limit.
+func eventLimit(limit int) int {
+	switch {
+	case limit <= 0:
+		return defaultEventLimit
+	case limit > maxEventLimit:
+		// Clamped rather than rejected: a caller asking for more than the
+		// cap wants as much as they can have, and newest-first ordering
+		// means the rows they get are the ones they care about.
+		return maxEventLimit
+	}
+	return limit
+}
+
+// severitiesFrom lists the severities a threshold lets through. Nil means no
+// filter, and reaches SQL as NULL.
+func severitiesFrom(threshold string) ([]string, error) {
+	switch threshold {
+	case "", "info":
+		return nil, nil
+	case "warning":
+		return []string{"warning", "critical"}, nil
+	case "critical":
+		return []string{"critical"}, nil
+	}
+	return nil, fmt.Errorf("%w: severity must be info, warning or critical", ErrInvalid)
+}
 
 // Events returns the discrete-state log, newest first.
 //
@@ -53,31 +102,19 @@ func (s *Service) Events(ctx context.Context, q EventQuery, now time.Time) ([]Ev
 		}
 	}
 
-	since, until := q.Since, q.Until
-	if until.IsZero() {
-		until = now
+	since, until, err := eventWindow(q.Since, q.Until, now)
+	if err != nil {
+		return nil, err
 	}
-	if since.IsZero() {
-		since = until.Add(-defaultEventWindow)
-	}
-	if !since.Before(until) {
-		return nil, fmt.Errorf("%w: since must be before until", ErrInvalid)
+	severities, err := severitiesFrom(q.Severity)
+	if err != nil {
+		return nil, err
 	}
 
-	limit := q.Limit
-	switch {
-	case limit <= 0:
-		limit = defaultEventLimit
-	case limit > maxEventLimit:
-		// Clamped rather than rejected: a caller asking for more than the
-		// cap wants as much as they can have, and newest-first ordering
-		// means the rows they get are the ones they care about.
-		limit = maxEventLimit
-	}
-
-	// A zero host id and an empty type mean "no filter". Encoding that in SQL
-	// with a NULL parameter rather than assembling the WHERE clause in Go
-	// keeps this one prepared statement whatever the request looks like.
+	// A zero host id, an empty type and nil severities mean "no filter".
+	// Encoding that in SQL with a NULL parameter rather than assembling the
+	// WHERE clause in Go keeps this one prepared statement whatever the
+	// request looks like.
 	var hostFilter *int32
 	if q.HostID != 0 {
 		hostFilter = &q.HostID
@@ -87,7 +124,8 @@ func (s *Service) Events(ctx context.Context, q EventQuery, now time.Time) ([]Ev
 		typeFilter = &q.Type
 	}
 
-	rows, err := s.pool.Query(ctx, eventsSQL, hostFilter, typeFilter, since, until, limit)
+	rows, err := s.pool.Query(ctx, eventsSQL, hostFilter, typeFilter, since, until,
+		eventLimit(q.Limit), severities)
 	if err != nil {
 		return nil, fmt.Errorf("query events: %w", err)
 	}
@@ -175,6 +213,14 @@ const packageRunRows = 3
 // union so that asking for one family does not pay for the other two, and in
 // particular so a `package` filter never evaluates the window function.
 //
+// The severities ($6) are pushed into every branch too, and there it is about
+// the ANSWER, not only the work: each branch keeps its newest $5 rows, so a
+// filter around the union would run after a page of info rows had already
+// pushed the critical one out. Packages are always info, so any threshold
+// empties that branch, inside the subquery and therefore before its window
+// functions run. The unit branch filters where it reads the CTE, never inside
+// it: dropping the info rows there would hand lag() the wrong predecessor.
+//
 // No new index was needed for any of this, which is not obvious: the unit
 // branch is the only one reading a table without a (host_id, ts) index, and
 // adding one looked necessary until it was measured. It is not, for two
@@ -205,6 +251,7 @@ var eventsSQL = fmt.Sprintf(`
 		  JOIN hosts h ON h.id = e.host_id
 		 WHERE ($1::integer IS NULL OR e.host_id = $1)
 		   AND ($2::text IS NULL OR e.type = $2)
+		   AND ($6::text[] IS NULL OR e.severity = ANY($6))
 		   AND e.ts >= $3 AND e.ts <= $4
 		 ORDER BY e.ts DESC, e.id DESC
 		 LIMIT $5
@@ -231,6 +278,7 @@ var eventsSQL = fmt.Sprintf(`
 		        FROM package_events p
 		       WHERE ($1::integer IS NULL OR p.host_id = $1)
 		         AND ($2::text IS NULL OR $2 = 'package')
+		         AND ($6::text[] IS NULL OR 'info' = ANY($6))
 		         AND p.ts >= $3 AND p.ts <= $4
 		      -- Two windows over the same partition, and they cannot be one.
 		      -- A window carrying ORDER BY gets the default frame, RANGE
@@ -264,6 +312,8 @@ var eventsSQL = fmt.Sprintf(`
 		  JOIN systemd_units u ON u.id = t.unit_id AND u.host_id = t.host_id
 		  JOIN hosts h ON h.id = t.host_id
 		 WHERE (t.notable OR t.prev_notable)
+		   AND ($6::text[] IS NULL
+		        OR CASE WHEN t.notable THEN 'critical' ELSE 'info' END = ANY($6))
 		   AND t.ts >= $3 AND t.ts <= $4
 		 ORDER BY t.ts DESC, u.unit_name
 		 LIMIT $5

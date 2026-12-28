@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -235,5 +237,117 @@ func TestIntegrationConditionsEndpointNeverMarksAHostWideConditionStale(t *testi
 	}
 	if body.Conditions[0].MeasuredTS != nil {
 		t.Errorf("measured_ts = %v, want null for a host-wide subject", body.Conditions[0].MeasuredTS)
+	}
+}
+
+type conditionHistoryBody struct {
+	Conditions []struct {
+		conditionJSON
+		ResolvedTS     *time.Time `json:"resolved_ts"`
+		ResolvedReason *string    `json:"resolved_reason"`
+	} `json:"conditions"`
+	Since time.Time `json:"since"`
+	Until time.Time `json:"until"`
+}
+
+// The history is what WAS open in a range: a resolved row counts when it was
+// still open inside it, and an open one always reaches the present.
+func TestIntegrationConditionHistoryServesWhatWasOpenInTheRange(t *testing.T) {
+	srv, s := newAdminFixture(t)
+	id, _ := createHost(t, srv, "web")
+	other, _ := createHost(t, srv, "db")
+	now := time.Now().UTC().Truncate(time.Second)
+	hoursAgo := func(h int) time.Time { return now.Add(-time.Duration(h) * time.Hour) }
+
+	if _, err := s.Pool().Exec(context.Background(), `
+		INSERT INTO host_conditions
+		    (host_id, kind, subject, severity, opened_ts, opened_at_least, resolved_ts, resolved_reason, detail)
+		VALUES ($1, 'disk',   'open',      'critical', $3, TRUE,  NULL, NULL,       '{"pct":97.5}'),
+		       ($1, 'disk',   'resolved',  'warning',  $4, FALSE, $5,   'cleared',  '{}'),
+		       ($1, 'drive',  'long-gone', 'critical', $6, FALSE, $7,   'vanished', '{}'),
+		       ($2, 'silent', '',          'critical', $5, FALSE, NULL, NULL,       '{}')`,
+		id, other, hoursAgo(200), hoursAgo(48), hoursAgo(2), hoursAgo(120), hoursAgo(96)); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	get := func(query string) conditionHistoryBody {
+		t.Helper()
+		resp := doAdmin(t, srv, http.MethodGet, "/api/v1/conditions/history?"+query, "")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s: status = %d, want 200: %s", query, resp.StatusCode, readBody(t, resp))
+		}
+		var body conditionHistoryBody
+		decodeJSON(t, resp, &body)
+		return body
+	}
+
+	// host/subject, newest onset first.
+	for _, tc := range []struct {
+		query string
+		want  []string
+	}{
+		{"", []string{"db/", "web/resolved", "web/open"}},
+		{"hostname=web", []string{"web/resolved", "web/open"}},
+		{"host=" + itoa(other), []string{"db/"}},
+		{"since=5d", []string{"db/", "web/resolved", "web/long-gone", "web/open"}},
+		// Opened after the range ended, so not open in it.
+		{"since=5d&until=3d", []string{"web/long-gone", "web/open"}},
+		{"kind=disk", []string{"web/resolved", "web/open"}},
+		{"kind=nothing", []string{}},
+		{"severity=critical", []string{"db/", "web/open"}},
+		{"severity=warning", []string{"db/", "web/resolved", "web/open"}},
+		{"severity=info", []string{"db/", "web/resolved", "web/open"}},
+		{"limit=1", []string{"db/"}},
+	} {
+		body := get(tc.query)
+		if body.Conditions == nil {
+			t.Errorf("%q: conditions = null, want an array", tc.query)
+		}
+		got := []string{}
+		for _, c := range body.Conditions {
+			got = append(got, c.Hostname+"/"+c.Subject)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%q: conditions = %v, want %v", tc.query, got, tc.want)
+		}
+	}
+
+	body := get("hostname=web")
+	resolved, open := body.Conditions[0], body.Conditions[1]
+	if resolved.ResolvedTS == nil || !resolved.ResolvedTS.Equal(hoursAgo(2)) {
+		t.Errorf("resolved_ts = %v, want %v", resolved.ResolvedTS, hoursAgo(2))
+	}
+	if resolved.ResolvedReason == nil || *resolved.ResolvedReason != "cleared" {
+		t.Errorf("resolved_reason = %v, want cleared", resolved.ResolvedReason)
+	}
+	if open.ResolvedTS != nil || open.ResolvedReason != nil {
+		t.Errorf("open condition resolved at %v (%v), want null for both", open.ResolvedTS, open.ResolvedReason)
+	}
+	if !open.OpenedTS.Equal(hoursAgo(200)) || !open.OpenedAtLeast {
+		t.Errorf("opened = %v, at least = %v, want the stored onset", open.OpenedTS, open.OpenedAtLeast)
+	}
+	if string(open.Detail) != `{"pct": 97.5}` && string(open.Detail) != `{"pct":97.5}` {
+		t.Errorf("detail = %s, want the stored numbers", open.Detail)
+	}
+	if got := body.Until.Sub(body.Since); got != 24*time.Hour {
+		t.Errorf("applied window = %v, want the default day", got)
+	}
+}
+
+// Resolved rows are pruned after 90 days, so a longer range is refused rather
+// than answered with what happens to be left. Exactly 90 days is still inside.
+func TestIntegrationConditionHistoryRefusesARangeItNoLongerHolds(t *testing.T) {
+	srv, _ := newAdminFixture(t)
+
+	resp := doAdmin(t, srv, http.MethodGet, "/api/v1/conditions/history?since=91d", "")
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("since=91d: status = %d, want 400", resp.StatusCode)
+	}
+	if body := readBody(t, resp); !strings.Contains(body, "90 days") {
+		t.Errorf("since=91d: body = %s, want it to name the 90 days", body)
+	}
+	resp = doAdmin(t, srv, http.MethodGet, "/api/v1/conditions/history?since=90d", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("since=90d: status = %d, want 200", resp.StatusCode)
 	}
 }

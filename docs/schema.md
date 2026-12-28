@@ -332,6 +332,7 @@ Go types:
 - `conditions.Open` (internal/hub/conditions): Open is a condition currently recorded as open, as read back from the store.
 - `notify.Condition` (internal/hub/notify): Condition is one condition with something to say about it.
 - `read.Condition` (internal/hub/read): Condition is one open condition, as the fleet page reads it.
+- `read.ConditionRecord` (internal/hub/read): ConditionRecord is one condition in the history, open or resolved.
 
 | Column | Type | Null | Default | PK |
 | --- | --- | --- | --- | --- |
@@ -993,6 +994,16 @@ In `internal/hub/dbjobs`. Job is one job that has gone too long without a succes
 | `Target` | `string` | Target is the aggregate or hypertable it works on, "" for none. |
 | `LastSuccess` | `*time.Time` | LastSuccess is nil when it never succeeded. |
 | `LastError` | `string` | LastError is the newest recorded error, "" for none. |
+
+### read.ConditionHistoryResponse
+
+In `internal/hub/read`. ConditionHistoryResponse is the condition history's whole body: the rows, and the window they were read for, because a caller who left the bounds out or gave an age cannot know what they resolved to.
+
+| Field | Type | Doc |
+| --- | --- | --- |
+| `Conditions` | `[]ConditionRecord` |  |
+| `Since` | `time.Time` |  |
+| `Until` | `time.Time` |  |
 
 ### read.Event
 

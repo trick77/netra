@@ -31,6 +31,7 @@ func TestIntegrationReadEndpointsRequireTheAdminToken(t *testing.T) {
 		"/api/v1/metrics?family=host&hosts=1",
 		"/api/v1/containers?hosts=1",
 		"/api/v1/events",
+		"/api/v1/conditions/history",
 	} {
 		resp, err := noRedirectClient(srv).Get(srv.URL + path)
 		if err != nil {
@@ -172,6 +173,9 @@ func TestIntegrationReadEndpointsAnswer404ForAnUnknownHost(t *testing.T) {
 		"/api/v1/hosts/4242/units",
 		"/api/v1/hosts/4242/metrics?family=host",
 		"/api/v1/events?host=4242",
+		"/api/v1/events?hostname=nobody",
+		"/api/v1/conditions/history?host=4242",
+		"/api/v1/conditions/history?hostname=nobody",
 	} {
 		resp := doAdmin(t, srv, http.MethodGet, path, "")
 		if resp.StatusCode != http.StatusNotFound {
@@ -621,17 +625,114 @@ func TestIntegrationEventsEndpointRejectsBadQueryParameters(t *testing.T) {
 	srv, _ := newAdminFixture(t)
 
 	for name, query := range map[string]string{
-		"a non-numeric host":  "host=abc",
-		"an unparsable since": "since=lastweek",
-		"a zero limit":        "limit=0",
-		"a non-numeric limit": "limit=lots",
+		"a non-numeric host":     "host=abc",
+		"host and hostname":      "host=1&hostname=web",
+		"an unparsable since":    "since=lastweek",
+		"a since of letters":     "since=abc",
+		"an age of zero":         "since=0d",
+		"a negative age":         "since=-3d",
+		"a negative duration":    "since=-15m",
+		"a zero duration":        "until=0h",
+		"an age past a duration": "since=9999999999d",
+		"an unknown severity":    "severity=bogus",
+		"a zero limit":           "limit=0",
+		"a non-numeric limit":    "limit=lots",
 	} {
 		t.Run(name, func(t *testing.T) {
-			resp := doAdmin(t, srv, http.MethodGet, "/api/v1/events?"+query, "")
-			if resp.StatusCode != http.StatusBadRequest {
-				t.Errorf("status = %d, want 400", resp.StatusCode)
+			for _, path := range []string{"/api/v1/events?", "/api/v1/conditions/history?"} {
+				resp := doAdmin(t, srv, http.MethodGet, path+query, "")
+				if resp.StatusCode != http.StatusBadRequest {
+					t.Errorf("GET %s%s: status = %d, want 400", path, query, resp.StatusCode)
+				}
 			}
 		})
+	}
+}
+
+// The question an operator's script asks: one host by name, the last days,
+// nothing below a warning. Every seeded row but two is left out by exactly one
+// of the three filters.
+func TestIntegrationEventsEndpointFiltersByHostnameAgeAndSeverity(t *testing.T) {
+	srv, s := newAdminFixture(t)
+	ctx := context.Background()
+	id, _ := createHost(t, srv, "web")
+	other, _ := createHost(t, srv, "db")
+
+	if _, err := s.Pool().Exec(ctx, `
+		INSERT INTO events (host_id, ts, type, subject, severity)
+		VALUES ($1, now() - INTERVAL '2 days', 'mdraid',        'warned', 'warning'),
+		       ($1, now() - INTERVAL '1 hour', 'agent_upgrade', 'info',   'info'),
+		       ($1, now() - INTERVAL '4 days', 'mdraid',        'old',    'critical'),
+		       ($2, now() - INTERVAL '1 hour', 'mdraid',        'other',  'critical')`,
+		id, other); err != nil {
+		t.Fatalf("seed events: %v", err)
+	}
+	if _, err := s.Pool().Exec(ctx, `
+		INSERT INTO package_events (host_id, ts, name, action, to_version)
+		VALUES ($1, now() - INTERVAL '3 hours', 'curl', 'install', '8.5.0')`, id); err != nil {
+		t.Fatalf("seed package event: %v", err)
+	}
+	var unitID int32
+	if err := s.Pool().QueryRow(ctx, `
+		INSERT INTO systemd_units (host_id, unit_name, state, substate, state_ts)
+		VALUES ($1, 'nginx.service', 'active', 'running', now()) RETURNING id`, id).Scan(&unitID); err != nil {
+		t.Fatalf("seed unit: %v", err)
+	}
+	// The failure is critical, the recovery after it info.
+	if _, err := s.Pool().Exec(ctx, `
+		INSERT INTO systemd_unit_events (host_id, unit_id, ts, state, substate)
+		VALUES ($1, $2, now() - INTERVAL '6 hours', 'failed', 'failed'),
+		       ($1, $2, now() - INTERVAL '5 hours', 'active', 'running')`, id, unitID); err != nil {
+		t.Fatalf("seed unit events: %v", err)
+	}
+
+	subjects := func(query string) []string {
+		t.Helper()
+		resp := doAdmin(t, srv, http.MethodGet, "/api/v1/events?"+query, "")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s: status = %d, want 200: %s", query, resp.StatusCode, readBody(t, resp))
+		}
+		var events []struct {
+			Subject string `json:"subject"`
+		}
+		decodeJSON(t, resp, &events)
+		out := []string{}
+		for _, e := range events {
+			out = append(out, e.Subject)
+		}
+		return out
+	}
+
+	for _, tc := range []struct {
+		query string
+		want  []string
+	}{
+		{"hostname=web&since=3d&severity=warning", []string{"nginx.service", "warned"}},
+		{"hostname=web&since=72h&severity=critical", []string{"nginx.service"}},
+		// An until given as an age counts back from now as well.
+		{"hostname=web&since=5d&until=3d", []string{"old"}},
+		// Without a threshold, and with the one that means none, all of it.
+		{"hostname=web", []string{"info", "curl", "nginx.service", "nginx.service"}},
+		{"host=" + itoa(id) + "&severity=info", []string{"info", "curl", "nginx.service", "nginx.service"}},
+	} {
+		if got := subjects(tc.query); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: subjects = %v, want %v", tc.query, got, tc.want)
+		}
+	}
+}
+
+// These two bodies are older than the shared parsing behind them.
+func TestIntegrationEventsEndpointKeepsItsErrorBodies(t *testing.T) {
+	srv, _ := newAdminFixture(t)
+
+	for query, want := range map[string]string{
+		"host=abc": `"host must be an integer"`,
+		"limit=0":  `"limit must be a positive integer"`,
+	} {
+		resp := doAdmin(t, srv, http.MethodGet, "/api/v1/events?"+query, "")
+		if body := readBody(t, resp); !strings.Contains(body, want) {
+			t.Errorf("%s: body = %s, want %s", query, body, want)
+		}
 	}
 }
 
