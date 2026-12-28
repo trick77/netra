@@ -4,7 +4,7 @@
 
   OPAQUE, edge to edge. iOS flattens alpha onto BLACK, so a transparent source
   ships as a black square on a real iPhone — which looks fine in every viewer on
-  the way there. The ground is #131312, netra's own color-bg, and the chip sits
+  the way there. The ground is #131312, the mark's own ink, and the chip sits
   on it.
 
   The tile's corners stay SQUARE. iOS applies its own superellipse mask, and

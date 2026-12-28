@@ -115,35 +115,37 @@
 
   /* palette "Clay".
 
-     ELEVATION RUNS THE RIGHT WAY UP. --surface (#1b1b1a) used to be DARKER
-     than --bg (#1f1f1e), so every card, tile and table on the page sat in a
-     hole instead of on a shelf -- the one cue that says "this is a thing"
-     was pointing the wrong way. --bg drops below the surface rather than the
-     surface rising, because raising it would have pushed --raised and the
-     borders up with it and lifted the whole page toward grey.
+     THE PANELS ARE DARKER THAN THE PAGE, on purpose: the ground, the borders
+     and the panel are smaug's, so the operator's apps share one look. The
+     fill alone (1.04:1 against --bg) does not say "this is a thing"; the
+     border (1.28:1), the lit top edge and the shadow do. A flat --surface box
+     on the page therefore needs at least its border.
 
-     Measured against --bg: surface 1.08:1, surface-2 1.17, raised 1.29,
-     border 1.31, border-strong 1.65 -- a ladder, each rung visible.
+     Controls take --bg, so they read as cut into a panel.
 
-     INK IS THREE STEPS QUIETER. --ink was #faf9f5 at 17.6:1, which on a
-     black-ish page reads as glare rather than as text, and the stat tiles
-     print it at 28px.
+     INK IS THREE STEPS QUIETER. --ink was #faf9f5, which on a dark page
+     reads as glare rather than as text, and the stat tiles print it at
+     28px.
 
      Text is measured against the LIGHTEST ground it can land on, and that is
-     not --surface. Ranked by luminance the grounds go --bg, --surface,
-     --surface-2, --accent-soft, --raised, so --accent-soft is the one that
-     decides: it is the ground under a SELECTED attention tile
-     (.atile[aria-current]), which is a resting state and not a hover, and
-     the label inside it is --muted. Measured there: ink 8.0:1, ink-2 5.3:1,
-     muted 4.95:1 -- all clear, with muted just over the 4.5 body-text floor
-     rather than comfortably above it, which is what keeps it secondary.
-     A value chosen against --surface alone lands at 4.10:1 there. */
-  --bg: #131312;
+     --raised: a row under the pointer, a selected tile. Measured there: ink
+     8.25:1, ink-2 5.51:1, muted 4.57:1 -- muted just over the 4.5 body-text
+     floor, which is what keeps it secondary. */
+  --bg: #1f1f1e;
   --surface: #1b1b1a;
   --surface-2: #222221;
   --raised: #2a2a28;
-  --border: #2b2b29;
-  --border-strong: #3b3b38;
+  --border: #323230;
+  --border-strong: #4b4a46;
+  /* A block standing on the page: .card, .tablewrap and their peers. What
+     floats above it (dialogs, the drawer) stays flat --surface. */
+  --panel: linear-gradient(#20201e, var(--surface));
+  /* A band inside a panel, a table's group heading. A veil, not a colour: it
+     stands off the gradient equally at the top and the foot of a long table.
+     smaug's, for an open row. */
+  --band: rgb(255 255 255 / 0.045);
+  --shadow-panel:
+    inset 0 1px 0 rgb(255 255 255 / 0.03), 0 12px 30px rgb(0 0 0 / 0.28);
   --ink: #c7c4bb;
   --ink-2: #a3a099;
   /* The top bar's own colours: trakk's, verbatim, so the two bars are one.
@@ -231,12 +233,12 @@
 
   /* status TEXT colours. The chip ground keeps the fixed hue (--st-* above);
      the word on it is the actual colour-blindness mitigation (spec §3.3/3.5),
-     so it must clear 4.5:1 on its own. Measured on the page --bg (#131312):
-     ok 5.54:1 and warn 10.13:1 clear as they are and keep their mark hue
-     exactly. crit is the one that had to move: the true mark
-     #d03b3b measures 3.87:1 even on this darker ground, so the TEXT step
-     stays lightened to #d96060 (5.13:1) while the dot beside it keeps the
-     real hue. */
+     so it must clear 4.5:1 on its own. Measured on the page --bg (#1f1f1e):
+     ok 4.92:1 and warn 8.99:1 clear as they are and keep their mark hue
+     exactly. crit is the one that had to move: the true mark #d03b3b
+     measures 3.43:1, so the TEXT step is lightened to #d96060 (4.55:1, no
+     room left for a lighter --bg) while the dot beside it keeps the real
+     hue. */
   --st-ok-text: #0ca30c;
   --st-warn-text: #fab219;
   --st-crit-text: #d96060;
@@ -909,7 +911,8 @@ a:where(:hover) {
 
 /* ── The host page's band: one host, so it is bounded ───────────────── */
 .attn {
-  background: var(--surface);
+  background: var(--panel);
+  box-shadow: var(--shadow-panel);
   border: 1px solid var(--border);
   border-radius: var(--radius-ui);
   margin-bottom: var(--space-3);
@@ -1047,6 +1050,7 @@ td .fleet-host {
 }
 .hosttable:not(.flagged) {
   background: none;
+  box-shadow: none;
   border-color: transparent;
 }
 /* The trend is an inline button: without this its line box adds 7px under it
@@ -2079,7 +2083,8 @@ tbody tr:hover .host-cell-name {
 .heatstrip {
   min-width: 0;
   padding: var(--space-3);
-  background: var(--surface);
+  background: var(--panel);
+  box-shadow: var(--shadow-panel);
   border: 1px solid var(--border);
   border-radius: var(--radius-ui);
 }
@@ -2135,7 +2140,8 @@ tbody tr:hover .host-cell-name {
   margin-bottom: var(--space-5);
 }
 .smp {
-  background: var(--surface);
+  background: var(--panel);
+  box-shadow: var(--shadow-panel);
   border: 1px solid var(--border);
   border-radius: var(--radius-ui);
   padding: var(--space-3) var(--space-4) 10px;
@@ -2626,7 +2632,8 @@ tbody tr:hover .host-cell-name {
   gap: var(--space-2);
 }
 .card {
-  background: var(--surface);
+  background: var(--panel);
+  box-shadow: var(--shadow-panel);
   border: 1px solid var(--border);
   border-radius: var(--radius-ui);
   /* Every stacked block on a page owns its own bottom gap here (.toolbar,
@@ -2784,7 +2791,7 @@ tbody tr:hover .host-cell-name {
   padding: 0 10px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-ui);
-  background: var(--surface);
+  background: var(--bg);
   color: var(--ink);
 }
 .ctl:focus-visible {
@@ -2800,7 +2807,7 @@ tbody tr:hover .host-cell-name {
   padding: 0 14px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-ui);
-  background: var(--surface);
+  background: none;
   color: var(--ink);
   cursor: pointer;
 }
@@ -2811,12 +2818,11 @@ tbody tr:hover .host-cell-name {
   font-weight: 600;
 }
 .btn.ghost {
-  background: transparent;
   border-color: transparent;
   color: var(--accent);
 }
 .btn.danger {
-  color: var(--st-crit);
+  color: var(--st-crit-text);
   border-color: var(--border-strong);
 }
 /* --text-label, not --text-micro: micro has three enumerated uses (badges
@@ -2884,7 +2890,8 @@ tbody tr:hover .host-cell-name {
   padding: var(--space-4) var(--space-4) var(--space-3);
   border: 1px solid var(--border);
   border-radius: var(--radius-ui);
-  background: var(--surface);
+  background: var(--panel);
+  box-shadow: var(--shadow-panel);
 }
 /* A card that needs attention is tinted at its head, in its mark's hue, so
    it stands out of the grid at a glance. The mark beside the name and the
@@ -2964,7 +2971,7 @@ tbody tr:hover .host-cell-name {
   padding: 0 11px;
   height: 32px;
   border: 0;
-  background: var(--surface);
+  background: var(--bg);
   color: var(--ink-2);
   cursor: pointer;
   border-left: 1px solid var(--border);
@@ -3617,7 +3624,8 @@ svg.spark {
   --lane-head: 244px;
   position: relative;
   margin-bottom: var(--space-4);
-  background: var(--surface);
+  background: var(--panel);
+  box-shadow: var(--shadow-panel);
   border: 1px solid var(--border);
   border-radius: var(--radius-ui);
 }
@@ -3781,6 +3789,8 @@ svg.spark {
 @media (max-width: 640px) {
   .lanes {
     --lane-head: 0px;
+    /* Flat: the opaque name lines below would show as bands on --panel. */
+    background: var(--surface);
   }
   .lane {
     grid-template-columns: minmax(0, 1fr);
@@ -4658,7 +4668,8 @@ svg.spark {
    each other. */
 .tablewrap {
   overflow-x: auto;
-  background: var(--surface);
+  background: var(--panel);
+  box-shadow: var(--shadow-panel);
   border: 1px solid var(--border);
   border-radius: var(--radius-ui);
   /* Every stacked block on a page owns its own bottom gap -- .card, .srail
@@ -4692,6 +4703,7 @@ svg.spark {
    further. */
 .card .tablewrap {
   background: none;
+  box-shadow: none;
   border: 0;
   border-radius: 0;
   margin-bottom: 0;
@@ -4720,7 +4732,7 @@ svg.spark {
   padding: 10px var(--space-4) 6px;
   border-top: 1px solid var(--border);
   border-bottom: 1px solid var(--border);
-  background: var(--bg);
+  background: var(--band);
 }
 tbody:first-of-type .grouprow th {
   border-top: 0;
@@ -4804,7 +4816,7 @@ tbody:first-of-type .grouprow th {
    header is the target -- a 16px chevron lighting up under a cursor that is
    200px away from it says the wrong thing about what will happen. */
 .grouprow th:has(.gtoggle:hover) {
-  background: var(--surface-2);
+  background: var(--raised);
 }
 .grouprow th:has(.gtoggle:hover) .gtoggle {
   color: var(--ink-2);
@@ -4844,7 +4856,7 @@ tbody:first-of-type .grouprow th {
    just adopted, meant the heading was the tighter of the two. Both numbers are
    the body's now, which is what the sentence above always claimed. */
 .grouprow td {
-  background: var(--bg);
+  background: var(--band);
   border-top: 1px solid var(--border);
   border-bottom: 1px solid var(--border);
   padding: 7px var(--space-4);

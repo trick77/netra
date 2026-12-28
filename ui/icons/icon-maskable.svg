@@ -3,8 +3,8 @@
 
   OPAQUE for the same reason icon-tile.svg is, with a different flattening
   colour behind it: Android fills a maskable icon's alpha with the LAUNCHER's
-  own background, which is often light. The ground here is #131312, netra's
-  color-bg.
+  own background, which is often light. The ground here is #131312, the
+  mark's own ink.
 
   The chip pulls in further still — 46% coverage — because Android crops this one
   to whatever shape the launcher picks, and only the middle 80% of the square is
