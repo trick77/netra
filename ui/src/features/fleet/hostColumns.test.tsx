@@ -485,21 +485,35 @@ describe("hostColumns", () => {
         expect(el).toHaveAttribute("aria-label", "offline");
       });
 
-      it("says off in a word, without a mark, for a host not always on", () => {
+      it("draws the neutral off mark, no severity, for a host not always on", () => {
         const row = makeRow({
           last_seen: "2020-01-01T00:00:00Z",
           intermittent: true,
         });
         const { container } = render(<HostCell row={row} />);
 
-        expect(container.querySelector(".smark")).toBeNull();
-        expect(container.querySelector(".host-cell-name")).not.toHaveClass(
-          "gone",
+        expect(container.querySelector(".st-warn, .st-crit")).toBeNull();
+        const name = container.querySelector(".host-cell-name");
+        expect(name).toHaveClass("off");
+        expect(name).not.toHaveClass("gone");
+        expect(screen.getByRole("img", { name: "off" })).toHaveAttribute(
+          "title",
+          "off",
         );
-        expect(screen.getByText("off")).toHaveClass("badge", { exact: true });
+        expect(screen.queryByText("off")).toBeNull();
         expect(screen.getByText(/last seen/)).toBeInTheDocument();
-        // Something else still open on it marks it as it would any host.
-        expect(mark(row, () => "warning")).toHaveClass("st-warn");
+      });
+
+      it("puts an off host's open finding before its off mark", () => {
+        const row = makeRow({
+          last_seen: "2020-01-01T00:00:00Z",
+          intermittent: true,
+        });
+        render(<HostCell row={row} worst={() => "warning"} />);
+
+        expect(
+          screen.getAllByRole("img").map((el) => el.getAttribute("aria-label")),
+        ).toEqual(["warning", "off"]);
       });
 
       // The glyph is shared, so the WORD is the only thing separating a host

@@ -4,9 +4,9 @@
 // shows; there is no second place one could go missing from.
 import type { ReactNode } from "react";
 import type { Column } from "../../ui/Table";
-import { Badge } from "../../ui/Badge";
 import { UsageBar } from "../../ui/UsageBar";
 import { indexAt } from "../../ui/charts/cursor";
+import { OffMark } from "../../ui/OffMark";
 import { SeverityMark, type MarkKind } from "../../ui/SeverityMark";
 import { AttentionLine } from "../../ui/AttentionBand";
 import type { Condition, DiskSeverity, DiskThresholds } from "./conditions";
@@ -250,8 +250,8 @@ export function hostLocation(row: {
  *     about the reader's range picker as much as about the host.
  *   warning
  *
- * A host that is "off" takes no mark for being off -- the cell says the word
- * in a neutral badge instead -- so its worst open condition is what marks it.
+ * A host that is "off" takes no severity for being off -- the cell draws the
+ * neutral OffMark for that -- so its worst open condition is what marks it.
  */
 function hostMark(
   status: HostStatus,
@@ -410,7 +410,11 @@ export function HostCell({
             line in the column. */}
           <a
             className={`host-cell-name${
-              status.severity === "critical" ? " gone" : ""
+              status.severity === "critical"
+                ? " gone"
+                : status.severity === "off"
+                  ? " off"
+                  : ""
             }`}
             href={`/hosts/${row.id}/overview`}
           >
@@ -432,8 +436,9 @@ export function HostCell({
           {mark !== null && (
             <SeverityMark kind={mark.kind} label={mark.label} />
           )}
-          {/* A word, not a mark: being off is a state, not a severity. */}
-          {status.severity === "off" && <Badge>{status.label}</Badge>}
+          {/* Beside the severity mark, not instead of it: being off is a
+          state, and a host that is off can still have a finding open. */}
+          {status.severity === "off" && <OffMark label={status.label} />}
         </div>
         {/* The location goes under the name rather than beside it: the two are
           a heading and its subtitle, not two peers, and the row has the

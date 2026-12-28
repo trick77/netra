@@ -1321,6 +1321,11 @@ td .fleet-host {
      colour and reads under the body floor as type. */
   color: var(--st-crit-text);
 }
+/* A host that is off, and expected to be: its figures are absent too, but
+   nothing is wrong, so the name steps back instead of taking a hue. */
+.host-cell-name.off {
+  color: var(--muted);
+}
 /* The accent, where a hostname is a LINK to the host: the Host column of
    the containers list, the container detail header and the fleet's container
    list. These rendered the machine's name as ordinary link ink, so the one
@@ -3128,6 +3133,15 @@ tbody tr:hover .host-cell-name {
 }
 .smark.st-crit {
   color: var(--st-crit);
+}
+/* OffMark.tsx: a state, not a severity, so no status hue. */
+.smark.offmark {
+  color: var(--muted);
+}
+.offmark svg {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
 /* table */

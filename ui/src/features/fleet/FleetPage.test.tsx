@@ -214,7 +214,7 @@ describe("FleetPage entity tabs", () => {
       conditionRows: [],
       catalogue: CATALOGUE,
     });
-    expect(screen.getByText("off")).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "off" })).toBeInTheDocument();
     expect(screen.queryByText(/needs? attention/i)).toBeNull();
     unmount();
 
