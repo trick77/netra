@@ -649,6 +649,39 @@ func TestIntegrationEventsEndpointRejectsBadQueryParameters(t *testing.T) {
 	}
 }
 
+// The message is part of the answer here: a caller who sent microseconds, or
+// whose script left a variable unset, has to be told which of the two it was.
+func TestIntegrationLogEndpointsNameTheUnusableParameter(t *testing.T) {
+	srv, _ := newAdminFixture(t)
+
+	for query, want := range map[string]string{
+		"until=1798000000000000":     "until must be in the years 1 to 9999; a bare number is unix milliseconds",
+		"since=1798000000000000":     "since must be in the years 1 to 9999; a bare number is unix milliseconds",
+		"until=-1798000000000000":    "until must be in the years 1 to 9999",
+		"since=0000-06-01T00:00:00Z": "since must be in the years 1 to 9999",
+		"hostname=":                  "hostname must not be empty",
+		"host=":                      "host must be an integer",
+		"host=0":                     "host must be an integer",
+		"host=-3":                    "host must be an integer",
+		"host=&hostname=":            "host and hostname cannot be combined",
+	} {
+		for _, path := range []string{"/api/v1/events?", "/api/v1/conditions/history?"} {
+			resp := doAdmin(t, srv, http.MethodGet, path+query, "")
+			if resp.StatusCode != http.StatusBadRequest {
+				t.Errorf("GET %s%s: status = %d, want 400", path, query, resp.StatusCode)
+				continue
+			}
+			var body struct {
+				Error string `json:"error"`
+			}
+			decodeJSON(t, resp, &body)
+			if !strings.Contains(body.Error, want) {
+				t.Errorf("GET %s%s: error = %q, want %q", path, query, body.Error, want)
+			}
+		}
+	}
+}
+
 // The question an operator's script asks: one host by name, the last days,
 // nothing below a warning. Every seeded row but two is left out by exactly one
 // of the three filters.
@@ -718,6 +751,14 @@ func TestIntegrationEventsEndpointFiltersByHostnameAgeAndSeverity(t *testing.T) 
 		if got := subjects(tc.query); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: subjects = %v, want %v", tc.query, got, tc.want)
 		}
+	}
+
+	// No parameter at all is the whole fleet. Sorted, because the newest event
+	// of each host carries the same time.
+	got := subjects("")
+	slices.Sort(got)
+	if want := []string{"curl", "info", "nginx.service", "nginx.service", "other"}; !slices.Equal(got, want) {
+		t.Errorf("no parameters: subjects = %v, want %v", got, want)
 	}
 }
 
