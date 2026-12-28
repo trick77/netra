@@ -352,6 +352,8 @@ export interface HostPageProps {
    * session expiring, which is a routing decision rather than something to
    * render, and this page is the only one that had no way to report it. */
   onPollError?: (error: Error | null) => void;
+  /** Injectable so tests are deterministic instead of racing the clock. */
+  now?: Date;
 }
 
 // A host that came up inside the last five minutes is the most interesting
@@ -367,6 +369,8 @@ export function HostPage({
   range: controlledRange,
   onRangeChange,
   onPollError,
+  // eslint-disable-next-line react-hooks/purity -- ages are shown against the clock at render; a test passes now
+  now = new Date(),
 }: HostPageProps) {
   // The host record, on the same 60-second tick as every other screen. It
   // used to be fetched once and never again, while the badge it drives reads
@@ -860,7 +864,6 @@ export function HostPage({
     );
   }
 
-  const now = new Date();
   const status = hostStatus(host, now);
   const reporting = isReporting(host, now);
   // Only while the host is still answering. uptime_s is host_current's LAST
