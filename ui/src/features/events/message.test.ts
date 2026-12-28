@@ -29,6 +29,26 @@ function pkg(detail: Record<string, unknown>, name = "curl") {
   return event({ type: "package", subject: name, detail });
 }
 
+describe("messageOf presence", () => {
+  const presence = (detail: Record<string, unknown>) =>
+    messageOf(event({ type: "presence", subject: null, detail }));
+
+  it("says a host went off as expected, and when it was last heard", () => {
+    expect(presence({ state: "off", last_seen: "2026-08-10T13:55:00Z" })).toBe(
+      "Went off (expected), last heard 2026-08-10 15:55:00",
+    );
+    expect(presence({ state: "off" })).toBe("Went off (expected)");
+  });
+
+  it("says a host is back on", () => {
+    expect(presence({ state: "on" })).toBe("Back on");
+  });
+
+  it("spells out a state it does not know", () => {
+    expect(presence({ state: "asleep" })).toBe("state asleep");
+  });
+});
+
 function unit(detail: Record<string, unknown>, name = "postgresql.service") {
   return event({ type: "unit", subject: name, detail });
 }

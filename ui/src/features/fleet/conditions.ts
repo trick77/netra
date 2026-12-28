@@ -680,11 +680,15 @@ export function staleNote(row: ConditionRow, now: Date): string {
  * /var to /mnt, writing transition pairs that describe nothing -- and this is
  * the rendering decision that was always separate from it: one line per host,
  * because the unit of interest on a fleet list is the machine.
+ *
+ * `off`: the host is off as expected (hostStatus). A `silent` the hub has not
+ * closed yet is then no finding, and the rest is told in the past tense.
  */
 export function hostConditions(
   rows: readonly ConditionRow[],
   catalogue: Catalogue,
   now: Date = new Date(),
+  off = false,
 ): Condition[] {
   if (rows.length === 0) return [];
   const base = {
@@ -720,7 +724,8 @@ export function hostConditions(
   // Reporting first, because it qualifies everything below it: a host that has
   // not spoken for an hour has stale disk and memory figures too, and saying so
   // first stops the rest reading as current.
-  const silent = of("silent");
+  const silent = off ? undefined : of("silent");
+  const verb = off || silent !== undefined ? "was" : "is";
   if (silent !== undefined) {
     out.push({
       ...common(silent),
@@ -795,7 +800,7 @@ export function hostConditions(
       // before the machine comes back. The row already carries "Stopped
       // reporting" as its own critical condition, so both facts are on screen;
       // this one only stops claiming to describe this minute.
-      what: `${mount} ${silent !== undefined ? "was" : "is"} ${percent(pct)} full${staleNote(disk, now)}`,
+      what: `${mount} ${verb} ${percent(pct)} full${staleNote(disk, now)}`,
       evidence: { type: "meter", pct },
       // Only one mount is named here; the Storage tab is where this host's
       // other mounts are -- and now its disk charts too.
@@ -904,7 +909,7 @@ export function hostConditions(
     out.push({
       ...common(row),
       what:
-        `${subject} ${silent !== undefined ? "was" : "is"} ${reading}` +
+        `${subject} ${verb} ${reading}` +
         (more > 0 ? ` (+${more} more)` : "") +
         staleNote(row, now),
       // Deliberately none. Evidence's marks are meter, units and reporting: a
@@ -952,6 +957,8 @@ export interface ConditionHost {
   last_seen: string | null;
   /** The hub's clock for the last scrape; hostStatus judges by this. */
   received_at?: string | null;
+  /** Not always on, so its silence is no finding. */
+  intermittent?: boolean;
 }
 
 /**
@@ -1004,6 +1011,7 @@ export function fleetConditions(
       });
     }
     const rows = byHost.get(host.id);
+    const { severity } = hostStatus(host, now);
     // A host the page already judges offline (hostStatus, the row's own
     // clock) before the hub has raised its silent condition. The row shows
     // a critical mark from that moment, so the chips, the Critical count and
@@ -1016,7 +1024,7 @@ export function fleetConditions(
     // the hub's row. The row's own "last seen" says how long ago.
     if (
       host.last_seen !== null &&
-      hostStatus(host, now).severity === "critical" &&
+      severity === "critical" &&
       !(rows ?? []).some((r) => r.kind === "silent")
     ) {
       out.push({
@@ -1033,7 +1041,7 @@ export function fleetConditions(
       });
     }
     if (rows !== undefined) {
-      out.push(...hostConditions(rows, catalogue, now));
+      out.push(...hostConditions(rows, catalogue, now, severity === "off"));
     }
   }
   return out;

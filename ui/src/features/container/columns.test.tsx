@@ -311,6 +311,21 @@ describe("containerColumns", () => {
       expect(screen.queryByText("silent")).toBeNull();
     });
 
+    it("says host off when the stopped host is flagged not always on", () => {
+      renderRows(
+        [
+          makeRow({
+            last_seen: "2026-08-10T12:00:00Z",
+            host_last_seen: "2026-08-10T12:00:00Z",
+            host_intermittent: true,
+          }),
+        ],
+        { now: NOW },
+      );
+      expect(screen.getByText("host off")).toBeInTheDocument();
+      expect(screen.queryByText("host offline")).toBeNull();
+    });
+
     // The host keeps posting while no container sample can land, so last_seen
     // ages forever. containerIsGone already returns false on this host; a
     // Silent badge would blame the container for the agent's blind spot.

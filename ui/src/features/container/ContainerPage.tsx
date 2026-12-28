@@ -322,6 +322,7 @@ export interface ContainerPageProps {
     hostname: string;
     last_seen: string | null;
     received_at?: string | null;
+    intermittent?: boolean;
     capabilities?: Record<string, string>;
   };
   /** A family=container response. The series for this container is picked

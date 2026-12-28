@@ -326,6 +326,54 @@ describe("fleetConditions", () => {
     );
     expect(conditions.filter((c) => c.kind === "silent")).toHaveLength(1);
   });
+
+  describe("a host that is not always on", () => {
+    const off = {
+      id: 4,
+      hostname: "nas",
+      last_seen: "2026-08-12T10:00:00Z",
+      intermittent: true,
+    };
+
+    it("is no finding while it is off", () => {
+      expect(fleetConditions([], [off], CATALOGUE, NOW)).toEqual([]);
+    });
+
+    // The flag was set a moment ago and the hub has yet to close its row.
+    it("drops a silent condition the hub still has open", () => {
+      expect(
+        fleetConditions(
+          [row({ host_id: 4, hostname: "nas", kind: "silent" })],
+          [off],
+          CATALOGUE,
+          NOW,
+        ),
+      ).toEqual([]);
+    });
+
+    it("keeps its other open conditions, in the past tense", () => {
+      const conditions = fleetConditions(
+        [row({ host_id: 4, hostname: "nas", severity: "critical" })],
+        [off],
+        CATALOGUE,
+        NOW,
+      );
+      expect(conditions).toHaveLength(1);
+      expect(conditions[0]!.kind).toBe("disk");
+      expect(conditions[0]!.severity).toBe("critical");
+      expect(conditions[0]!.what).toBe("/ was 91% full");
+    });
+
+    it("is still a finding when it has never reported", () => {
+      const conditions = fleetConditions(
+        [],
+        [{ ...off, last_seen: null }],
+        CATALOGUE,
+        NOW,
+      );
+      expect(conditions.map((c) => c.what)).toEqual(["Has never reported"]);
+    });
+  });
 });
 
 describe("failedUnitsShown", () => {

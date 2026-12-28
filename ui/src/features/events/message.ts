@@ -10,7 +10,7 @@
 // same reason: it used to sit in EventsPage as "that page's judgement", which
 // stopped being true the moment the host tab had to rate a row the same way.
 import type { Event } from "../../lib/api";
-import { duration } from "../../lib/format";
+import { ABSENT, duration, instant } from "../../lib/format";
 
 /** The types the kmsg collector emits, grouped by what they are about:
  * storage first, because that is what a fleet's kernel log is mostly made of,
@@ -90,6 +90,9 @@ export const KNOWN_EVENT_TYPES = [
   // A message the hub sent, and the alerts it carried
   // (internal/hub/notify/log.go).
   NOTIFICATION_EVENT_TYPE,
+  // A host flagged as not always on going off and coming back
+  // (internal/hub/store/presence.go).
+  "presence",
   ...CONDITION_EVENT_TYPES,
   ...KERNEL_EVENT_TYPES,
 ] as const;
@@ -761,6 +764,23 @@ function notificationMessage(f: Record<string, unknown>): string {
     : withChannels;
 }
 
+/** An intermittent host going off or coming back. The row is dated when the
+ * hub noticed, so an `off` also says when the host was last heard. */
+function presenceMessage(f: Record<string, unknown>): string {
+  switch (text(f, "state")) {
+    case "off": {
+      const seen = instant(text(f, "last_seen"));
+      return seen === ABSENT
+        ? "Went off (expected)"
+        : `Went off (expected), last heard ${seen}`;
+    }
+    case "on":
+      return "Back on";
+    default:
+      return everyField(f);
+  }
+}
+
 export function messageOf(event: Event): string {
   const f = fields(event);
   const subject = event.subject ?? "";
@@ -777,6 +797,8 @@ export function messageOf(event: Event): string {
     case "hub":
       // No subject: a delivery outage is about the host as a whole.
       return hubMessage(f);
+    case "presence":
+      return presenceMessage(f);
     case "container_restart":
     case "container_recreate":
       return containerMessage(event.type, subject, f);

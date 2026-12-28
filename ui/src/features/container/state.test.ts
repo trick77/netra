@@ -91,6 +91,20 @@ describe("deriveState", () => {
     expect(state.label).toBe("host never seen");
   });
 
+  it("says the host is off, neutrally, for one that is not always on", () => {
+    const state = deriveState({
+      lastSampleMs: NOW.getTime() - 3_600_000,
+      memUsed: 1,
+      memLimit: null,
+      gap: false,
+      now: NOW,
+      hostState: { severity: "off", label: "off" },
+    });
+    expect(state.label).toBe("host off");
+    expect(state.severity).toBe("neutral");
+    expect(state.kind).toBe("host-down");
+  });
+
   // A host answering badly is still answering: its containers' own readings
   // are current, so the badge keeps measuring them.
   it("still judges the container when the host is merely sporadic", () => {

@@ -641,6 +641,21 @@ describe("the attention band", () => {
     expect(disk.sinceAtLeast).toBe(true);
   });
 
+  it("lists only what else is open on a host that is off as expected", () => {
+    const testee = needsAttention({
+      ...quiet,
+      host: { ...host, intermittent: true },
+      conditions: [
+        row({ id: 2, kind: "silent", subject: "", detail: {} }),
+        row(),
+      ],
+      now: new Date("2026-08-13T01:00:00Z"),
+    });
+    expect(testee.map((a) => String(a.what))).toEqual([
+      expect.stringMatching(/\/srv\/pool was 96% full/),
+    ]);
+  });
+
   // The tense, and only the tense. A host that is off keeps its disk figure
   // and keeps its severity -- a 96 % disk on a machine that is switched off is
   // still a 96 % disk, and it is worth clearing before the machine comes back.

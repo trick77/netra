@@ -286,6 +286,14 @@ export function deriveState({
   // Below `gone` for the reason that branch gives: a container that died
   // while its host was still posting is measured, and the host going quiet
   // afterwards does not unmeasure it.
+  if (hostState !== undefined && hostState.severity === "off") {
+    return {
+      kind: "host-down",
+      label: `host ${hostState.label}`,
+      severity: "neutral",
+      why: "the host is off, which is expected of it, so nothing can be said about this container until it comes back",
+    };
+  }
   if (hostState !== undefined && hostState.severity === "critical") {
     return {
       kind: "host-down",
@@ -464,9 +472,9 @@ export const FILTERABLE_STATE_KINDS: readonly ContainerStateKind[] = [
  * The tile label for a kind.
  *
  * Not deriveState's own label, for one kind only: `host-down` renders as
- * "host offline" or "host never seen" depending on which host a row sits on,
- * and a counts tile spans hosts that may disagree. It says the condition
- * rather than any one row's wording.
+ * "host offline", "host off" or "host never seen" depending on which host a
+ * row sits on, and a counts tile spans hosts that may disagree. It says the
+ * condition rather than any one row's wording.
  */
 const KIND_LABEL: Record<ContainerStateKind, string> = {
   "host-down": "host not reporting",

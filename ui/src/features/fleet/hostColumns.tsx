@@ -4,6 +4,7 @@
 // shows; there is no second place one could go missing from.
 import type { ReactNode } from "react";
 import type { Column } from "../../ui/Table";
+import { Badge } from "../../ui/Badge";
 import { UsageBar } from "../../ui/UsageBar";
 import { indexAt } from "../../ui/charts/cursor";
 import { SeverityMark, type MarkKind } from "../../ui/SeverityMark";
@@ -248,6 +249,9 @@ export function hostLocation(row: {
  *     fixed window -- counting it here off row.reporting made the mark a fact
  *     about the reader's range picker as much as about the host.
  *   warning
+ *
+ * A host that is "off" takes no mark for being off -- the cell says the word
+ * in a neutral badge instead -- so its worst open condition is what marks it.
  */
 function hostMark(
   status: HostStatus,
@@ -428,6 +432,8 @@ export function HostCell({
           {mark !== null && (
             <SeverityMark kind={mark.kind} label={mark.label} />
           )}
+          {/* A word, not a mark: being off is a state, not a severity. */}
+          {status.severity === "off" && <Badge>{status.label}</Badge>}
         </div>
         {/* The location goes under the name rather than beside it: the two are
           a heading and its subtitle, not two peers, and the row has the
