@@ -26,6 +26,9 @@ type fakeStore struct {
 	passes   int
 	folds    int
 	foldErr  error
+	// presenceAt is the `now` of every RecordPresence call.
+	presenceAt  []time.Time
+	presenceErr error
 	// scannedOpen is what the last pass handed the scan, so a test can assert
 	// the onset walk is told which conditions already have one.
 	scannedOpen map[conditions.Key]bool
@@ -52,6 +55,13 @@ func (f *fakeStore) FoldSamples(context.Context) error {
 	defer f.mu.Unlock()
 	f.folds++
 	return f.foldErr
+}
+
+func (f *fakeStore) RecordPresence(_ context.Context, now time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.presenceAt = append(f.presenceAt, now)
+	return f.presenceErr
 }
 
 func (f *fakeStore) OpenConditions(context.Context) ([]conditions.Open, error) {
@@ -239,6 +249,50 @@ func TestAFailedFoldDoesNotStopThePass(t *testing.T) {
 	}
 	if store.passCount() != 1 {
 		t.Fatalf("scans = %d, want 1", store.passCount())
+	}
+}
+
+// Presence waits out the warm-up like silence does: right after a restart every
+// host looks off. Past it, it runs on a pass that has nothing else to write.
+func TestPresenceIsRecordedOnceWarmedUp(t *testing.T) {
+	started := time.Date(2026, 9, 7, 12, 0, 0, 0, time.UTC)
+	store := &fakeStore{}
+	now := started.Add(conditions.WarmUp - time.Second)
+
+	e := conditions.New(store, started)
+	e.SetClockForTest(func() time.Time { return now })
+	if err := e.Once(context.Background()); err != nil {
+		t.Fatalf("Once: %v", err)
+	}
+	if store.passCount() != 1 || len(store.presenceAt) != 0 {
+		t.Fatalf("passes = %d, presence recorded at %v; want one pass and none during warm-up",
+			store.passCount(), store.presenceAt)
+	}
+
+	now = started.Add(conditions.WarmUp)
+	if err := e.Once(context.Background()); err != nil {
+		t.Fatalf("Once: %v", err)
+	}
+	if len(store.presenceAt) != 1 || !store.presenceAt[0].Equal(now) {
+		t.Fatalf("presence recorded at %v, want once at %v", store.presenceAt, now)
+	}
+}
+
+// A failed presence write costs the log a tick, not the conditions their pass.
+func TestAFailedPresenceDoesNotStopThePass(t *testing.T) {
+	started := time.Date(2026, 9, 7, 12, 0, 0, 0, time.UTC)
+	store := &fakeStore{scan: silentScan(1), presenceErr: errors.New("connection refused")}
+
+	e := conditions.New(store, started)
+	e.SetClockForTest(func() time.Time { return started.Add(conditions.WarmUp) })
+	if err := e.Once(context.Background()); err != nil {
+		t.Fatalf("Once: %v", err)
+	}
+	if len(store.presenceAt) != 1 {
+		t.Fatalf("presence calls = %d, want 1", len(store.presenceAt))
+	}
+	if len(store.appliedActions()) != 1 {
+		t.Fatalf("actions = %+v, want the silent one", store.appliedActions())
 	}
 }
 

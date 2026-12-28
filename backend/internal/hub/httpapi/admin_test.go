@@ -363,6 +363,7 @@ func TestIntegrationAdminRenameHost(t *testing.T) {
 		want       int
 	}{
 		{path, `{"hostname":"  "}`, http.StatusBadRequest},
+		{path, `{}`, http.StatusBadRequest},
 		{path, `{`, http.StatusBadRequest},
 		{"/api/v1/hosts/4242", `{"hostname":"x"}`, http.StatusNotFound},
 		{"/api/v1/hosts/abc", `{"hostname":"x"}`, http.StatusBadRequest},
@@ -372,6 +373,54 @@ func TestIntegrationAdminRenameHost(t *testing.T) {
 		if got.StatusCode != c.want {
 			t.Errorf("PATCH %s %s: status = %d, want %d", c.path, c.body, got.StatusCode, c.want)
 		}
+	}
+}
+
+// PATCH changes only the fields it names, and GET hosts carries the flag.
+func TestIntegrationAdminPatchIntermittent(t *testing.T) {
+	srv, _ := newAdminFixture(t)
+	id, _ := createHost(t, srv, "laptop")
+	path := fmt.Sprintf("/api/v1/hosts/%d", id)
+
+	type host struct {
+		ID           int32  `json:"id"`
+		Hostname     string `json:"hostname"`
+		Intermittent *bool  `json:"intermittent"`
+	}
+	check := func(what string, got host, hostname string, intermittent bool) {
+		t.Helper()
+		if got.ID != id || got.Hostname != hostname ||
+			got.Intermittent == nil || *got.Intermittent != intermittent {
+			t.Errorf("%s = %+v, want id %d, %s, intermittent %v", what, got, id, hostname, intermittent)
+		}
+	}
+	listed := func() host {
+		t.Helper()
+		var hosts []host
+		decodeJSON(t, doAdmin(t, srv, http.MethodGet, "/api/v1/hosts", ""), &hosts)
+		if len(hosts) != 1 {
+			t.Fatalf("len = %d, want 1", len(hosts))
+		}
+		return hosts[0]
+	}
+	check("new host", listed(), "laptop", false)
+
+	for _, c := range []struct {
+		body, hostname string
+		intermittent   bool
+	}{
+		{`{"intermittent":true}`, "laptop", true},
+		{`{"hostname":"notebook"}`, "notebook", true},
+		{`{"hostname":"laptop","intermittent":false}`, "laptop", false},
+	} {
+		resp := doAdmin(t, srv, http.MethodPatch, path, c.body)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("PATCH %s: status = %d, want 200", c.body, resp.StatusCode)
+		}
+		var got host
+		decodeJSON(t, resp, &got)
+		check("PATCH "+c.body, got, c.hostname, c.intermittent)
+		check("list after "+c.body, listed(), c.hostname, c.intermittent)
 	}
 }
 

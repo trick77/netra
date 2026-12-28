@@ -33,6 +33,8 @@ func (s *Store) ScanConditions(ctx context.Context, now time.Time,
 		Unjudged:  map[conditions.Key]bool{},
 		Bad:       map[conditions.Key]conditions.Finding{},
 		Reporting: map[int32]bool{},
+
+		Intermittent: map[int32]bool{},
 	}
 
 	// Hosts first, and NOT optional: everything below is interpreted against
@@ -105,7 +107,7 @@ func logScanFailed(step string, err error) {
 // has stopped talking, so nothing else would ever look.
 func (s *Store) scanHosts(ctx context.Context, scan *conditions.Scan, now time.Time) error {
 	rows, err := s.pool.Query(ctx, `
-		SELECT h.id, c.last_seen, c.received_at
+		SELECT h.id, h.intermittent, c.last_seen, c.received_at
 		  FROM hosts h
 		  LEFT JOIN host_current c ON c.host_id = h.id`)
 	if err != nil {
@@ -115,8 +117,9 @@ func (s *Store) scanHosts(ctx context.Context, scan *conditions.Scan, now time.T
 
 	for rows.Next() {
 		var id int32
+		var intermittent bool
 		var lastSeen, receivedAt *time.Time
-		if err := rows.Scan(&id, &lastSeen, &receivedAt); err != nil {
+		if err := rows.Scan(&id, &intermittent, &lastSeen, &receivedAt); err != nil {
 			return fmt.Errorf("scan host: %w", err)
 		}
 
@@ -148,6 +151,13 @@ func (s *Store) scanHosts(ctx context.Context, scan *conditions.Scan, now time.T
 		}
 
 		scan.Seen[key] = true
+
+		// Not always on: being quiet is normal for it, never a finding. Seen
+		// without Bad is what closes a condition open from before the flag.
+		if intermittent {
+			scan.Intermittent[id] = true
+			continue
+		}
 
 		severity := conditions.SilentSeverity(receivedAt, now)
 		if severity == "" {
@@ -579,6 +589,14 @@ func (s *Store) scanReporting(ctx context.Context, scan *conditions.Scan,
 
 		key := conditions.Key{HostID: hostID, Kind: conditions.KindSporadic}
 
+		// Not always on: gaps are normal for it, whether it is on or off right
+		// now. Before the check below, which would leave an open condition
+		// hanging for as long as the host is off.
+		if scan.Intermittent[hostID] {
+			scan.Seen[key] = true
+			continue
+		}
+
 		// A host that is not reporting is UNJUDGED, never judged healthy. Its
 		// buckets are missing because it is silent, and silence is its own
 		// condition already saying so. Judging it here would put two rows on
@@ -613,12 +631,18 @@ func (s *Store) scanReporting(ctx context.Context, scan *conditions.Scan,
 	// A reporting host with NO samples in the window at all is unjudged, not
 	// clean. Same trap as everywhere else in this file: a host whose samples
 	// aged out, or whose first scrape has not landed in a bucket yet, has not
-	// demonstrated that it reports cleanly.
+	// demonstrated that it reports cleanly. An intermittent one owes no such
+	// proof.
 	for hostID := range scan.Reporting {
 		if measured[hostID] {
 			continue
 		}
-		scan.Unjudged[conditions.Key{HostID: hostID, Kind: conditions.KindSporadic}] = true
+		key := conditions.Key{HostID: hostID, Kind: conditions.KindSporadic}
+		if scan.Intermittent[hostID] {
+			scan.Seen[key] = true
+			continue
+		}
+		scan.Unjudged[key] = true
 	}
 	return nil
 }

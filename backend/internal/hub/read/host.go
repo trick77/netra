@@ -59,7 +59,7 @@ func (s *Service) ListHosts(ctx context.Context) ([]HostSummary, error) {
 	// names here have to be the same units the /units endpoint lists, and that
 	// endpoint applies the same predicate from the same place.
 	rows, err := s.pool.Query(ctx, `
-		SELECT h.id, coalesce(h.hostname, ''),
+		SELECT h.id, coalesce(h.hostname, ''), h.intermittent,
 		       c.last_seen, c.received_at, c.cpu_total, c.mem_used, c.mem_total, c.uptime_s,
 		       c.net_rx_bytes, c.net_tx_bytes, c.services_total, c.services_failed,
 		       h.threads, coalesce(h.capabilities, '{}'::jsonb),
@@ -88,7 +88,7 @@ func (s *Service) ListHosts(ctx context.Context) ([]HostSummary, error) {
 	hosts := []HostSummary{}
 	for rows.Next() {
 		var h HostSummary
-		if err := rows.Scan(&h.ID, &h.Hostname,
+		if err := rows.Scan(&h.ID, &h.Hostname, &h.Intermittent,
 			&h.LastSeen, &h.ReceivedAt, &h.CPUTotal, &h.MemUsed, &h.MemTotal, &h.UptimeS,
 			&h.NetRxBytes, &h.NetTxBytes, &h.ServicesTotal, &h.ServicesFailed,
 			&h.Threads, &h.Capabilities,
@@ -116,7 +116,7 @@ func (s *Service) Host(ctx context.Context, hostID int32) (HostDetail, error) {
 	// Capabilities comments both warn about, and the one the detail test for
 	// services_failed exists to catch.
 	err := s.pool.QueryRow(ctx, `
-		SELECT h.id, coalesce(h.hostname, ''),
+		SELECT h.id, coalesce(h.hostname, ''), h.intermittent,
 		       c.last_seen, c.received_at, c.cpu_total, c.mem_used, c.mem_total, c.uptime_s,
 		       c.net_rx_bytes, c.net_tx_bytes, c.services_total, c.services_failed,
 		       h.location, h.provider, h.facility,
@@ -137,7 +137,7 @@ func (s *Service) Host(ctx context.Context, hostID int32) (HostDetail, error) {
 		        WHERE host_id = h.id AND `+systemdstate.NotableSQL("")+`
 		  ) fu ON TRUE`+filesystemsLateral+`
 		 WHERE h.id = $1`, hostID, failedUnitNames).Scan(
-		&h.ID, &h.Hostname,
+		&h.ID, &h.Hostname, &h.Intermittent,
 		&h.LastSeen, &h.ReceivedAt, &h.CPUTotal, &h.MemUsed, &h.MemTotal, &h.UptimeS,
 		&h.NetRxBytes, &h.NetTxBytes, &h.ServicesTotal, &h.ServicesFailed,
 		&h.Location, &h.Provider, &h.Facility,

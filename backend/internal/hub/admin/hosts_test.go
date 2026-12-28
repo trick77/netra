@@ -161,6 +161,60 @@ func TestDeleteHostCascadesItsTokens(t *testing.T) {
 	}
 }
 
+func rename(hostname string) admin.HostUpdate { return admin.HostUpdate{Hostname: &hostname} }
+
+// Each field is changed on its own: the one left out keeps its value.
+func TestUpdateHostLeavesTheFieldNotSet(t *testing.T) {
+	svc, _ := newService(t)
+	ctx := context.Background()
+
+	host, _, err := svc.CreateHost(ctx, "laptop")
+	if err != nil {
+		t.Fatalf("CreateHost: %v", err)
+	}
+
+	on := true
+	got, err := svc.UpdateHost(ctx, host.ID, admin.HostUpdate{Intermittent: &on})
+	if err != nil {
+		t.Fatalf("UpdateHost: %v", err)
+	}
+	if want := (admin.Host{ID: host.ID, Hostname: "laptop", Intermittent: true}); got != want {
+		t.Errorf("after setting the flag: %+v, want %+v", got, want)
+	}
+
+	got, err = svc.UpdateHost(ctx, host.ID, rename("notebook"))
+	if err != nil {
+		t.Fatalf("UpdateHost: %v", err)
+	}
+	if want := (admin.Host{ID: host.ID, Hostname: "notebook", Intermittent: true}); got != want {
+		t.Errorf("after renaming: %+v, want %+v", got, want)
+	}
+
+	hosts, err := svc.ListHosts(ctx)
+	if err != nil {
+		t.Fatalf("ListHosts: %v", err)
+	}
+	if len(hosts) != 1 || !hosts[0].Intermittent {
+		t.Errorf("hosts = %+v, want one intermittent host", hosts)
+	}
+
+	if _, err := svc.UpdateHost(ctx, host.ID, admin.HostUpdate{}); !errors.Is(err, admin.ErrInvalid) {
+		t.Errorf("empty update: err = %v, want ErrInvalid", err)
+	}
+}
+
+// A database failure is neither the caller's mistake nor a missing host.
+func TestUpdateHostReportsADatabaseFailure(t *testing.T) {
+	svc, s := newService(t)
+	s.Pool().Close()
+
+	_, err := svc.UpdateHost(context.Background(), 1, rename("web01"))
+	if err == nil || errors.Is(err, admin.ErrNotFound) || errors.Is(err, admin.ErrInvalid) ||
+		errors.Is(err, admin.ErrConflict) {
+		t.Errorf("err = %v, want a plain database error", err)
+	}
+}
+
 // The token names the host by id, so a rename must not lock the agent out.
 func TestRenameHostKeepsItsToken(t *testing.T) {
 	svc, s := newService(t)
@@ -171,9 +225,9 @@ func TestRenameHostKeepsItsToken(t *testing.T) {
 		t.Fatalf("CreateHost: %v", err)
 	}
 
-	renamed, err := svc.RenameHost(ctx, host.ID, "  flow ")
+	renamed, err := svc.UpdateHost(ctx, host.ID, rename("  flow "))
 	if err != nil {
-		t.Fatalf("RenameHost: %v", err)
+		t.Fatalf("UpdateHost: %v", err)
 	}
 	if renamed.Hostname != "flow" {
 		t.Errorf("Hostname = %q, want %q", renamed.Hostname, "flow")
@@ -204,7 +258,7 @@ func TestRenameHostRejectsAnEmptyHostname(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateHost: %v", err)
 	}
-	if _, err := svc.RenameHost(ctx, host.ID, " "); !errors.Is(err, admin.ErrInvalid) {
+	if _, err := svc.UpdateHost(ctx, host.ID, rename(" ")); !errors.Is(err, admin.ErrInvalid) {
 		t.Errorf("err = %v, want ErrInvalid", err)
 	}
 }
@@ -221,7 +275,7 @@ func TestRenameHostToATakenNameIsAConflict(t *testing.T) {
 		t.Fatalf("CreateHost: %v", err)
 	}
 
-	if _, err := svc.RenameHost(ctx, other.ID, "web01"); !errors.Is(err, admin.ErrConflict) {
+	if _, err := svc.UpdateHost(ctx, other.ID, rename("web01")); !errors.Is(err, admin.ErrConflict) {
 		t.Errorf("err = %v, want ErrConflict", err)
 	}
 }
@@ -229,7 +283,7 @@ func TestRenameHostToATakenNameIsAConflict(t *testing.T) {
 func TestRenameUnknownHostIsNotFound(t *testing.T) {
 	svc, _ := newService(t)
 
-	if _, err := svc.RenameHost(context.Background(), 4242, "web01"); !errors.Is(err, admin.ErrNotFound) {
+	if _, err := svc.UpdateHost(context.Background(), 4242, rename("web01")); !errors.Is(err, admin.ErrNotFound) {
 		t.Errorf("err = %v, want ErrNotFound", err)
 	}
 }

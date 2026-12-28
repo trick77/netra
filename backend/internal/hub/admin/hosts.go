@@ -1,5 +1,5 @@
 // Package admin holds the operations behind the hub's admin API: creating,
-// listing, renaming and deleting hosts, minting and rotating their agent tokens, and
+// listing, updating and deleting hosts, minting and rotating their agent tokens, and
 // deleting containers.
 //
 // The logic lives here rather than in the HTTP handlers so it can be tested
@@ -140,29 +140,43 @@ func (s *Service) CreateHost(ctx context.Context, hostname string) (Host, string
 	return Host{ID: id, Hostname: hostname}, plain, nil
 }
 
-// RenameHost changes a host's name. Everything else is keyed by host id, so
-// the samples, tokens, mutes and events stay with the host; the running agent
-// needs no change, since its token names the host, not its hostname.
-func (s *Service) RenameHost(ctx context.Context, hostID int32, hostname string) (Host, error) {
-	hostname = strings.TrimSpace(hostname)
-	if hostname == "" {
-		return Host{}, fmt.Errorf("%w: hostname is required", ErrInvalid)
+// UpdateHost changes a host's name, its intermittent flag, or both, and returns
+// the two as stored (LastSeen is not read). Everything else is keyed by host
+// id, so the samples, tokens, mutes and events stay with a renamed host; the
+// running agent needs no change, since its token names the host, not its
+// hostname.
+func (s *Service) UpdateHost(ctx context.Context, hostID int32, u HostUpdate) (Host, error) {
+	if u.Hostname == nil && u.Intermittent == nil {
+		return Host{}, fmt.Errorf("%w: hostname or intermittent is required", ErrInvalid)
+	}
+	if u.Hostname != nil {
+		hostname := strings.TrimSpace(*u.Hostname)
+		if hostname == "" {
+			return Host{}, fmt.Errorf("%w: hostname is required", ErrInvalid)
+		}
+		u.Hostname = &hostname
 	}
 
-	tag, err := s.pool.Exec(ctx,
-		`UPDATE hosts SET hostname = $2 WHERE id = $1`, hostID, hostname)
+	host := Host{ID: hostID}
+	err := s.pool.QueryRow(ctx, `
+		UPDATE hosts
+		   SET hostname = coalesce($2, hostname),
+		       intermittent = coalesce($3, intermittent)
+		 WHERE id = $1
+		RETURNING coalesce(hostname, ''), intermittent`,
+		hostID, u.Hostname, u.Intermittent).Scan(&host.Hostname, &host.Intermittent)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Host{}, ErrNotFound
+	}
 	if err != nil {
 		// A classified error goes out bare: its text is what the operator
-		// reads, and "rename host: " in front of it is noise there.
+		// reads, and "update host: " in front of it is noise there.
 		if c := classify(err); errors.Is(c, ErrConflict) || errors.Is(c, ErrInvalid) {
 			return Host{}, c
 		}
-		return Host{}, fmt.Errorf("rename host: %w", err)
+		return Host{}, fmt.Errorf("update host: %w", err)
 	}
-	if tag.RowsAffected() == 0 {
-		return Host{}, ErrNotFound
-	}
-	return Host{ID: hostID, Hostname: hostname}, nil
+	return host, nil
 }
 
 // RotateToken mints a replacement token for a host and revokes every previous
@@ -367,7 +381,7 @@ func isDeadlock(err error) bool {
 // stay cheap however much history exists behind it.
 func (s *Service) ListHosts(ctx context.Context) ([]Host, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT h.id, coalesce(h.hostname, ''), c.last_seen
+		`SELECT h.id, coalesce(h.hostname, ''), c.last_seen, h.intermittent
 		   FROM hosts h
 		   LEFT JOIN host_current c ON c.host_id = h.id
 		  ORDER BY h.hostname, h.id`)
@@ -379,7 +393,7 @@ func (s *Service) ListHosts(ctx context.Context) ([]Host, error) {
 	hosts := []Host{}
 	for rows.Next() {
 		var h Host
-		if err := rows.Scan(&h.ID, &h.Hostname, &h.LastSeen); err != nil {
+		if err := rows.Scan(&h.ID, &h.Hostname, &h.LastSeen, &h.Intermittent); err != nil {
 			return nil, fmt.Errorf("scan host: %w", err)
 		}
 		hosts = append(hosts, h)
