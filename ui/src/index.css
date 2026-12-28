@@ -2365,7 +2365,6 @@ tbody tr:hover .host-cell-name {
   color: var(--bar-muted);
   white-space: nowrap;
 }
-.barend a,
 .barend button {
   flex: none;
   min-height: 32px;
@@ -2374,11 +2373,9 @@ tbody tr:hover .host-cell-name {
   background: none;
   font: inherit;
   color: var(--bar-muted);
-  text-decoration: none;
   cursor: pointer;
   transition: color 120ms ease;
 }
-.barend a:hover,
 .barend button:hover {
   color: var(--bar-ink);
 }
@@ -2556,7 +2553,7 @@ tbody tr:hover .host-cell-name {
   color: var(--bar-ink);
 }
 /* Where you are. The line works only while it is the bar's one accent mark:
-   beside a framed or filled Add host it read as a stray rule and was removed
+   beside a framed or filled button it read as a stray rule and was removed
    once. */
 .nav a[aria-current] {
   color: var(--bar-ink);
@@ -2564,7 +2561,6 @@ tbody tr:hover .host-cell-name {
 }
 @media (prefers-reduced-motion: reduce) {
   .nav a,
-  .barend a,
   .barend button {
     transition: none;
   }
@@ -2806,11 +2802,6 @@ tbody tr:hover .host-cell-name {
   border-radius: var(--radius-ui);
   background: var(--surface);
   color: var(--ink);
-  /* .btn is worn by <button> AND by <a> (App.tsx's "Add host"). A button
-     shape is the affordance; underlining the word inside it would say the
-     same thing twice and in the wrong register. Stated because the hover
-     underline outranks the base `a`. */
-  text-decoration: none;
   cursor: pointer;
 }
 .btn.primary {
