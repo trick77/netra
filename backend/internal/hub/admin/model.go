@@ -23,6 +23,23 @@ type HostUpdate struct {
 	Intermittent *bool
 }
 
+// APIToken is one read-only API token as the operator sees it. It carries
+// neither the secret, which is not stored, nor its hash, so no listing can
+// leak either.
+//
+// Table: api_tokens
+type APIToken struct {
+	ID   int32
+	Name string
+	// Prefix is the start of the secret, enough to recognise it by.
+	Prefix    string
+	CreatedAt time.Time
+	// ExpiresAt is nil for a token that never expires.
+	ExpiresAt *time.Time
+	// LastUsedAt is nil when the token was never used.
+	LastUsedAt *time.Time
+}
+
 // Mute is one notification mute.
 //
 // Table: alert_mutes

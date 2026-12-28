@@ -32,18 +32,52 @@ type readHandler struct {
 	now func() time.Time
 }
 
+// route is one pattern of the read API with its handler.
+type route struct {
+	pattern string
+	handler http.Handler
+}
+
+// tokenRoutes are the read routes open to API tokens, and the only place that
+// opens one: register mounts them for the admin, newAPITokenHandler mounts
+// nothing else for a token.
+//
+// An open route is a contract: scripts outside this repo read it, so its shape
+// can no longer follow the UI. That is why the metric series are not here.
+// Family, columns, step and tier are built for the charts and still moving.
+func (h *readHandler) tokenRoutes() []route {
+	return []route{
+		{"GET /api/v1/hosts", http.HandlerFunc(h.hosts)},
+		{"GET /api/v1/hosts/{id}", http.HandlerFunc(h.host)},
+		{"GET /api/v1/hosts/{id}/containers", listing(h.svc.Containers)},
+		{"GET /api/v1/hosts/{id}/filesystems", listing(h.svc.Filesystems)},
+		{"GET /api/v1/hosts/{id}/addresses", listing(h.svc.Addresses)},
+		{"GET /api/v1/hosts/{id}/interfaces", listing(h.svc.Interfaces)},
+		{"GET /api/v1/hosts/{id}/drives", listing(h.svc.Drives)},
+		{"GET /api/v1/hosts/{id}/arrays", listing(h.svc.Arrays)},
+		{"GET /api/v1/hosts/{id}/packages", listing(h.svc.Packages)},
+		{"GET /api/v1/hosts/{id}/units", listing(h.svc.Units)},
+		{"GET /api/v1/events", http.HandlerFunc(h.events)},
+
+		// No query parameters, deliberately. The counts line above the host list
+		// needs every open condition in order to count them, so a server-side
+		// filter would hand back a subset that cannot produce its own counts. The
+		// page fetches them all and filters in the browser, which is cheap because
+		// open conditions are bounded by what is wrong rather than by fleet size.
+		{"GET /api/v1/conditions", http.HandlerFunc(h.conditions)},
+		// The history does take filters: it answers a question about a time range,
+		// resolved conditions included, and that is not bounded by what is wrong now.
+		{"GET /api/v1/conditions/history", http.HandlerFunc(h.conditionHistory)},
+	}
+}
+
+// register mounts the whole read API on the admin mux: tokenRoutes, and below
+// them the routes closed to API tokens.
 func (h *readHandler) register(mux *http.ServeMux) {
-	mux.Handle("GET /api/v1/hosts", http.HandlerFunc(h.hosts))
-	mux.Handle("GET /api/v1/hosts/{id}", http.HandlerFunc(h.host))
-	mux.Handle("GET /api/v1/hosts/{id}/containers", listing(h.svc.Containers))
-	mux.Handle("GET /api/v1/hosts/{id}/filesystems", listing(h.svc.Filesystems))
-	mux.Handle("GET /api/v1/hosts/{id}/addresses", listing(h.svc.Addresses))
-	mux.Handle("GET /api/v1/hosts/{id}/interfaces", listing(h.svc.Interfaces))
-	mux.Handle("GET /api/v1/hosts/{id}/drives", listing(h.svc.Drives))
-	mux.Handle("GET /api/v1/hosts/{id}/arrays", listing(h.svc.Arrays))
+	for _, rt := range h.tokenRoutes() {
+		mux.Handle(rt.pattern, rt.handler)
+	}
 	mux.Handle("GET /api/v1/hosts/{id}/arrays/syncs", http.HandlerFunc(h.arraySyncs))
-	mux.Handle("GET /api/v1/hosts/{id}/packages", listing(h.svc.Packages))
-	mux.Handle("GET /api/v1/hosts/{id}/units", listing(h.svc.Units))
 	mux.Handle("GET /api/v1/hosts/{id}/metrics", http.HandlerFunc(h.metrics))
 	// The fleet form of the line above, and NOT under /hosts/: it is one
 	// question about many hosts rather than a collection under one of them.
@@ -56,17 +90,6 @@ func (h *readHandler) register(mux *http.ServeMux) {
 	// only one the fleet page draws a row from -- the other six are opened
 	// from a single host's own page, one host at a time.
 	mux.Handle("GET /api/v1/containers", http.HandlerFunc(h.fleetContainers))
-	mux.Handle("GET /api/v1/events", http.HandlerFunc(h.events))
-
-	// No query parameters, deliberately. The counts line above the host list
-	// needs every open condition in order to count them, so a server-side
-	// filter would hand back a subset that cannot produce its own counts. The
-	// page fetches them all and filters in the browser, which is cheap because
-	// open conditions are bounded by what is wrong rather than by fleet size.
-	mux.Handle("GET /api/v1/conditions", http.HandlerFunc(h.conditions))
-	// The history does take filters: it answers a question about a time range,
-	// resolved conditions included, and that is not bounded by what is wrong now.
-	mux.Handle("GET /api/v1/conditions/history", http.HandlerFunc(h.conditionHistory))
 }
 
 // listing adapts the seven dimension listings, which differ only in their row
