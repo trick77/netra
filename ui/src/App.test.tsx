@@ -595,18 +595,6 @@ describe("the top bar", () => {
     );
   });
 
-  // The bar's one action. It goes to Agents, which is where a token is minted
-  // today -- not to a dialog, which does not exist yet.
-  it("points Add host at the page that mints a token", async () => {
-    render(<App />);
-    await screen.findByText("web-01");
-
-    expect(screen.getByRole("link", { name: /Add host/ })).toHaveAttribute(
-      "href",
-      "/admin/hosts",
-    );
-  });
-
   // Five tabs of this app all read "netra" in the tab strip, and so did every
   // bookmark and history entry, because index.html sets one static title and
   // nothing ever changed it.

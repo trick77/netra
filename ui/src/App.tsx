@@ -168,11 +168,6 @@ export default function App() {
               list it sits in, and a container could not be found at all
               without knowing its host first. */}
           <BarSearch go={go} />
-          {/* The one action the app has. It goes to Agents, which is where a
-              token is minted and the install command is shown -- that page
-              keeps its own button until adding a host is a dialog this can
-              open. */}
-          <a href="/admin/hosts">Add host</a>
           {/* Unmounted on the login page, which this app outlives: the next
               person to log in there must not read the last one's name. */}
           {route.name !== "login" && <LoggedInAs />}
