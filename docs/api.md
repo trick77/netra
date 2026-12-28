@@ -35,7 +35,7 @@ Newest first. Filters combine.
 | Parameter | Meaning |
 | --- | --- |
 | `hostname` | exact, case-sensitive; not together with `host` |
-| `host` | the numeric id from `/hosts`. Default: every host |
+| `host` | the numeric id from `/hosts`. Without `host` and `hostname`: every host. Sent empty, either one is a 400 |
 | `since`, `until` | RFC 3339, unix milliseconds, or an age back from now: `3d`, `72h`, `15m`. **Default: the 24 hours before `until`**, and `until` is now |
 | `severity` | this severity and above: `info`, `warning`, `critical`. **Default `info`, which is everything: to find problems pass `warning`** |
 | `type` | one event type, exact (below) |

@@ -396,18 +396,26 @@ var (
 //
 // Two parameters rather than one that takes either, because a hostname can be
 // all digits, and would then silently select the host with that id.
+//
+// Only an absent parameter means every host. A present one that names none
+// (hostname=, host=0) is refused: a script whose variable is unset would
+// otherwise get the whole fleet and attribute it to one host.
 func (h *readHandler) parseHostFilter(ctx context.Context, q url.Values) (int32, error) {
-	rawID, name := q.Get("host"), q.Get("hostname")
+	hasID, hasName := q.Has("host"), q.Has("hostname")
 	switch {
-	case rawID != "" && name != "":
+	case hasID && hasName:
 		return 0, invalidf("host and hostname cannot be combined")
-	case rawID != "":
-		id, ok := parseID(rawID)
-		if !ok {
+	case hasID:
+		id, ok := parseID(q.Get("host"))
+		if !ok || id < 1 {
 			return 0, errBadHost
 		}
 		return id, nil
-	case name != "":
+	case hasName:
+		name := q.Get("hostname")
+		if name == "" {
+			return 0, invalidf("hostname must not be empty")
+		}
 		return h.svc.HostIDByName(ctx, name)
 	}
 	return 0, nil
@@ -420,6 +428,13 @@ func (h *readHandler) parseHostFilter(ctx context.Context, q url.Values) (int32,
 // response can still be passed straight back.
 func parseWhen(raw, field string, now time.Time) (time.Time, error) {
 	if t, err := parseTime(raw, field); err == nil {
+		// The history echoes its bounds, and time.Time refuses to marshal a
+		// year JSON cannot carry: by then the 200 is out, with an empty body.
+		// Microseconds sent as milliseconds are how such a year gets here.
+		if y := t.Year(); y < 1 || y > 9999 {
+			return time.Time{}, invalidf(
+				"%s must be in the years 1 to 9999; a bare number is unix milliseconds", field)
+		}
 		return t, nil
 	}
 	age, ok := parseAge(raw)
