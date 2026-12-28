@@ -38,7 +38,7 @@ import { Segmented } from "../../ui/Segmented";
 import { Tabs } from "../../ui/Tabs";
 import { When } from "../../ui/When";
 import { duration } from "../../lib/format";
-import { hostStatus } from "../../lib/host";
+import { hostStatus, isReporting } from "../../lib/host";
 import { CONTAINER_TREND_COLUMNS } from "../../lib/containers";
 import {
   catalogueOf,
@@ -860,7 +860,9 @@ export function HostPage({
     );
   }
 
-  const status = hostStatus(host);
+  const now = new Date();
+  const status = hostStatus(host, now);
+  const reporting = isReporting(host, now);
   // Only while the host is still answering. uptime_s is host_current's LAST
   // REPORTED value, not a live clock: a machine that booted and then died
   // stays at "40 s" in the database forever, and rendering that as "rebooted
@@ -868,9 +870,7 @@ export function HostPage({
   // one -- the same absent-as-a-fact inversion this warning exists to expose.
   // A host the hub is not hearing from has no current uptime to state.
   const recentlyBooted =
-    status.severity !== "critical" &&
-    host.uptime_s !== null &&
-    host.uptime_s < RECENT_BOOT_S;
+    reporting && host.uptime_s !== null && host.uptime_s < RECENT_BOOT_S;
 
   return (
     // "hostpage", NOT "host": .host is the host CELL -- a flex row with a
@@ -908,7 +908,11 @@ export function HostPage({
                 Accent on the fleet page is spent on the clause saying what is
                 wrong, and a title in it read as the page's one alarm. */}
             <h1 className="serif">{host.hostname}</h1>
-            <Badge severity={status.severity}>{status.label}</Badge>
+            <Badge
+              severity={status.severity === "off" ? "neutral" : status.severity}
+            >
+              {status.label}
+            </Badge>
             {/* Beside the reporting status, not instead of it: the two answer
               different questions, and a host can be online AND four minutes
               into a boot it did not announce. This warning used to live in the
@@ -938,11 +942,9 @@ export function HostPage({
               diagonal used to say the same less directly. The same guard as
               the reboot chip: a host the hub is not hearing from has no
               current uptime to state, and a recent boot says it in the chip. */}
-            {status.severity !== "critical" &&
-              host.uptime_s !== null &&
-              !recentlyBooted && (
-                <span className="meta">up {duration(host.uptime_s)}</span>
-              )}
+            {reporting && host.uptime_s !== null && !recentlyBooted && (
+              <span className="meta">up {duration(host.uptime_s)}</span>
+            )}
             <span className="meta">
               last seen <When iso={host.last_seen} never />
             </span>
@@ -1092,6 +1094,7 @@ export function HostPage({
               last_seen: host.last_seen,
               // Reporting is judged on the hub's clock, as the fleet does.
               received_at: host.received_at,
+              intermittent: host.intermittent,
               // The two denominators the saturation cells read against. This
               // page holds a HostDetail, which names them cores/memory_total
               // where the fleet's list row says threads/mem_total -- the same

@@ -51,6 +51,30 @@ describe("hostStatus", () => {
     expect(isReporting({ last_seen: ago(10) }, now)).toBe(true);
     expect(isReporting({ last_seen: ago(600) }, now)).toBe(false);
   });
+
+  it("calls a host that is not always on off, neither healthy nor critical", () => {
+    const host = { last_seen: ago(181), intermittent: true };
+
+    expect(hostStatus(host, now)).toEqual({ severity: "off", label: "off" });
+    expect(isReporting(host, now)).toBe(false);
+  });
+
+  it("changes nothing else about a flagged host", () => {
+    expect(
+      hostStatus({ last_seen: ago(179), intermittent: true }, now).severity,
+    ).toBe("ok");
+    expect(isReporting({ last_seen: ago(179), intermittent: true }, now)).toBe(
+      true,
+    );
+    // Not set up yet, rather than switched off.
+    expect(hostStatus({ last_seen: null, intermittent: true }, now)).toEqual({
+      severity: "critical",
+      label: "never seen",
+    });
+    expect(
+      hostStatus({ last_seen: ago(181), intermittent: false }, now),
+    ).toEqual({ severity: "critical", label: "offline" });
+  });
 });
 
 describe("isLagging", () => {

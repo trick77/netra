@@ -18,6 +18,7 @@ vi.mock("../../lib/api", async () => {
     rotateHostToken: vi.fn(),
     deleteHost: vi.fn(),
     renameHost: vi.fn(),
+    setHostIntermittent: vi.fn(),
     getMutes: vi.fn(),
   };
 });
@@ -27,6 +28,7 @@ const createHost = vi.mocked(api.createHost);
 const rotateHostToken = vi.mocked(api.rotateHostToken);
 const deleteHost = vi.mocked(api.deleteHost);
 const renameHost = vi.mocked(api.renameHost);
+const setHostIntermittent = vi.mocked(api.setHostIntermittent);
 
 const host: api.Host = {
   id: 7,
@@ -296,6 +298,56 @@ describe("HostAdminPage", () => {
 
     expect(renameHost).not.toHaveBeenCalled();
     expect(screen.getByText("web-01")).toBeInTheDocument();
+  });
+
+  it("saves Not always on at once, and shows what the hub stored", async () => {
+    const user = userEvent.setup();
+    getHosts.mockResolvedValue([
+      host,
+      { ...host, id: 8, hostname: "nas", intermittent: true },
+    ]);
+    let answer: (v: {
+      id: number;
+      hostname: string;
+      intermittent: boolean;
+    }) => void = () => {};
+    setHostIntermittent.mockImplementation(
+      () => new Promise((resolve) => (answer = resolve)),
+    );
+    render(<HostAdminPage />);
+
+    const box = await screen.findByRole("checkbox", {
+      name: "Not always on: web-01",
+    });
+    expect(box).not.toBeChecked();
+    expect(
+      screen.getByRole("checkbox", { name: "Not always on: nas" }),
+    ).toBeChecked();
+
+    await user.click(box);
+    expect(setHostIntermittent).toHaveBeenCalledWith(7, true);
+    expect(renameHost).not.toHaveBeenCalled();
+    expect(box).toBeDisabled();
+
+    answer({ id: 7, hostname: "web-01", intermittent: true });
+    await waitFor(() => expect(box).toBeChecked());
+    expect(box).toBeEnabled();
+  });
+
+  it("leaves Not always on as it was when the hub refuses", async () => {
+    const user = userEvent.setup();
+    getHosts.mockResolvedValue([host]);
+    setHostIntermittent.mockRejectedValue(new api.ApiError(500, "boom"));
+    render(<HostAdminPage />);
+
+    const box = await screen.findByRole("checkbox", {
+      name: "Not always on: web-01",
+    });
+    await user.click(box);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("boom");
+    expect(box).not.toBeChecked();
+    await waitFor(() => expect(box).toBeEnabled());
   });
 
   it("surfaces the hub's own message when a create is refused", async () => {

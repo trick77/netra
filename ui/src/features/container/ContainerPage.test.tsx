@@ -462,6 +462,20 @@ describe("ContainerPage", () => {
     expect(screen.queryByRole("button", { name: /purge/i })).toBeNull();
   });
 
+  it("says host off when the stopped host is flagged not always on", () => {
+    renderPage({
+      host: {
+        ...HOST,
+        last_seen: "2026-08-10T12:00:00Z",
+        intermittent: true,
+      },
+      metrics: STALE,
+    });
+
+    expect(screen.getByText("host off")).toBeInTheDocument();
+    expect(screen.queryByText("host offline")).toBeNull();
+  });
+
   // An agent clock four minutes slow, while the hub took the batch just now:
   // the fleet reads the host online on received_at, and so must this page.
   it("judges a slow host clock on the hub's clock, as the fleet does", () => {

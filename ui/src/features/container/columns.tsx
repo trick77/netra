@@ -136,6 +136,8 @@ export type ContainerRow = Container & {
    * reporting NOW is judged on this one, the way the fleet judges the host.
    */
   host_received_at?: string | null;
+  /** The host is flagged as not always on: stale, it is "off", not offline. */
+  host_intermittent?: boolean;
   /**
    * The host's `containers` capability, when the agent reported one.
    *
@@ -209,6 +211,7 @@ export function containerState(
             {
               last_seen: row.host_last_seen,
               received_at: row.host_received_at,
+              intermittent: row.host_intermittent,
             },
             now,
           ),

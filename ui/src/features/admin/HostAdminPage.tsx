@@ -13,6 +13,7 @@ import {
   getHosts,
   renameHost,
   rotateHostToken,
+  setHostIntermittent,
   type Host,
   getConfig,
 } from "../../lib/api";
@@ -158,10 +159,12 @@ function hostColumns({
   confirming,
   renaming,
   savingName,
+  savingFlag,
   onRotate,
   onDelete,
   onRename,
   onCancelRename,
+  onIntermittent,
   setConfirming,
   setRenaming,
 }: {
@@ -169,10 +172,12 @@ function hostColumns({
   confirming: number | null;
   renaming: Renaming | null;
   savingName: boolean;
+  savingFlag: boolean;
   onRotate: (host: Host) => Promise<void>;
   onDelete: (host: Host) => Promise<void>;
   onRename: () => Promise<void>;
   onCancelRename: () => void;
+  onIntermittent: (host: Host, intermittent: boolean) => Promise<void>;
   setConfirming: (id: number | null) => void;
   setRenaming: (renaming: Renaming | null) => void;
 }): Column<Host>[] {
@@ -268,6 +273,19 @@ function hostColumns({
                 Delete
               </Button>
             )}
+            <label
+              className="sortpick"
+              title="Being off is expected of this host: it raises no alert and shows as off instead of offline."
+            >
+              <input
+                type="checkbox"
+                aria-label={`Not always on: ${host.hostname}`}
+                checked={host.intermittent ?? false}
+                disabled={savingFlag}
+                onChange={(e) => void onIntermittent(host, e.target.checked)}
+              />
+              Not always on
+            </label>
           </div>
         ),
     },
@@ -303,6 +321,7 @@ export function HostAdminPage() {
   const [confirming, setConfirming] = useState<number | null>(null);
   const [renaming, setRenaming] = useState<Renaming | null>(null);
   const [savingName, setSavingName] = useState(false);
+  const [savingFlag, setSavingFlag] = useState(false);
   // Counts host deletes and renames, so the mute list below re-reads after
   // each: it shows the hostname too.
   const [hostEdits, setHostEdits] = useState(0);
@@ -423,6 +442,25 @@ export function HostAdminPage() {
     setFormError(null);
   }
 
+  async function onIntermittent(host: Host, wanted: boolean) {
+    setFormError(null);
+    setSavingFlag(true);
+    try {
+      // What the hub stored, not what was clicked: a refused change leaves the
+      // box as it was.
+      const { intermittent } = await setHostIntermittent(host.id, wanted);
+      setHosts(
+        (all) =>
+          all?.map((h) => (h.id === host.id ? { ...h, intermittent } : h)) ??
+          null,
+      );
+    } catch (err) {
+      setFormError(message(err));
+    } finally {
+      setSavingFlag(false);
+    }
+  }
+
   async function onDelete(host: Host) {
     setFormError(null);
     setConfirming(null);
@@ -524,10 +562,12 @@ export function HostAdminPage() {
               confirming,
               renaming,
               savingName,
+              savingFlag,
               onRotate,
               onDelete,
               onRename,
               onCancelRename,
+              onIntermittent,
               setConfirming,
               setRenaming,
             })}

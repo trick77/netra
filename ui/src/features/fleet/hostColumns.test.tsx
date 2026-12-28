@@ -485,6 +485,23 @@ describe("hostColumns", () => {
         expect(el).toHaveAttribute("aria-label", "offline");
       });
 
+      it("says off in a word, without a mark, for a host not always on", () => {
+        const row = makeRow({
+          last_seen: "2020-01-01T00:00:00Z",
+          intermittent: true,
+        });
+        const { container } = render(<HostCell row={row} />);
+
+        expect(container.querySelector(".smark")).toBeNull();
+        expect(container.querySelector(".host-cell-name")).not.toHaveClass(
+          "gone",
+        );
+        expect(screen.getByText("off")).toHaveClass("badge", { exact: true });
+        expect(screen.getByText(/last seen/)).toBeInTheDocument();
+        // Something else still open on it marks it as it would any host.
+        expect(mark(row, () => "warning")).toHaveClass("st-warn");
+      });
+
       // The glyph is shared, so the WORD is the only thing separating a host
       // that is gone from one that is merely in trouble. If that ever stops
       // being the row's own word, the two become the same to a screen reader.

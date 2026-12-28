@@ -20,7 +20,12 @@ import type {
 } from "../../../lib/api";
 import { arrayStatus, mentionDetail, needsMention } from "../arrays";
 import { binaryBytes, bytes, percent, relative } from "../../../lib/format";
-import { FLAP_THRESHOLD, isReporting, osLabel } from "../../../lib/host";
+import {
+  FLAP_THRESHOLD,
+  hostStatus,
+  isReporting,
+  osLabel,
+} from "../../../lib/host";
 import { Badge, type Severity } from "../../../ui/Badge";
 import { Panel } from "./Panel";
 import { SeverityMark } from "../../../ui/SeverityMark";
@@ -206,8 +211,12 @@ export function needsAttention(input: {
   // A page states what is true now and forgets it, so it can just look.
   const reporting = isReporting(input.host, now);
 
-  // Reporting first, because it qualifies everything below it.
-  if (!reporting && input.host.last_seen !== null) {
+  // Reporting first, because it qualifies everything below it. Not for a host
+  // that is off as expected: the header says so, and nothing needs doing.
+  if (
+    hostStatus(input.host, now).severity === "critical" &&
+    input.host.last_seen !== null
+  ) {
     out.push({
       severity: "critical",
       what: `last reported ${relative(input.host.last_seen, now)}`,

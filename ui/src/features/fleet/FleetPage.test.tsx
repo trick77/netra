@@ -201,6 +201,36 @@ describe("FleetPage entity tabs", () => {
     expect(fleetTitle(0)).toBeNull();
   });
 
+  it("counts a host that is off for its open conditions only", () => {
+    const off = makeRow({
+      id: 2,
+      hostname: "nas",
+      last_seen: "2020-01-01T00:00:00Z",
+      received_at: null,
+      intermittent: true,
+    });
+    const { unmount } = renderPage({
+      rows: [makeRow({ id: 1 }), off],
+      conditionRows: [],
+      catalogue: CATALOGUE,
+    });
+    expect(screen.getByText("off")).toBeInTheDocument();
+    expect(screen.queryByText(/needs? attention/i)).toBeNull();
+    unmount();
+
+    renderPage({
+      rows: [makeRow({ id: 1 }), off],
+      conditionRows: [cond(2, "nas")],
+      catalogue: CATALOGUE,
+    });
+    expect(
+      screen.getByRole("heading", {
+        level: 1,
+        name: "1 host needs attention",
+      }),
+    ).toBeInTheDocument();
+  });
+
   // No line about a healthy fleet; the page's name stays for screen readers.
   it("shows no headline when nothing needs attention", () => {
     renderPage({

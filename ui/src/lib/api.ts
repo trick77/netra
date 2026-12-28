@@ -37,6 +37,9 @@ export type Host = {
   // When the hub last took a batch, on the hub's clock; last_seen is the
   // agent's. Optional: an older hub does not send it.
   received_at?: string | null;
+  // The operator said this host is not always on: silence is expected and
+  // reads as "off". Optional: an older hub does not send it.
+  intermittent?: boolean;
   cpu_total: number | null;
   mem_used: number | null;
   mem_total: number | null;
@@ -751,6 +754,17 @@ export function renameHost(
     method: "PATCH",
     body: { hostname },
   });
+}
+
+// Only the flag, for the same reason: neither edit can overwrite the other.
+export function setHostIntermittent(
+  id: number | string,
+  intermittent: boolean,
+): Promise<{ id: number; hostname: string; intermittent: boolean }> {
+  return request<{ id: number; hostname: string; intermittent: boolean }>(
+    `/api/v1/hosts/${id}`,
+    { method: "PATCH", body: { intermittent } },
+  );
 }
 
 export function rotateHostToken(

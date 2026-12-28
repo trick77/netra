@@ -114,7 +114,9 @@ export function currentFilesystems(
 export const FLAP_THRESHOLD = 4;
 
 export type HostStatus = {
-  severity: "ok" | "warning" | "critical";
+  /** "off" is neither healthy nor a fault: a host flagged `intermittent` that
+   * is not reporting, which is expected of it. */
+  severity: "ok" | "warning" | "critical" | "off";
   /** The WORD inside the chip. Severity never rides on colour alone. */
   label: string;
 };
@@ -132,7 +134,7 @@ export type HostStatus = {
 // features/fleet/hostColumns.tsx.
 
 export function hostStatus(
-  host: Pick<Host, "last_seen" | "received_at">,
+  host: Pick<Host, "last_seen" | "received_at" | "intermittent">,
   now: Date = new Date(),
 ): HostStatus {
   // received_at is the hub's clock; last_seen is the agent's, and a slow
@@ -142,12 +144,15 @@ export function hostStatus(
     // Never seen is not the same fact as gone quiet, and the host admin page
     // shows it as the expected state right after creation -- but for
     // anything watching the fleet, a host that has never reported is exactly
-    // as absent as one that stopped.
+    // as absent as one that stopped. Flagged intermittent or not: it is not
+    // set up yet, rather than switched off.
     return { severity: "critical", label: "never seen" };
   }
   const ageMs = now.getTime() - new Date(seen).getTime();
   if (!Number.isFinite(ageMs) || ageMs > STALE_THRESHOLD_MS) {
-    return { severity: "critical", label: "offline" };
+    return host.intermittent
+      ? { severity: "off", label: "off" }
+      : { severity: "critical", label: "offline" };
   }
   return { severity: "ok", label: "online" };
 }
@@ -156,12 +161,14 @@ export function hostStatus(
  *
  * A sporadic host counts as reporting: it IS answering, just badly, and the
  * tile counts hosts the hub is hearing from. Its trouble is said in its own
- * row rather than by subtracting it from a headline count. */
+ * row rather than by subtracting it from a headline count. A host that is
+ * "off" does not: nothing is wrong with it, but it sends nothing either. */
 export function isReporting(
-  host: Pick<Host, "last_seen" | "received_at">,
+  host: Pick<Host, "last_seen" | "received_at" | "intermittent">,
   now: Date = new Date(),
 ): boolean {
-  return hostStatus(host, now).severity !== "critical";
+  const { severity } = hostStatus(host, now);
+  return severity !== "critical" && severity !== "off";
 }
 
 /**

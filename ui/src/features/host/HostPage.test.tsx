@@ -414,6 +414,23 @@ describe("HostPage", () => {
     expect(within(header).queryByText(/rebooted/)).toBeNull();
   });
 
+  it("says off, and no uptime, for a host that is not always on", async () => {
+    vi.mocked(api.getHost).mockResolvedValue({
+      ...host,
+      intermittent: true,
+      last_seen: new Date(Date.now() - 3 * 24 * 3600 * 1000).toISOString(),
+    });
+
+    render(<HostPage hostId={7} tab="overview" onTabChange={() => {}} />);
+
+    const header = await screen.findByRole("banner", { name: "Host summary" });
+    expect(within(header).getByText("off")).toHaveClass("badge", {
+      exact: true,
+    });
+    expect(within(header).queryByText(/^up /)).toBeNull();
+    expect(within(header).getByText(/last seen/)).toBeInTheDocument();
+  });
+
   // This page fetched its record once and never again, while the badge beside
   // the hostname judges that record against the clock at every render. Left
   // open past the three-scrape threshold, the next render of any kind -- a tab

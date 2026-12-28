@@ -7,6 +7,8 @@ import {
   getMetrics,
   createHost,
   deleteHost,
+  renameHost,
+  setHostIntermittent,
   ApiError,
 } from "./api";
 
@@ -182,5 +184,24 @@ describe("api", () => {
     expect(init.method).toBe("POST");
     expect(init.headers["Content-Type"]).toBe("application/json");
     expect(JSON.parse(init.body)).toEqual({ hostname: "web-04" });
+  });
+
+  // Both edits PATCH one host. Each names only its own field, so a rename
+  // cannot put back a flag somebody else just changed.
+  it("sends only the field a host edit is about", async () => {
+    mockFetch(200, { id: 4, hostname: "nas", intermittent: true });
+
+    await renameHost(4, "nas");
+    await setHostIntermittent(4, true);
+
+    const calls = (fetch as unknown as Mock).mock.calls;
+    expect(calls.map(([url, init]) => [url, init.method])).toEqual([
+      ["/api/v1/hosts/4", "PATCH"],
+      ["/api/v1/hosts/4", "PATCH"],
+    ]);
+    expect(calls.map(([, init]) => JSON.parse(init.body))).toEqual([
+      { hostname: "nas" },
+      { intermittent: true },
+    ]);
   });
 });
