@@ -79,6 +79,7 @@ export interface FleetContainersProps {
 
 export function FleetContainers({
   rows,
+  // eslint-disable-next-line react-hooks/purity -- ages are shown against the clock at render; a test passes now
   now = new Date(),
   showHost = false,
   loaded = true,

@@ -84,6 +84,7 @@ export function HostTable({
   const markFor = marksOf(rows, severity, sporadic, now);
   const flagged = rows.filter((row) => markFor(row) !== null);
   const healthy = rows.filter((row) => markFor(row) === null);
+  // eslint-disable-next-line react-hooks/purity -- ages are shown against the clock at render; a test passes now
   const at = now ?? new Date();
 
   return (

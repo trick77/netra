@@ -657,6 +657,7 @@ export function Overview({
       {/* One band, shared with the fleet's container list. Two renderings of
           one vocabulary is how this page and the fleet came to disagree about
           a single host (#92). */}
+      {/* eslint-disable-next-line react-hooks/purity -- ages are shown against the clock at render; a test passes now */}
       <AttentionBand rows={attention} now={now ?? new Date()} />
       {/* A check or a rebuild keeps the disks busy and the load up for
           hours, and nothing else on this tab says so; a degraded array is
