@@ -1,7 +1,29 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { MetricsResponse } from "../../../lib/api";
+import { Chart } from "../../../ui/charts/Chart";
 import { Sensors } from "./Sensors";
+
+vi.mock("../../../ui/charts/Chart", async (original) => {
+  const actual = await original<typeof import("../../../ui/charts/Chart")>();
+  return { ...actual, Chart: vi.fn(actual.Chart) };
+});
+
+/** What the chart of this name was last drawn from. */
+function drawn(label: string) {
+  const { series, mark, min, max } = vi
+    .mocked(Chart)
+    .mock.calls.map(([props]) => props)
+    .filter((props) => props.label === label)
+    .at(-1)!;
+  return {
+    series: series.map(({ color, values }) => ({ color, values })),
+    mark,
+    min,
+    max,
+  };
+}
 
 // These moved here with the cards themselves. They were written against the
 // Overview, which drew Temperature, Fans and Power until the tiles took that
@@ -71,13 +93,13 @@ describe("Sensors", () => {
     );
     const temperature = screen.getByRole("region", { name: /temperature/i });
     // The chip names the group, the tile names the reading within it. The
-    // full "coretemp Package id 0" survives on the enlarge button, which is
-    // what the enlarged view is titled and what its refetch matches on.
+    // full "coretemp Package id 0" survives on the expand button and on the
+    // figure's title.
     expect(within(temperature).getByText("coretemp")).toBeInTheDocument();
     expect(within(temperature).getByText("Package id 0")).toBeInTheDocument();
     expect(
       within(temperature).getByRole("button", {
-        name: "Enlarge temperature for coretemp Package id 0",
+        name: "Expand temperature for coretemp Package id 0",
       }),
     ).toBeInTheDocument();
     expect(within(temperature).getByText("48 °C")).toBeInTheDocument();
@@ -206,7 +228,7 @@ describe("Sensors", () => {
       within(temperature).getByText("17 sensors · 40–56 °C"),
     ).toBeInTheDocument();
     // Every one of the seventeen is still on the page, still its own
-    // enlargeable chart -- the card got shorter, not shorter of readings.
+    // expandable chart -- the card got shorter, not shorter of readings.
     expect(container.querySelectorAll(".sensor-tile")).toHaveLength(17);
     expect(container.querySelectorAll(".sensor-tile svg")).toHaveLength(17);
   });
@@ -270,12 +292,59 @@ describe("Sensors", () => {
     }
     expect(within(temperature).queryByText("temp1 sda")).toBeNull();
     // A chip that publishes a real label beside an instance keeps both, and
-    // the enlarge button keeps the full chip-and-label name either way.
+    // the expand button keeps the full chip-and-label name either way.
     expect(
       within(temperature).getByRole("button", {
-        name: "Enlarge temperature for drivetemp temp1 sdc",
+        name: "Expand temperature for drivetemp temp1 sdc",
       }),
     ).toBeInTheDocument();
+  });
+
+  it("expands a tile under the tiles of its own chip, on the tile's scale", async () => {
+    const from = Date.parse("2025-08-10T00:00:00Z");
+    const { container } = renderSensors(
+      response({
+        family: "sensor",
+        window: { from: "2025-08-10T00:00:00Z", to: "2025-08-10T00:02:00Z" },
+        key_columns: ["chip", "label", "kind"],
+        columns: ["temp", "value"],
+        series: [
+          ["coretemp", "Core 0"],
+          ["coretemp", "Core 1"],
+          ["nvme", "Composite"],
+        ].map(([chip, label]) => ({
+          key: { chip: chip!, label: label!, kind: "temperature" },
+          points: [44, 47, 45].map((v, i) => [from + i * 60_000, v, v]),
+        })),
+      }),
+    );
+    const button = screen.getByRole("button", {
+      name: "Expand temperature for coretemp Core 0",
+    });
+    await userEvent.click(button);
+
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    expect(button).toHaveClass("sensor-tile");
+    const block = container.querySelector(".xp-block")!;
+    expect(block).toContainElement(
+      screen.getByRole("group", { name: "coretemp Core 0 · temperature" }),
+    );
+    // After coretemp's last tile, before nvme's heading.
+    expect(block.previousElementSibling).toHaveTextContent("Core 1");
+    expect(block.nextElementSibling).toHaveTextContent("nvme");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const figure = drawn("coretemp Core 0 · temperature");
+    expect(figure).toEqual(drawn("coretemp Core 0 temperature trend"));
+    expect(figure).toMatchObject({
+      series: [{ color: "var(--s1)" }],
+      mark: "area",
+      min: 44,
+      max: 47,
+    });
+
+    await userEvent.click(button);
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    expect(container.querySelector(".xp-block")).toBeNull();
   });
 
   // A fan's failure is its minimum. Averaged across a five-minute bucket a

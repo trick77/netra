@@ -1,10 +1,26 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { MetricsResponse } from "../../../lib/api";
 import { ABSENT } from "../../../lib/format";
+import { Chart } from "../../../ui/charts/Chart";
 import { NETWORK_GROUPS } from "../chartSpecs";
 import { PairRows } from "./PairRows";
+
+vi.mock("../../../ui/charts/Chart", async (original) => {
+  const actual = await original<typeof import("../../../ui/charts/Chart")>();
+  return { ...actual, Chart: vi.fn(actual.Chart) };
+});
+
+/** What the chart of this name was last drawn from. */
+function drawn(label: string) {
+  const { series, mark, max } = vi
+    .mocked(Chart)
+    .mock.calls.map(([props]) => props)
+    .filter((props) => props.label === label)
+    .at(-1)!;
+  return { series, mark, max };
+}
 
 const at = (i: number) => Date.parse(`2026-08-10T00:0${i}:00Z`);
 const net = {
@@ -60,10 +76,6 @@ describe("PairRows", () => {
     ).toEqual(["eth0", "eth1"]);
     expect(rows[0]).toHaveTextContent("3 kB/s");
     expect(rows[0]).toHaveTextContent("400 B/s");
-    // Each row opens into its own pair's chart
-    expect(
-      within(rows[1]!).getByRole("button", { name: "eth1: open the chart" }),
-    ).toBeInTheDocument();
   });
 
   it("says why when there is nothing to draw", () => {
@@ -94,36 +106,24 @@ describe("PairRows", () => {
     expect(row).toHaveTextContent(ABSENT);
   });
 
-  // The enlarged row keeps its range picker: the family at another range,
-  // narrowed to this interface.
-  it("widens a row to that interface alone", async () => {
-    const fetchFamily = vi.fn().mockResolvedValue(net);
-    render(
-      <PairRows
-        group={group}
-        sources={{ net }}
-        fetchFamily={fetchFamily}
-        range="1h"
-      />,
-    );
-    await userEvent.click(
-      screen.getByRole("button", { name: "eth1: open the chart" }),
-    );
-    const dialog = await screen.findByRole("dialog");
-    await userEvent.click(
-      within(dialog).getByRole("button", { name: /last 6h$/ }),
-    );
-    await waitFor(() =>
-      expect(
-        within(dialog)
-          .getAllByRole("row")
-          .slice(1)
-          .map((r) => r.textContent),
-      ).toEqual([
-        expect.stringMatching(/^eth1 in/),
-        expect.stringMatching(/^eth1 out/),
-      ]),
-    );
-    expect(fetchFamily).toHaveBeenCalledWith("net", "6h");
+  it("expands a row into that interface's own pair", async () => {
+    render(<PairRows group={group} sources={{ net }} />);
+    const row = screen.getAllByRole("row")[2]!;
+    const button = within(row).getByRole("button", { name: /^Expand .*eth1$/ });
+    await userEvent.click(button);
+
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    const opened = row.nextElementSibling!;
+    expect(opened).toHaveClass("xp-row");
+    const figure = within(opened as HTMLElement).getByRole("group");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const enlarged = drawn(figure.getAttribute("aria-label")!);
+    expect(enlarged).toEqual(drawn("eth1 traffic over time"));
+    expect(enlarged.mark).toBe("mirror");
+    expect(enlarged.series.map((s) => s.name)).toEqual(["eth1 in", "eth1 out"]);
+
+    await userEvent.click(button);
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    expect(document.querySelector(".xp-row")).toBeNull();
   });
 });

@@ -35,7 +35,6 @@ import {
   temperatureFromRaw,
 } from "../smart";
 import {
-  CONTAINER_TREND_COLUMNS,
   containerTrends,
   hostContainerNote,
   hostContainersBlocked,
@@ -53,12 +52,11 @@ import { SEVERITY_CLASS } from "../../../ui/Meter";
 import { When } from "../../../ui/When";
 import { stateKindLabel } from "../../container/state";
 import { rangeLabel, type Range } from "../../../lib/range";
-import { RAIL_RANGES } from "../../../lib/range";
 import { griddedValues, latestValue, windowNotice } from "../../../lib/metrics";
 import { Sparkline } from "../../../ui/charts/Sparkline";
 import { ChartPanel, type Band } from "../../../ui/charts/ChartPanel";
-import { Enlargeable, type DetailData } from "../../../ui/charts/Enlargeable";
-import { fetchHostFamily } from "../../fleet/hostTrends";
+import { Expandable } from "../../../ui/charts/Expandable";
+import { derived } from "../../../ui/charts/scale";
 import {
   composeIdentity,
   containerColumns,
@@ -403,9 +401,6 @@ export function Containers({
   // definition of them.
   const columns = containerColumns({
     range,
-    // This page's own windows, so a chart enlarged out of a row cannot ask
-    // for one the toolbar above it could not express.
-    ranges: RAIL_RANGES,
     // The purge action, which the FLEET list deliberately does not get --
     // see ContainerColumnsOptions.onPurge.
     onPurge: (row: ContainerRow) => void onPurge(row),
@@ -420,11 +415,9 @@ export function Containers({
   return (
     <>
       <DockerOverview
-        hostId={host.id}
         trends={trends}
         window={metrics?.window ?? null}
         notice={metrics === null ? null : windowNotice(metrics)}
-        range={range}
         capabilities={capabilities}
       />
       {/* .ctr-list is the type scale the two container lists share -- see
@@ -481,21 +474,17 @@ export function Containers({
  * does not change what the machine is doing.
  */
 function DockerOverview({
-  hostId,
   trends,
   window,
   notice,
-  range,
   capabilities,
 }: {
-  hostId: number;
   /** The response already decoded by the list above, so the panels and the
    * row sparklines share one pass over it rather than gridding the same three
    * columns twice more each. */
   trends: ReadonlyMap<string, ContainerTrend>;
   window: { from: string; to: string } | null;
   notice: string | null;
-  range: Range;
   capabilities?: Record<string, string>;
 }) {
   const cpu = containerBands(trends, "cpu");
@@ -537,19 +526,6 @@ function DockerOverview({
   // that is all of them states something untrue. See ChartPanel's nowValue.
   const now = (bands: Band[]) => latestValue(containerStackTotal(bands));
 
-  // One family, at the dialog's own range: every container, since the panel
-  // stacks them all, and only the columns containerTrends reads. A row's
-  // enlarged sparkline asks for its own container alone.
-  const detail = (metric: "cpu" | "mem" | "net") => async (next: Range) => {
-    const res = await fetchHostFamily(hostId, "container", next, undefined, {
-      columns: CONTAINER_TREND_COLUMNS,
-    });
-    return {
-      series: containerBands(containerTrends(res), metric),
-      window: res.window,
-    };
-  };
-
   return (
     <div className="dockover">
       <ChartPanel
@@ -570,9 +546,6 @@ function DockerOverview({
         height={PANEL_HEIGHT}
         notice={notice}
         window={window}
-        range={range}
-        ranges={RAIL_RANGES}
-        fetchSeries={detail("cpu")}
         unavailable={unavailable}
       />
       <ChartPanel
@@ -586,9 +559,6 @@ function DockerOverview({
         height={PANEL_HEIGHT}
         notice={notice}
         window={window}
-        range={range}
-        ranges={RAIL_RANGES}
-        fetchSeries={detail("mem")}
         unavailable={unavailable}
       />
       {/* The third quantity Docker costs a host, and the one this page said
@@ -616,9 +586,6 @@ function DockerOverview({
         height={PANEL_HEIGHT}
         notice={notice}
         window={window}
-        range={range}
-        ranges={RAIL_RANGES}
-        fetchSeries={detail("net")}
         // Three states, most specific first.
         //
         // The agent's own explanation beats the generic one: `unavailable`
@@ -877,15 +844,13 @@ function DriveTempCell({
   values,
   window: answered = null,
   range,
-  fetchFamily,
 }: {
   row: Drive;
   values: (number | null)[];
-  /** The window the values were answered for, for the enlarged view's time
+  /** The window the values were answered for, for the expanded figure's time
    * axis. Absent, no axis is drawn rather than a guessed one. */
   window?: { from: string; to: string } | null;
   range?: Range;
-  fetchFamily?: (family: string, range: Range) => Promise<MetricsResponse>;
 }) {
   const now = driveTemperature(row);
   if (now === null) return ABSENT;
@@ -899,54 +864,24 @@ function DriveTempCell({
     return <span className="temp-cell">{reading}</span>;
   }
 
-  // The dialog can only refetch where the page gave it a fetcher. Without
-  // one it still opens on the data already drawn -- which is the whole point
-  // of Enlargeable's fetchSeries being optional -- so the line is never
-  // withheld over a range change the caller cannot serve.
-  const fetchSeries = async (next: Range): Promise<DetailData> => {
-    if (fetchFamily === undefined) return { series: [], window: null };
-    const res = await fetchFamily("smart", next);
-    // Re-picked by device and attr_id rather than by the index this row had,
-    // for the reason SensorList re-picks by name: a drive that stopped
-    // reporting shifts every series after it, and the widened chart would
-    // silently become another disk's.
-    return {
-      series: [
-        {
-          name: `${row.device} temperature`,
-          color: "var(--s1)",
-          values: driveTempSeries(res, row),
-        },
-      ],
-      window: res.window,
-    };
-  };
+  const series = [
+    { name: `${row.device} temperature`, color: "var(--s1)", values },
+  ];
 
   return (
     <span className="temp-cell">
-      <Enlargeable
+      <Expandable
         title={`Temperature · ${row.device}`}
-        label={`Enlarge temperature for ${row.device}`}
+        label={`Expand temperature for ${row.device}`}
         className="inline"
-        series={[
-          { name: `${row.device} temperature`, color: "var(--s1)", values },
-        ]}
-        // Free-scaled in the dialog too, matching the sparkline that was
-        // clicked. A zero floor draws a drive living between 37 and 49 °C as
-        // a flat line across the top quarter of the chart, which is a
-        // strictly worse picture than the 110px cell it was opened from.
-        autoScale
-        // Filled, like the Sparkline it was opened from, and for the reason
-        // the Overview sensor rows pass it: the small chart draws an area, so
-        // a dialog drawing a bare line would say less than the 110px cell.
-        // Honest because the chart free-scales -- the fill's bottom edge is
-        // the coolest reading in the window, not an axis decision.
+        series={series}
+        // The sparkline's own extent. A zero floor draws a drive living
+        // between 37 and 49 °C as a flat line across the top quarter of the
+        // chart.
+        {...derived(series)}
         filled
         fmt={(n) => (n === null ? ABSENT : `${Math.round(n)} °C`)}
         window={answered}
-        range={range}
-        ranges={RAIL_RANGES}
-        fetchSeries={fetchFamily === undefined ? undefined : fetchSeries}
       >
         <Sparkline
           values={values}
@@ -959,7 +894,7 @@ function DriveTempCell({
               : `${row.device} temperature trend, ${rangeLabel(range)}`
           }
         />
-      </Enlargeable>
+      </Expandable>
       {reading}
     </span>
   );
@@ -968,7 +903,6 @@ function DriveTempCell({
 function driveColumns(
   metrics: MetricsResponse | null,
   range?: Range,
-  fetchFamily?: (family: string, range: Range) => Promise<MetricsResponse>,
 ): Column<Drive>[] {
   return DRIVE_COLUMNS.map((column) =>
     column.key === "temperature"
@@ -993,7 +927,6 @@ function driveColumns(
               values={driveTempSeries(metrics, row)}
               window={metrics?.window ?? null}
               range={range}
-              fetchFamily={fetchFamily}
             />
           ),
         }
@@ -1202,7 +1135,6 @@ export function Drives({
   capabilities,
   metrics = null,
   range,
-  fetchFamily,
 }: {
   rows: readonly Drive[];
   capabilities?: Record<string, string>;
@@ -1211,6 +1143,7 @@ export function Drives({
    * could draw. */
   metrics?: MetricsResponse | null;
   range?: Range;
+  /** Not read here. */
   fetchFamily?: (family: string, range: Range) => Promise<MetricsResponse>;
 }) {
   // Above the list rather than instead of it, exactly as Containers does:
@@ -1238,7 +1171,7 @@ export function Drives({
       // and this is its SMART reading.
       label="Drive health"
       heading
-      columns={driveColumns(metrics, range, fetchFamily)}
+      columns={driveColumns(metrics, range)}
       rows={rows}
       rowKey={(row) => row.device}
       searchText={(row) =>

@@ -2,25 +2,25 @@
 //
 // The fleet page's "one figure and one trend" applied to metrics. A tab's few
 // lead charts carry the questions a reader opens it for; everything else is
-// a row here, where it costs a line instead of a 112px panel and still opens
-// into the full chart on a click.
+// a row here, where it costs a line instead of a 112px panel, and its trend
+// expands under the row on a click.
 import { useState } from "react";
-import type { MetricsResponse } from "../../../lib/api";
-import type { Range } from "../../../lib/range";
-import { RAIL_RANGES } from "../../../lib/range";
 import { ABSENT } from "../../../lib/format";
 import { latestValue, meanValue, peakValue } from "../../../lib/metrics";
 import { Table, type Column } from "../../../ui/Table";
 import { Sparkline } from "../../../ui/charts/Sparkline";
-import { Enlargeable } from "../../../ui/charts/Enlargeable";
+import { Expandable } from "../../../ui/charts/Expandable";
+import { derived } from "../../../ui/charts/scale";
 import type { Band } from "../../../ui/charts/ChartPanel";
-import type { Family, PanelGroup, PanelSpec } from "../chartSpecs";
+import type { PanelGroup, PanelSpec } from "../chartSpecs";
 import type { GraphsProps } from "./Graphs";
 import { resolveSpec } from "./resolveSpec";
 
 /** The trend cell's size: a row, not a panel. */
 const TREND_WIDTH = 160;
 const TREND_HEIGHT = 24;
+/** Ink: a ledger row has no legend, so a hue would name nothing. */
+const INK = "var(--ink-2)";
 
 interface SeriesRow {
   kind: "series";
@@ -34,13 +34,7 @@ interface SeriesRow {
   zero: boolean;
   values: (number | null)[];
   spec: PanelSpec;
-  /** The whole spec's bands, for the enlarged chart a row opens into. */
-  series: Band[];
   window: { from: string; to: string } | null;
-  fetchSeries?: (range: Range) => Promise<{
-    series: Band[];
-    window: { from: string; to: string } | null;
-  }>;
 }
 
 interface NoteRow {
@@ -94,17 +88,9 @@ export interface LedgerProps {
    * would otherwise be the table.
    */
   fold?: boolean;
-  fetchFamily?: (family: Family, range: Range) => Promise<MetricsResponse>;
-  range?: Range;
 }
 
-export function Ledger({
-  groups,
-  sources,
-  fold = false,
-  fetchFamily,
-  range,
-}: LedgerProps) {
+export function Ledger({ groups, sources, fold = false }: LedgerProps) {
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
 
   const rows: Row[] = [];
@@ -112,7 +98,7 @@ export function Ledger({
     const live: Row[] = [];
     const quiet: Row[] = [];
     for (const spec of group.specs) {
-      const view = resolveSpec(spec, sources, fetchFamily);
+      const view = resolveSpec(spec, sources);
       if (view.series.length === 0) {
         // A family still being asked for is not quiet: folding it would say
         // "stayed at zero or went unreported" before the hub was asked.
@@ -136,9 +122,7 @@ export function Ledger({
           zero: band.values.every((v) => v === null || v === 0),
           values: band.values,
           spec,
-          series: view.series,
           window: view.res?.window ?? null,
-          ...(view.fetchSeries ? { fetchSeries: view.fetchSeries } : {}),
         };
         (fold && row.zero ? quiet : live).push(row);
       }
@@ -229,33 +213,31 @@ export function Ledger({
       key: "trend",
       header: "Trend",
       width: `${TREND_WIDTH + 16}px`,
-      cell: (row) =>
-        row.kind === "series" ? (
-          <Enlargeable
-            title={row.spec.title}
-            about={row.spec.about}
+      cell: (row) => {
+        if (row.kind !== "series") return null;
+        const series = [{ name: row.name, color: INK, values: row.values }];
+        return (
+          <Expandable
+            title={row.name}
             unit={row.spec.unit}
-            series={row.series}
+            series={series}
+            // The sparkline's own extent: it is free-scaled.
+            {...derived(series)}
+            filled
             fmt={row.spec.fmt}
-            stacked={row.spec.stacked}
-            mirrored={row.spec.mirrored}
             tickBase={row.spec.tickBase}
             window={row.window}
-            range={range}
-            ranges={RAIL_RANGES}
-            fetchSeries={row.fetchSeries}
-            label={`${row.name}: open the chart`}
           >
             <Sparkline
               values={row.values}
               width={TREND_WIDTH}
               height={TREND_HEIGHT}
-              // Ink: a ledger row has no legend, so a hue would name nothing.
-              color="var(--ink-2)"
+              color={INK}
               label={`${row.name} over time`}
             />
-          </Enlargeable>
-        ) : null,
+          </Expandable>
+        );
+      },
     },
   ];
 

@@ -32,7 +32,6 @@ import { Badge, type Severity } from "../../../ui/Badge";
 import { fractionAt } from "../../../ui/charts/cursor";
 import type { ChartMarker } from "../../../ui/charts/Chart";
 import type { Range } from "../../../lib/range";
-import { RAIL_RANGES } from "../../../lib/range";
 import { ABSENT, bytes, percent, relative } from "../../../lib/format";
 import { griddedValues, latestValue } from "../../../lib/metrics";
 import { fsUsePercent } from "../../../lib/bands";
@@ -43,15 +42,16 @@ import { UsageBar } from "../../../ui/UsageBar";
 import { diskSeverityFor, type DiskThresholds } from "../../fleet/conditions";
 import { Sparkline } from "../../../ui/charts/Sparkline";
 import { Chart } from "../../../ui/charts/Chart";
-import { Enlargeable, type DetailData } from "../../../ui/charts/Enlargeable";
+import {
+  Expandable,
+  ExpandRow,
+  ExpandScope,
+  ExpandSlot,
+} from "../../../ui/charts/Expandable";
+import { derived } from "../../../ui/charts/scale";
 import { useMeasuredWidth } from "../../../ui/charts/useMeasuredWidth";
 import type { Band } from "../../../ui/charts/ChartPanel";
-import {
-  specForSlug,
-  type Family,
-  type PanelGroup,
-  type PanelSpec,
-} from "../chartSpecs";
+import { specForSlug, type PanelGroup, type PanelSpec } from "../chartSpecs";
 import type { GraphsProps } from "./Graphs";
 import { bandPeak } from "./PairRows";
 import { resolveSpec } from "./resolveSpec";
@@ -102,7 +102,6 @@ export function FilesystemTable({
   metrics,
   range,
   lastSeen,
-  fetchFamily,
   thresholds = null,
   trend: withTrend = false,
 }: {
@@ -110,8 +109,6 @@ export function FilesystemTable({
   rows: readonly Filesystem[] | null;
   metrics: MetricsResponse | null;
   range?: Range;
-  /** The filesystem family at another range, for a trend's enlarged view. */
-  fetchFamily?: (family: Family, range: Range) => Promise<MetricsResponse>;
   /**
    * The host's last_seen, which dates the stored gauge on each row. The
    * window answers nothing for a host that is switched off, and the hub's
@@ -184,42 +181,23 @@ export function FilesystemTable({
     row.pct === null
       ? "ok"
       : (diskSeverityFor(row.pct, row.free, thresholds) ?? "ok");
+  const colorOf = (row: FsRow) =>
+    trendColor(row.pct === null ? null : severityOf(row));
   /** The mount's Use% over the window, behind whatever stands for it. */
-  const enlarge = (row: FsRow, children: ReactNode) => {
-    const band = (values: (number | null)[]) => ({
-      name: row.mountpoint ?? row.label,
-      color: trendColor(row.pct === null ? null : severityOf(row)),
-      values,
-    });
+  const expandable = (row: FsRow, children: ReactNode) => {
+    const name = row.mountpoint ?? row.label;
     return (
-      <Enlargeable
-        title={`${spec.title}: ${row.mountpoint ?? row.label}`}
-        series={[band(row.trend)]}
+      <Expandable
+        title={`${spec.title}: ${name}`}
+        series={[{ name, color: colorOf(row), values: row.trend }]}
         min={0}
         max={100}
         filled
         fmt={spec.fmt}
         window={metrics?.window ?? null}
-        range={range}
-        ranges={RAIL_RANGES}
-        fetchSeries={
-          fetchFamily
-            ? async (next: Range) => {
-                const res = await fetchFamily("filesystem", next);
-                const j = res.series.findIndex(
-                  (s) => s.key.filesystem === row.label,
-                );
-                return {
-                  series: j === -1 ? [] : [band(fsUsePercent(res, j))],
-                  window: res.window ?? null,
-                };
-              }
-            : undefined
-        }
-        label={`${row.mountpoint ?? row.label}: open the chart`}
       >
         {children}
-      </Enlargeable>
+      </Expandable>
     );
   };
   const columns: Column<FsRow>[] = [
@@ -280,7 +258,7 @@ export function FilesystemTable({
       align: "right",
       cell: (row) => {
         const text = row.change === null ? ABSENT : signedBytes(row.change);
-        return row.trend.length === 0 ? text : enlarge(row, text);
+        return row.trend.length === 0 ? text : expandable(row, text);
       },
       sortValue: (row) => row.change,
     },
@@ -301,7 +279,7 @@ export function FilesystemTable({
       cell: (row) =>
         row.trend.length === 0
           ? null
-          : enlarge(
+          : expandable(
               row,
               <Sparkline
                 values={row.trend}
@@ -309,7 +287,7 @@ export function FilesystemTable({
                 height={TREND_HEIGHT}
                 min={0}
                 max={100}
-                color={trendColor(row.pct === null ? null : severityOf(row))}
+                color={colorOf(row)}
                 label={`${row.label} use over time`}
               />,
             ),
@@ -369,16 +347,14 @@ const CELL_HEIGHT = 40;
 export function DriveRows({
   group,
   sources,
-  range,
 }: {
   group: PanelGroup;
   sources: GraphsProps;
-  range?: Range;
 }) {
   const { ref, width } = useMeasuredWidth<HTMLDivElement>(200);
   const view = (slug: string) => {
     const spec = group.specs.find((s) => s.slug === slug)!;
-    const v = resolveSpec(spec, sources, sources.fetchFamily);
+    const v = resolveSpec(spec, sources);
     return { spec, ...v, devices: byDevice(spec, v.series) };
   };
   const io = view("disk-throughput");
@@ -422,14 +398,10 @@ export function DriveRows({
   /**
    * One device's bands from one spec, named by their own label and coloured
    * by the rule: a direction pair in the traffic greys, a lone series in
-   * ink. The same shaping for the row and for the enlarged view at another
-   * range, so widening a cell cannot redraw a different chart.
+   * ink.
    */
-  const shape = (
-    v: ReturnType<typeof view>,
-    device: string,
-    bands: Band[] = v.devices.get(device) ?? [],
-  ): Band[] => {
+  const shape = (v: ReturnType<typeof view>, device: string): Band[] => {
+    const bands = v.devices.get(device) ?? [];
     const own = bands.length === 1;
     return bands.map((b, k) => ({
       ...b,
@@ -441,21 +413,6 @@ export function DriveRows({
           : "var(--traffic-out)",
     }));
   };
-  /** The spec at another range, narrowed to this device and shaped. */
-  const widen = (v: ReturnType<typeof view>, device: string) =>
-    v.fetchSeries
-      ? async (next: Range) => {
-          const wide = await v.fetchSeries!(next);
-          return {
-            ...wide,
-            series: shape(
-              v,
-              device,
-              byDevice(v.spec, wide.series).get(device) ?? [],
-            ),
-          };
-        }
-      : undefined;
 
   const cell = (
     title: string,
@@ -469,22 +426,13 @@ export function DriveRows({
       min?: number;
       fmt?: PanelSpec["fmt"];
       unit?: string;
-      fetchSeries?: (range: Range) => Promise<DetailData>;
     },
   ) => (
     <>
       <div className="fig">{figure}</div>
-      <Enlargeable
-        title={title}
-        series={series}
-        window={window}
-        range={range}
-        ranges={RAIL_RANGES}
-        label={`${title}: open the chart`}
-        {...extra}
-      >
+      <Expandable title={title} series={series} window={window} {...extra}>
         {chart}
-      </Enlargeable>
+      </Expandable>
     </>
   );
 
@@ -504,110 +452,113 @@ export function DriveRows({
             </tr>
           </thead>
           <tbody>
-            {devices.map((device, i) => {
-              const pair = shape(io, device);
-              const u = shape(util, device);
-              const l = shape(lat, device);
-              // The latest bucket, a gap included: a drive on a host that
-              // stopped reporting has no current reading, and none of these
-              // figures may print its last one as "now".
-              const uNow = latestValue(u[0]?.values ?? []);
-              const uPeak = u[0] ? bandPeak(u[0]) : null;
-              const lNows = l
-                .map((b) => latestValue(b.values))
-                .filter((v): v is number => v !== null);
-              const lNow = lNows.length === 0 ? null : Math.max(...lNows);
-              const lPeak =
-                l.length === 0 ? null : Math.max(...l.map(bandPeak));
-              const msFig = (v: number | null) =>
-                v === null ? ABSENT : `${lat.spec.fmt?.(v) ?? v} ms`;
-              return (
-                <tr key={device}>
-                  <th scope="row">
-                    <span className="drivename">{device}</span>
-                    {memberOf.has(device) && (
-                      <span className="drivearrays">
-                        {memberOf.get(device)!.join(" ")}
-                      </span>
-                    )}
-                  </th>
-                  <td className="drivecell">
-                    <div ref={i === 0 ? ref : undefined}>
-                      {cell(
-                        `${io.spec.title}: ${device}`,
-                        pair,
-                        `${bytes(latestValue(pair[0]?.values ?? []))}/s · ${bytes(latestValue(pair[1]?.values ?? []))}/s`,
-                        <Chart
-                          series={pair}
-                          width={width}
-                          height={CELL_HEIGHT}
-                          max={Math.max(ioPeak.up, ioPeak.down)}
-                          mark="mirror"
-                          mirrorPeak={ioPeak}
-                          label={`${device} throughput over time`}
-                          markers={markersFor(device)}
-                          gapRule
-                        />,
-                        {
-                          mirrored: true,
-                          fmt: io.spec.fmt,
-                          unit: io.spec.unit,
-                          fetchSeries: widen(io, device),
-                        },
-                      )}
-                    </div>
-                  </td>
-                  <td className="drivecell">
-                    {cell(
-                      `${util.spec.title}: ${device}`,
-                      u,
-                      `${percent(uNow)} · peak ${percent(uPeak)}`,
-                      <Chart
-                        series={u}
-                        width={width}
-                        height={CELL_HEIGHT}
-                        min={0}
-                        max={100}
-                        mark="area"
-                        label={`${device} utilisation over time`}
-                        gapRule
-                      />,
-                      {
-                        min: 0,
-                        max: 100,
-                        filled: true,
-                        fmt: util.spec.fmt,
-                        fetchSeries: widen(util, device),
-                      },
-                    )}
-                  </td>
-                  <td className="drivecell">
-                    {cell(
-                      `${lat.spec.title}: ${device}`,
-                      l,
-                      `${msFig(lNow)} · peak ${msFig(lPeak)}`,
-                      <Chart
-                        series={l}
-                        width={width}
-                        height={CELL_HEIGHT}
-                        min={0}
-                        max={latMax}
-                        mark="line"
-                        label={`${device} latency over time`}
-                        gapRule
-                      />,
-                      {
-                        min: 0,
-                        max: latMax,
-                        fmt: lat.spec.fmt,
-                        unit: lat.spec.unit,
-                        fetchSeries: widen(lat, device),
-                      },
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
+            <ExpandScope>
+              {devices.map((device, i) => {
+                const pair = shape(io, device);
+                const u = shape(util, device);
+                const l = shape(lat, device);
+                // The latest bucket, a gap included: a drive on a host that
+                // stopped reporting has no current reading, and none of these
+                // figures may print its last one as "now".
+                const uNow = latestValue(u[0]?.values ?? []);
+                const uPeak = u[0] ? bandPeak(u[0]) : null;
+                const lNows = l
+                  .map((b) => latestValue(b.values))
+                  .filter((v): v is number => v !== null);
+                const lNow = lNows.length === 0 ? null : Math.max(...lNows);
+                const lPeak =
+                  l.length === 0 ? null : Math.max(...l.map(bandPeak));
+                const msFig = (v: number | null) =>
+                  v === null ? ABSENT : `${lat.spec.fmt?.(v) ?? v} ms`;
+                return (
+                  <ExpandRow key={device} rowKey={device}>
+                    <tr>
+                      <th scope="row">
+                        <span className="drivename">{device}</span>
+                        {memberOf.has(device) && (
+                          <span className="drivearrays">
+                            {memberOf.get(device)!.join(" ")}
+                          </span>
+                        )}
+                      </th>
+                      <td className="drivecell">
+                        <div ref={i === 0 ? ref : undefined}>
+                          {cell(
+                            `${io.spec.title}: ${device}`,
+                            pair,
+                            `${bytes(latestValue(pair[0]?.values ?? []))}/s · ${bytes(latestValue(pair[1]?.values ?? []))}/s`,
+                            <Chart
+                              series={pair}
+                              width={width}
+                              height={CELL_HEIGHT}
+                              max={Math.max(ioPeak.up, ioPeak.down)}
+                              mark="mirror"
+                              mirrorPeak={ioPeak}
+                              label={`${device} throughput over time`}
+                              markers={markersFor(device)}
+                              gapRule
+                            />,
+                            {
+                              mirrored: true,
+                              max: Math.max(ioPeak.up, ioPeak.down),
+                              fmt: io.spec.fmt,
+                              unit: io.spec.unit,
+                            },
+                          )}
+                        </div>
+                      </td>
+                      <td className="drivecell">
+                        {cell(
+                          `${util.spec.title}: ${device}`,
+                          u,
+                          `${percent(uNow)} · peak ${percent(uPeak)}`,
+                          <Chart
+                            series={u}
+                            width={width}
+                            height={CELL_HEIGHT}
+                            min={0}
+                            max={100}
+                            mark="area"
+                            label={`${device} utilisation over time`}
+                            gapRule
+                          />,
+                          {
+                            min: 0,
+                            max: 100,
+                            filled: true,
+                            fmt: util.spec.fmt,
+                          },
+                        )}
+                      </td>
+                      <td className="drivecell">
+                        {cell(
+                          `${lat.spec.title}: ${device}`,
+                          l,
+                          `${msFig(lNow)} · peak ${msFig(lPeak)}`,
+                          <Chart
+                            series={l}
+                            width={width}
+                            height={CELL_HEIGHT}
+                            min={0}
+                            max={latMax}
+                            mark="line"
+                            label={`${device} latency over time`}
+                            gapRule
+                          />,
+                          {
+                            min: 0,
+                            max: latMax,
+                            fmt: lat.spec.fmt,
+                            unit: lat.spec.unit,
+                          },
+                        )}
+                      </td>
+                    </tr>
+                    <ExpandSlot as="tr" colSpan={4} />
+                  </ExpandRow>
+                );
+              })}
+            </ExpandScope>
           </tbody>
         </table>
       </div>
@@ -641,15 +592,11 @@ const MISMATCH_STEPS = 96;
 export function MdArrays({
   rows,
   syncs = null,
-  range,
-  fetchSyncs,
   now,
 }: {
   rows: readonly MdArray[] | null;
   /** The syncs over the page's window; null draws no mismatch chart. */
   syncs?: ArraySyncs | null;
-  range?: Range;
-  fetchSyncs?: (range: Range) => Promise<ArraySyncs>;
   now?: Date;
 }) {
   if (!rows || rows.length === 0) return null;
@@ -761,9 +708,7 @@ export function MdArrays({
       key: "mismatches",
       header: "Mismatches",
       align: "right",
-      cell: (a) => (
-        <Mismatches a={a} syncs={syncs} range={range} fetchSyncs={fetchSyncs} />
-      ),
+      cell: (a) => <Mismatches a={a} syncs={syncs} />,
       sortValue: (a) => (mismatchesCurrent(a) ? a.mismatch_cnt : null),
     },
   ];
@@ -832,17 +777,7 @@ function LastSync({
  * the range. A count of 0 every time is just "0": a flat line at zero says
  * nothing a digit does not.
  */
-function Mismatches({
-  a,
-  syncs,
-  range,
-  fetchSyncs,
-}: {
-  a: MdArray;
-  syncs: ArraySyncs | null;
-  range?: Range;
-  fetchSyncs?: (range: Range) => Promise<ArraySyncs>;
-}) {
+function Mismatches({ a, syncs }: { a: MdArray; syncs: ArraySyncs | null }) {
   const checks = syncs ? mismatchChecks(syncs.syncs, a.name) : [];
   const steps = syncs
     ? mismatchSteps(checks, syncs.window, MISMATCH_STEPS)
@@ -852,16 +787,7 @@ function Mismatches({
   // check. The kernel's own count may be a running or paused check's part.
   if (drawn && checks.some((c) => c.count > 0)) {
     const last = checks[checks.length - 1]!.count;
-    return (
-      <MismatchTrend
-        a={a}
-        count={last}
-        steps={steps}
-        syncs={syncs}
-        range={range}
-        fetchSyncs={fetchSyncs}
-      />
-    );
+    return <MismatchTrend a={a} count={last} steps={steps} syncs={syncs} />;
   }
   // Without one, the kernel's count -- when it is a finished check's: a
   // rebuild leaves the last check's standing, a quiet host's is old.
@@ -879,60 +805,36 @@ function MismatchTrend({
   count,
   steps,
   syncs,
-  range,
-  fetchSyncs,
 }: {
   a: MdArray;
   count: number;
   steps: (number | null)[];
   syncs: ArraySyncs;
-  range?: Range;
-  fetchSyncs?: (range: Range) => Promise<ArraySyncs>;
 }) {
   const change = mismatchChange(steps) ?? 0;
-  const series = (values: (number | null)[]) => [
-    { name: `${a.name} mismatches`, color: "var(--st-warn)", values },
+  const series = [
+    { name: `${a.name} mismatches`, color: "var(--st-warn)", values: steps },
   ];
   return (
     <span className="mdmismatch">
       <span className={count > 0 ? "mdwarn" : undefined}>{count}</span>
-      <Enlargeable
+      <Expandable
         title={`Mismatches: ${a.name}`}
-        series={series(steps)}
-        min={0}
+        series={series}
+        // No floor at 0, here or in the sparkline: 8,900 to 12,160 is the
+        // trend, and drawn from zero it is a flat line at the top.
+        {...derived(series)}
         filled
         window={syncs.window}
-        range={range}
-        ranges={RAIL_RANGES}
-        fetchSeries={
-          fetchSyncs
-            ? async (next: Range) => {
-                const wide = await fetchSyncs(next);
-                return {
-                  series: series(
-                    mismatchSteps(
-                      mismatchChecks(wide.syncs, a.name),
-                      wide.window,
-                      MISMATCH_STEPS,
-                    ),
-                  ),
-                  window: wide.window,
-                } satisfies DetailData;
-              }
-            : undefined
-        }
-        label={`${a.name} mismatches: open the chart`}
       >
         <Sparkline
           values={steps}
           width={MISMATCH_WIDTH}
           height={TREND_HEIGHT}
-          // No floor at 0: 8,900 to 12,160 is the trend, and drawn from zero
-          // it is a flat line at the top. The enlarged view keeps its axis.
           color="var(--st-warn)"
           label={`${a.name} mismatches over time`}
         />
-      </Enlargeable>
+      </Expandable>
       <span
         className={`mddelta${change > 0 ? " mdwarn" : change === 0 ? " mdquiet" : ""}`}
         title="change over the range"

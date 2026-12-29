@@ -34,12 +34,7 @@ import { ChartPanel } from "../../../ui/charts/ChartPanel";
 import { containerBands, containerStackTotal } from "../../../lib/bands";
 import { latestValue } from "../../../lib/metrics";
 import { containerTrends } from "../../../lib/containers";
-import {
-  EVENT_LIMITS,
-  RAIL_RANGES,
-  rangeLabel,
-  type Range,
-} from "../../../lib/range";
+import { EVENT_LIMITS, rangeLabel, type Range } from "../../../lib/range";
 import { NOTIFICATION_EVENT_TYPE } from "../../events/message";
 import { foldPackageRuns, type EventItem } from "../packageRuns";
 import { ReadingLanes } from "./ReadingLanes";
@@ -469,12 +464,9 @@ export interface OverviewProps {
    * look", never "nothing is wrong", and the panel says so rather than
    * vanishing -- which is what an empty list makes it do. */
   conditionsUnavailable?: boolean;
-  /** The range this page is showing. Seeds the picker in every chart
-   * enlarged out of this tab. */
+  /** The range this page is showing. */
   range?: Range;
-  /** One family at one range, for an enlarged chart alone -- HostPage's
-   * fetchFamily. Without it the enlarged charts carry no picker, which is
-   * what a caller that cannot refetch one family should get. */
+  /** Not read here. */
   fetchFamily?: (family: string, range: Range) => Promise<MetricsResponse>;
   /** The window's events, newest first or not: the card sorts them. */
   events?: readonly Event[] | null;
@@ -581,7 +573,6 @@ export function Overview({
   catalogue = EMPTY_CATALOGUE,
   conditionsUnavailable = false,
   range,
-  fetchFamily,
   events,
   filesystems,
   containerMetrics = null,
@@ -634,7 +625,6 @@ export function Overview({
   const items = foldPackageRuns(
     (events ?? []).filter((e) => e.type !== NOTIFICATION_EVENT_TYPE),
   );
-  // The cells' enlarged charts open at the page's range.
   const at: Range = range ?? "1h";
   const docker = containerBands(containerTrends(containerMetrics), "cpu");
 
@@ -707,7 +697,6 @@ export function Overview({
             metrics={filesystemMetrics}
             range={range}
             lastSeen={host.last_seen}
-            fetchFamily={fetchFamily}
             thresholds={thresholds}
           />
         </Panel>
@@ -749,19 +738,6 @@ export function Overview({
           legend
           height={150}
           window={containerMetrics?.window ?? null}
-          range={range}
-          ranges={RAIL_RANGES}
-          fetchSeries={
-            fetchFamily
-              ? async (next: Range) => {
-                  const res = await fetchFamily("container", next);
-                  return {
-                    series: containerBands(containerTrends(res), "cpu"),
-                    window: res.window ?? null,
-                  };
-                }
-              : undefined
-          }
         />
       )}
     </>

@@ -253,6 +253,13 @@ describe("ContainerPage", () => {
     expect(legends.map((l) => l.textContent)).toContain("readwrite");
   });
 
+  it("draws no panel as a button", () => {
+    renderPage();
+    const plots = document.querySelectorAll(".sm .plotfit");
+    expect(plots).toHaveLength(4);
+    for (const plot of plots) expect(plot.querySelector("button")).toBeNull();
+  });
+
   it("shows 'no limit' rather than a bar when mem_limit is null", () => {
     renderPage({ metrics: UNLIMITED });
 

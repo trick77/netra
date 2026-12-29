@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ChartPanel } from "./ChartPanel";
 import { ABSENT } from "../../lib/format";
@@ -475,6 +475,39 @@ describe("ChartPanel", () => {
     });
     expect(panel.querySelector(".foot")).toBeNull();
     expect(panel).not.toHaveTextContent("90%");
+  });
+});
+
+describe("ChartPanel plot", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("is no button, and reads out the bucket under the pointer", async () => {
+    // jsdom does no layout: the drawn size, so the pointer lands on the plot.
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 260, 112),
+    );
+    render(
+      <ChartPanel
+        title="CPU"
+        series={[
+          { name: "busy", color: "var(--s1)", values: [10, 20, 30, 40, 50] },
+        ]}
+        fmt={(n) => (n === null ? ABSENT : `${n}%`)}
+        window={{ from: "2026-08-10T00:00:00Z", to: "2026-08-10T01:00:00Z" }}
+      />,
+    );
+    const plot = screen.getByRole("img", { name: "CPU over time" });
+    expect(screen.queryByRole("button")).toBeNull();
+
+    await userEvent.click(plot);
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    fireEvent.pointerMove(plot, { clientX: 154, clientY: 50 });
+    expect(screen.getByRole("status")).toHaveTextContent(/busy\s*30%/);
+    fireEvent.pointerLeave(plot);
+    expect(screen.queryByRole("status")).toBeNull();
   });
 });
 

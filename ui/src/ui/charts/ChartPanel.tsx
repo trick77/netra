@@ -21,8 +21,7 @@ import { mirroredTicks, niceTicks, timeTicks } from "./ticks";
 import { layout, widestLabel, xAt } from "./plot";
 import type { OverlaySeries } from "./Overlay";
 import { Overlay } from "./Overlay";
-import { Enlargeable, type DetailData } from "./Enlargeable";
-import { peak } from "./ChartDetail";
+import { peak } from "./scale";
 import { useMeasuredWidth } from "./useMeasuredWidth";
 import { InfoTip } from "../InfoTip";
 import type { Range } from "../../lib/range";
@@ -30,14 +29,6 @@ import type { Range } from "../../lib/range";
 /** A single plotted series. Re-exported as `Band` because that is the name
  * the task brief uses for ChartPanel's `series` prop. */
 export type Band = OverlaySeries;
-
-// The click-to-enlarge behaviour, the dialog and the dialog's own range now
-// live in Enlargeable, so that a sparkline drawn without this card around it
-// -- in a table cell, in the sensor list -- can carry the same affordance.
-// Re-exported from here because this is where they were, and every existing
-// import says so.
-export type { DetailData } from "./Enlargeable";
-export { useDetailRange } from "./Enlargeable";
 
 export interface ChartPanelProps {
   title: string;
@@ -56,8 +47,7 @@ export interface ChartPanelProps {
    * formats the magnitude, and only "B/s" says it is per second. */
   unit?: string;
   series?: Band[];
-  /** What the ENLARGED view draws, when the panel is too small for it --
-   * the mean-plus-peak pair. See Enlargeable's prop of the same name. */
+  /** Not read by the panel. */
   detailSeries?: Band[];
   max?: number;
   /**
@@ -98,9 +88,7 @@ export interface ChartPanelProps {
   width?: number;
   height?: number;
   highlight?: string;
-  /** Draw the series as a cumulative stack instead of independent lines.
-   * Passed through to Overlay AND to the enlarged view, so clicking a
-   * stacked panel open does not silently change the mark. */
+  /** Draw the series as a cumulative stack instead of independent lines. */
   stacked?: boolean;
   /** Fill the area under each line regardless of the derived rule below.
    * For a pinned panel whose floor is nevertheless the reading's own -- a
@@ -127,9 +115,8 @@ export interface ChartPanelProps {
   tickBase?: 1000 | 1024;
   /** Formats the HEADLINE only, defaulting to `fmt`. The two are separate
    * because they answer to different neighbours: `fmt` also renders the
-   * enlarged view's axis, its tooltips and its stats table, where every
-   * number stands alone, while the headline sits beside the panel's title
-   * and can afford to carry the ceiling with it -- "used 20.4 · 31 GiB".
+   * axis and the readout, where every number stands alone, while the
+   * headline sits beside the panel's title and can afford to carry the ceiling with it -- "used 20.4 · 31 GiB".
    * An axis whose every tick repeated the ceiling would be unreadable. */
   nowFmt?: (n: number | null) => string;
   /** A headline value that is NOT series[0]'s latest.
@@ -141,35 +128,21 @@ export interface ChartPanelProps {
    * arbitrary core beside a shape that is the whole machine states a fact
    * about the host that is not true of it. */
   nowValue?: number | null;
-  /** Hide the enlarged view's y axis. For a stack whose height is a shape
+  /** Hide the value axis. For a stack whose height is a shape
    * rather than a quantity -- unnormalised per-core CPU runs to N x 100 --
    * an axis would put a number on something that does not mean one. */
   hideAxis?: boolean;
-  /** The answered window, passed through to the enlarged view's time axis. */
+  /** The answered window, for the time axis and the crosshair. */
   window?: { from: string; to: string } | null;
-  /** The range the PAGE is showing. It seeds the enlarged view's own picker
-   * and is what that picker returns to when the dialog is closed and
-   * reopened. It is never written back: enlarging a chart to look at a
-   * longer window is a question about that chart, not a decision about the
-   * page. */
+  /** Not read by the panel. */
   range?: Range;
-  /** The ranges to offer in the enlarged view. Defaults to every range;
-   * pages that resolve a narrower set pass it so the dialog cannot ask for a
-   * window the page's fetcher will not serve. */
+  /** Not read by the panel. */
   ranges?: readonly Range[];
-  /**
-   * Loads this panel's series at another range, for the enlarged view alone.
-   *
-   * The picker in the dialog used to be wired to the PAGE's setter, so
-   * widening one chart refetched all twenty panels beside it and moved the
-   * toolbar behind the dialog -- the opposite of what enlarging one chart
-   * asks for. The dialog owns its range now, and this is how it gets data
-   * for it.
-   *
-   * Without this the dialog carries no picker at all, which is right for a
-   * panel whose page cannot refetch one family on its own.
-   */
-  fetchSeries?: (range: Range) => Promise<DetailData>;
+  /** Not read by the panel. */
+  fetchSeries?: (range: Range) => Promise<{
+    series: Band[];
+    window: { from: string; to: string } | null;
+  }>;
   /**
    * A reading that QUALIFIES this chart, drawn under it inside the panel.
    *
@@ -190,9 +163,6 @@ export interface ChartPanelProps {
    * twenty times says nothing more than once.
    */
   events?: readonly TimedEvent[];
-  /** Another range's events, for the enlarged view once its rail leaves the
-   * page's range. See Enlargeable. */
-  fetchEvents?: (range: Range) => Promise<readonly TimedEvent[]>;
 }
 
 /**
@@ -213,7 +183,6 @@ export function ChartPanel({
   about,
   unit,
   series = [],
-  detailSeries,
   max,
   min,
   fmt,
@@ -237,12 +206,8 @@ export function ChartPanel({
   hideAxis,
   tickBase = 1000,
   window: answered = null,
-  range,
-  ranges,
-  fetchSeries,
   footer,
   events = NO_EVENTS,
-  fetchEvents,
 }: ChartPanelProps) {
   // The width the CARD gives the chart, not the constant it used to be drawn
   // at -- see useMeasuredWidth for why the SVG is redrawn rather than scaled
@@ -353,8 +318,8 @@ export function ChartPanel({
   // peak() rather than a second copy of the rules here, and that is the fix
   // for a real defect. This used to be three hand-written branches ending in
   // `extent(series.flatMap((s) => s.values)).max`, which reads the LINE and
-  // nothing else. That was safe while only the enlarged view was handed a
-  // banded pair; now every panel is, and the band is the bucket peak, which
+  // nothing else. Every panel is handed a banded pair where its columns
+  // allow one, and the band is the bucket peak, which
   // is always the taller of the two. linePath() does not clamp -- see the
   // note beside peak()'s own unstacked branch -- so an unpinned line panel
   // scaled to its mean drew the envelope outside the plot and clipped off
@@ -424,9 +389,8 @@ export function ChartPanel({
   // Fill a line chart's area wherever the floor is the data's own, however
   // many lines it draws.
   //
-  // This is autoScale's condition stated the other way round: a chart nobody
-  // pinned is scaled between its own quietest and loudest readings, so the
-  // area under the line is the band the series moved through and the fill is
+  // A fill is honest only over a floor the data set: a chart nobody pinned
+  // is scaled between its own quietest and loudest readings, so the area under the line is the band the series moved through and the fill is
   // that band. Pin a floor -- a filesystem's fixed 0-100, a memory stack's
   // mem_total -- and the fill becomes a block whose bottom edge is an axis
   // decision instead.
@@ -446,7 +410,7 @@ export function ChartPanel({
   // A spec can name the answer instead (the `filled` prop): filesystem usage
   // pins 0-100 and is filled anyway, because its pinned 0 is an empty disk
   // and the shade is exactly the reading. The scale is untouched by the
-  // override -- autoScale below keeps its own derivation -- only the mark.
+  // override, only the mark.
   const filled =
     filledProp ??
     (!stacked &&
@@ -499,105 +463,43 @@ export function ChartPanel({
         </span>
         {unit !== undefined && <span className="u">{unit}</span>}
       </div>
-      {/* The chart is the affordance -- see Enlargeable, which owns the
-          button and the dialog so that a sparkline drawn without this card
-          around it can carry the same one. */}
       <div ref={plotRef} className="plotfit">
-        <Enlargeable
-          title={title}
-          about={about}
-          unit={unit}
-          // The panel's own series, and its own `max` rather than
-          // `effectiveMax`: the dialog derives its ceiling from the data when
-          // no explicit one is given, which is what it has always done.
+        <Overlay
           series={series}
-          detailSeries={detailSeries}
-          max={max}
-          // The panel's floor too, when it has a named one: a dialog opened
-          // from a 0-100 filesystem panel that rescaled itself to the data's
-          // own extent would redraw the shape the reader just clicked.
-          min={min}
-          fmt={fmt}
-          // A panel given neither a floor nor a ceiling derives BOTH from its
-          // own data (see `floor` above), and the dialog has to do the same or
-          // it redraws the shape the reader just clicked. Uptime is the case
-          // that shows it: a window from 39d 4h to 40d 3h is a rising diagonal
-          // in the panel and, against an assumed zero floor, a flat line
-          // pinned to the top of the dialog -- the enlarged view saying LESS
-          // than the 260px chart it was opened from.
+          max={effectiveMax}
+          y={yTicks}
+          x={xTicks}
+          format={tickText}
+          grid={axis}
+          spine={axis}
+          labels={axis}
+          widestYLabel={widest}
+          // A stack is scaled from ZERO -- stackBands() has no min at all,
+          // it divides a running total by `max` -- so the reference rule has
+          // to be placed against the same floor. Without this, Overlay fell
+          // back to the data's own derived minimum: the dashed mem_total rule
+          // landed at the wrong height and the gap above the stack, which is
+          // the whole reading ("how much memory is free"), misstated it.
           //
-          // Only when nothing at all was pinned: a named max, a stack, a
-          // mirror or a reference rule each make the scale a decision rather
-          // than a derivation, and autoScale would throw it away.
-          //
-          autoScale={
-            !stacked &&
-            !mirrored &&
-            min === undefined &&
-            max === undefined &&
-            reference === undefined
-          }
-          // The same condition as autoScale above, and now literally the
-          // same expression: a fill is honest exactly where the floor is the
-          // data's own. See `filled` above for why the series count dropped
-          // out of it.
+          // Scoped to the stacked case rather than passed unconditionally:
+          // effectiveMin also feeds linePath() for the non-stacked panels,
+          // where auto-scaling off the data's floor is deliberate -- a
+          // temperature series between 44 and 47 degrees must not be drawn
+          // as a flat line pinned to the bottom of a 0-47 box.
           filled={filled}
+          min={stacked ? 0 : min}
+          width={plotWidth}
+          height={height}
+          highlight={highlight}
           stacked={stacked}
-          // The rule is unlabelled in both views: the enlarged view's y axis
-          // already names it at the height it sits, and the small panel names
-          // it in its header rather than inside the plot.
+          legend={legend}
           reference={reference}
           mirrored={mirrored}
-          tickBase={tickBase}
-          hideAxis={hideAxis}
-          window={answered}
-          range={range}
-          ranges={ranges}
-          fetchSeries={fetchSeries}
-          // The same events the panel marks, on the dialog's own window;
-          // the enlarged view drew none before.
-          events={events}
-          fetchEvents={fetchEvents}
-        >
-          <Overlay
-            series={series}
-            max={effectiveMax}
-            y={yTicks}
-            x={xTicks}
-            format={tickText}
-            grid={axis}
-            spine={axis}
-            labels={axis}
-            widestYLabel={widest}
-            // A stack is scaled from ZERO -- stackBands() has no min at all,
-            // it divides a running total by `max` -- so the reference rule has
-            // to be placed against the same floor. Without this, Overlay fell
-            // back to the data's own derived minimum: the dashed mem_total rule
-            // landed at the wrong height and the gap above the stack, which is
-            // the whole reading ("how much memory is free"), misstated it. The
-            // enlarged view has always passed min={0} and was already right,
-            // so the small panel and the chart it opened disagreed.
-            //
-            // Scoped to the stacked case rather than passed unconditionally:
-            // effectiveMin also feeds linePath() for the non-stacked panels,
-            // where auto-scaling off the data's floor is deliberate -- a
-            // temperature series between 44 and 47 degrees must not be drawn
-            // as a flat line pinned to the bottom of a 0-47 box.
-            filled={filled}
-            min={stacked ? 0 : min}
-            width={plotWidth}
-            height={height}
-            highlight={highlight}
-            stacked={stacked}
-            legend={legend}
-            reference={reference}
-            mirrored={mirrored}
-            label={`${title} over time`}
-            cursor={cursor}
-            onCursorChange={onCursorChange}
-            markers={markers}
-          />
-        </Enlargeable>
+          label={`${title} over time`}
+          cursor={cursor}
+          onCursorChange={onCursorChange}
+          markers={markers}
+        />
         {hovered && cursor !== null && at !== null && answered !== null && (
           <Readout
             series={series}
@@ -633,9 +535,3 @@ export function ChartPanel({
     </section>
   );
 }
-
-// runningTotalMax lived here and is gone: it was the stacked half of an
-// auto-ceiling this file computed for itself, and peak() in ChartDetail is
-// the same walk with the peak envelope accounted for. Two copies of one rule
-// is how the panel came to scale against its mean while the chart it opens
-// into scaled against its band.

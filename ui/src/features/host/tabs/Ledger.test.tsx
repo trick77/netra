@@ -1,10 +1,31 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { MetricsResponse } from "../../../lib/api";
 import { ABSENT } from "../../../lib/format";
+import { Chart } from "../../../ui/charts/Chart";
 import { specForSlug, type PanelGroup } from "../chartSpecs";
 import { Ledger } from "./Ledger";
+
+vi.mock("../../../ui/charts/Chart", async (original) => {
+  const actual = await original<typeof import("../../../ui/charts/Chart")>();
+  return { ...actual, Chart: vi.fn(actual.Chart) };
+});
+
+/** What the chart of this name was last drawn from. */
+function drawn(label: string) {
+  const { series, mark, min, max } = vi
+    .mocked(Chart)
+    .mock.calls.map(([props]) => props)
+    .filter((props) => props.label === label)
+    .at(-1)!;
+  return {
+    series: series.map(({ color, values }) => ({ color, values })),
+    mark,
+    min,
+    max,
+  };
+}
 
 const t = (i: number) => Date.parse(`2026-08-10T00:0${i}:00Z`);
 const host = (columns: string[], rows: (number | null)[][]): MetricsResponse =>
@@ -53,12 +74,46 @@ describe("Ledger", () => {
       "300 /s",
       expect.any(String),
     ]);
-    // The trend opens into the full chart
-    expect(
-      within(row).getByRole("button", {
-        name: /Context switches/,
-      }),
-    ).toBeInTheDocument();
+  });
+
+  // One series of a spec that has three: the row's own, drawn as the trend
+  // that was clicked draws it.
+  it("expands a trend under its row, and redraws it with the next answer", async () => {
+    const table = (faults: number[]) => (
+      <Ledger
+        groups={[group("Memory pressure", "memory-pressure")]}
+        sources={{
+          host: host(
+            ["pgmajfault_per_s", "pswpin_per_s", "pswpout_per_s"],
+            faults.map((v) => [v, 500, 900]),
+          ),
+        }}
+      />
+    );
+    const { rerender } = render(table([40, 42, 41]));
+    const button = screen.getByRole("button", { name: "Expand major faults" });
+    await userEvent.click(button);
+
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    const opened = rowOf("swap in").previousElementSibling!;
+    expect(opened).toHaveClass("xp-row");
+    expect(opened).toContainElement(
+      screen.getByRole("group", { name: "major faults" }),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const figure = drawn("major faults");
+    expect(figure).toEqual(drawn("major faults over time"));
+    expect(figure).toMatchObject({ mark: "area", min: 40, max: 42 });
+    expect(figure.series).toHaveLength(1);
+    expect(figure.series[0]!.color).toBe("var(--ink-2)");
+
+    rerender(table([10, 80, 20]));
+    expect(drawn("major faults")).toEqual(drawn("major faults over time"));
+    expect(drawn("major faults")).toMatchObject({ min: 10, max: 80 });
+
+    await userEvent.click(button);
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    expect(document.querySelector(".xp-row")).toBeNull();
   });
 
   it("names a spec's series by their own names under a group of its title", () => {
