@@ -16,6 +16,8 @@ import {
 } from "../../../lib/metrics";
 import { Badge } from "../../../ui/Badge";
 import { Table, type Column } from "../../../ui/Table";
+import { Expandable } from "../../../ui/charts/Expandable";
+import { derived } from "../../../ui/charts/scale";
 import { Sparkline } from "../../../ui/charts/Sparkline";
 import { AgentGraphs, type GraphsProps } from "./Graphs";
 import { Panel } from "./Panel";
@@ -122,7 +124,13 @@ const ms = (v: number | null) =>
     ? ABSENT
     : `${v < 10 ? Math.round(v * 10) / 10 : Math.round(v)} ms`;
 
-const COLUMNS: Column<CollectorRow>[] = [
+const INK = "var(--ink-2)";
+
+/** The Collectors table's columns; the window is the one the durations were
+ * answered for. */
+const collectorColumns = (
+  answered: MetricsResponse["window"] | null,
+): Column<CollectorRow>[] => [
   {
     key: "name",
     header: "Collector",
@@ -188,16 +196,30 @@ const COLUMNS: Column<CollectorRow>[] = [
   {
     key: "trend",
     header: "Trend",
-    cell: (row) =>
-      row.trend.length === 0 ? null : (
-        <Sparkline
-          values={row.trend}
-          width={140}
-          height={24}
-          color="var(--ink-2)"
-          label={`${row.name} duration over time`}
-        />
-      ),
+    cell: (row) => {
+      if (row.trend.length === 0) return null;
+      const title = `${row.name} duration`;
+      const series = [{ name: title, color: INK, values: row.trend }];
+      return (
+        <Expandable
+          title={title}
+          series={series}
+          // The sparkline's own extent: it is free-scaled.
+          {...derived(series)}
+          filled
+          fmt={ms}
+          window={answered}
+        >
+          <Sparkline
+            values={row.trend}
+            width={140}
+            height={24}
+            color={INK}
+            label={`${title} over time`}
+          />
+        </Expandable>
+      );
+    },
   },
 ];
 
@@ -219,7 +241,7 @@ export function AgentTab({ host, sources }: AgentTabProps) {
           </p>
         ) : (
           <Table
-            columns={COLUMNS}
+            columns={collectorColumns(sources.collector?.window ?? null)}
             rows={rows}
             rowKey={(row) => row.name}
             // The ones in trouble first: a collector failing now, then one
