@@ -6,6 +6,8 @@
 // admin token, and the cookie already rides same-origin requests. Nothing
 // here ever stores or sends a bearer token from browser JavaScript.
 
+import { noteServerDate } from "./clock";
+
 /**
  * ApiError carries the HTTP status as a field so a 401 is distinguishable
  * from a 500 by type, not by parsing a message. A later task routes 401 to
@@ -537,6 +539,8 @@ async function request<T>(
         : { Accept: "application/json", "Content-Type": "application/json" },
     body: init?.body === undefined ? undefined : JSON.stringify(init.body),
   });
+  // Before the status check: an error response tells the hub's time too.
+  noteServerDate(res.headers.get("Date"));
   if (!res.ok) {
     let message = res.statusText;
     try {

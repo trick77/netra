@@ -1,6 +1,15 @@
-import { describe, expect, it } from "vitest";
-import { currentFilesystems, hostStatus, isLagging, isReporting } from "./host";
+import { afterEach, describe, expect, it } from "vitest";
+import { noteServerDate, resetClockForTest } from "./clock";
+import {
+  currentFilesystems,
+  heardAgoMs,
+  hostStatus,
+  isLagging,
+  isReporting,
+} from "./host";
 import type { Filesystem } from "./api";
+
+afterEach(resetClockForTest);
 
 const now = new Date("2026-08-11T12:00:00Z");
 const ago = (seconds: number) =>
@@ -91,6 +100,40 @@ describe("isLagging", () => {
       false,
     );
     expect(isLagging({ last_seen: null }, now)).toBe(true);
+  });
+});
+
+// `now` and ago() are the hub's time here; the browser runs `skewMs` off it.
+describe.each([
+  ["fast", 600_000],
+  ["slow", -600_000],
+])("with a browser clock ten minutes %s", (_name, skewMs) => {
+  const browser = (hubMs: number) => new Date(hubMs + skewMs);
+  const learnOffset = (hubMs: number) =>
+    noteServerDate(new Date(hubMs).toUTCString(), hubMs + skewMs);
+
+  it("judges a host by the hub's clock", () => {
+    learnOffset(now.getTime());
+    const browserNow = browser(now.getTime());
+    const fresh = { last_seen: ago(10), received_at: ago(10) };
+    const gone = { last_seen: ago(181), received_at: ago(181) };
+
+    expect(hostStatus(fresh, browserNow).label).toBe("online");
+    expect(isReporting(fresh, browserNow)).toBe(true);
+    expect(heardAgoMs(fresh, browserNow)).toBe(10_000);
+    expect(isLagging(fresh, browserNow)).toBe(false);
+    expect(hostStatus(gone, browserNow).label).toBe("offline");
+  });
+
+  // The hub has been unreachable since the last good poll, so the pages keep
+  // judging by that poll's time: the host was online when last heard about.
+  it("keeps the last poll's verdict for a now taken at that poll", () => {
+    const polledAt = now.getTime() - 4 * 60_000;
+    learnOffset(polledAt);
+    const host = { last_seen: ago(250), received_at: ago(250) };
+
+    expect(hostStatus(host, browser(polledAt)).label).toBe("online");
+    expect(hostStatus(host, browser(now.getTime())).label).toBe("offline");
   });
 });
 

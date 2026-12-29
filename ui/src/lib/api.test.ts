@@ -11,20 +11,29 @@ import {
   setHostIntermittent,
   ApiError,
 } from "./api";
+import { clockOffsetMs, resetClockForTest } from "./clock";
 
-function mockFetch(status: number, body: unknown) {
+function mockFetch(
+  status: number,
+  body: unknown,
+  headers: Record<string, string> = {},
+) {
   return vi.stubGlobal(
     "fetch",
     vi.fn(
       async () =>
         new Response(JSON.stringify(body), {
           status,
-          headers: { "content-type": "application/json" },
+          headers: { "content-type": "application/json", ...headers },
         }),
     ),
   );
 }
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  resetClockForTest();
+});
 
 describe("api", () => {
   it("sends credentials so the session cookie reaches RequireAdmin", async () => {
@@ -40,6 +49,16 @@ describe("api", () => {
     mockFetch(401, { error: "unauthorized" });
     await expect(getHosts()).rejects.toMatchObject({ status: 401 });
     await expect(getHosts()).rejects.toBeInstanceOf(ApiError);
+  });
+
+  it.each([200, 500])("learns the hub's clock from a %i", async (status) => {
+    const hubMs = Date.UTC(2026, 7, 11, 12);
+    vi.spyOn(Date, "now").mockReturnValue(hubMs + 600_000);
+    mockFetch(status, [], { Date: new Date(hubMs).toUTCString() });
+
+    await getHosts().catch(() => undefined);
+
+    expect(clockOffsetMs()).toBe(-600_000);
   });
 
   // The from/to values here are RFC 3339 and unix milliseconds because those
@@ -159,6 +178,7 @@ describe("api", () => {
     (globalThis.fetch as unknown as Mock) = vi.fn().mockResolvedValue({
       ok: true,
       status: 204,
+      headers: new Headers(),
       json: () =>
         Promise.reject(new SyntaxError("Unexpected end of JSON input")),
     });
