@@ -116,9 +116,11 @@ export function ExpandRow({
 }
 
 /** What keeps its own press inside a pressable area. A tabindex of -1 only
- * lets a figure take the focus, and makes it no control. */
+ * lets a figure take the focus, and makes it no control. A form or a message
+ * keeps the presses beside its controls too: a near miss would take away what
+ * is being filled in or read. */
 const INTERACTIVE =
-  'a, button, input, select, textarea, label, summary, [role=button], [role=tooltip], [tabindex]:not([tabindex="-1"]), [contenteditable]';
+  'a, button, input, select, textarea, label, summary, form, dialog, [role=button], [role=tooltip], [role=dialog], [role=alert], [popover], [tabindex]:not([tabindex="-1"]), [contenteditable]';
 
 /** Whether a click landed on this area's own ground: on no control in it, and
  * not as the end of a text selection. */
