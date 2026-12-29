@@ -78,10 +78,11 @@ func Catalogue() []KindInfo {
 		// drive has substituted for damage, which is worth acting on and is not
 		// the same as failing.
 		{Kind: KindDrive, Label: "Drive errors", Severity: SeverityCritical},
+		{Kind: KindArray, Label: "Array degraded", Severity: SeverityCritical},
 		{Kind: KindStuckTasks, Label: "Stuck tasks", Severity: SeverityWarning},
 
 		// The deviation kinds, last and grouped, because they answer a
-		// different question from the six above: those say something IS
+		// different question from the ones above: those say something IS
 		// wrong, these say something is unlike itself. A reader scanning the
 		// filter should hit the definite ones first.
 		//

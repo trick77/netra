@@ -143,6 +143,8 @@ func detailNote(kind, severity string, d map[string]any) string {
 		if t, ok := d["text"].(string); ok {
 			return truncate(t, 200)
 		}
+	case conditions.KindArray:
+		return arrayNote(d)
 	case conditions.KindStuckTasks:
 		// "since" follows on the same line, so how long is not repeated here.
 		n, ok := number(d["count"])
@@ -190,6 +192,32 @@ func detailNote(kind, severity string, d map[string]any) string {
 		return note
 	}
 	return ""
+}
+
+// arrayNote is a degraded array's missing members and whether they are coming
+// back: "1 of 4 members missing, rebuilding 37%". arraySentence in
+// ui/src/features/fleet/conditions.ts says it in the same words.
+func arrayNote(d map[string]any) string {
+	missing, ok := number(d["degraded"])
+	if !ok {
+		return ""
+	}
+	note := fmt.Sprintf("%.0f members missing", missing)
+	if disks, ok := number(d["raid_disks"]); ok && disks > 0 {
+		note = fmt.Sprintf("%.0f of %.0f members missing", missing, disks)
+	}
+	action, _ := d["sync_action"].(string)
+	if !conditions.ArrayRebuilding(action) {
+		return note + ", not rebuilding"
+	}
+	note += ", rebuilding"
+	done, okDone := number(d["sync_done"])
+	total, okTotal := number(d["sync_total"])
+	if okDone && okTotal && total > 0 {
+		// Rounded down: 100% would say a running rebuild is over.
+		note += fmt.Sprintf(" %.0f%%", math.Floor(done/total*100))
+	}
+	return note
 }
 
 // busyNote is a CPU temperature judged under load (conditions.BusyThresholds):

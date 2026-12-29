@@ -35,7 +35,7 @@ import type { HostTab } from "../host/HostPage";
 import type { MuteTarget } from "../host/mutes";
 import { bytes, percent, relative } from "../../lib/format";
 import { hostStatus } from "../../lib/host";
-import { mdSyncNote } from "../events/message";
+import { mdRebuilding, mdSyncNote } from "../events/message";
 
 /**
  * Every kind of thing netra says about a host.
@@ -653,6 +653,33 @@ export function driveSentence(device: string, text: string): string {
 }
 
 /**
+ * "md0: 1 of 4 members missing, rebuilding 37%", in the words the notifier
+ * uses (arrayNote in internal/hub/notify/render.go). null when the detail lost
+ * its count.
+ */
+export function arraySentence(row: ConditionRow): string | null {
+  const detail = fields(row);
+  const missing = num(detail.degraded);
+  if (missing === null) return null;
+  const disks = num(detail.raid_disks) ?? 0;
+  const members =
+    disks > 0
+      ? `${missing} of ${disks} members missing`
+      : `${missing} members missing`;
+  if (!mdRebuilding(str(detail.sync_action) ?? "")) {
+    return `${row.subject}: ${members}, not rebuilding`;
+  }
+  const done = num(detail.sync_done);
+  const total = num(detail.sync_total);
+  // Rounded down: 100% would say a running rebuild is over.
+  const progress =
+    done === null || total === null || total <= 0
+      ? ""
+      : ` ${Math.floor((done / total) * 100)}%`;
+  return `${row.subject}: ${members}, rebuilding${progress}`;
+}
+
+/**
  * "— not measured since 4 h ago", appended to a stale subject's sentence.
  *
  * Said rather than hidden. The old page dropped a mount whose reading was
@@ -846,6 +873,23 @@ export function hostConditions(
     });
   }
 
+  const arrays = byKind.get("array");
+  if (arrays !== undefined && arrays.length > 0) {
+    const worst = worstRow(arrays);
+    const more = arrays.length - 1;
+    out.push({
+      ...common(worst),
+      what:
+        (arraySentence(worst) ??
+          `${worst.subject}: ${kindLabel(catalogue, "array")}`) +
+        (more > 0 ? ` (+${more} more)` : "") +
+        staleNote(worst, now),
+      evidence: null,
+      // The Storage tab lists the arrays with their members and sync progress.
+      tab: "storage",
+    });
+  }
+
   const stuck = of("stuck-tasks");
   if (stuck !== undefined) {
     out.push({
@@ -930,6 +974,7 @@ export function hostConditions(
     "failed-units",
     "disk",
     "drive",
+    "array",
     "stuck-tasks",
     "temperature",
     "processes",

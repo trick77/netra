@@ -108,7 +108,8 @@ func (s *Store) MarkNotified(ctx context.Context, items []notify.Condition, now 
 }
 
 // CriticalEventsSince returns the critical events newer than since, condition
-// transitions excluded. See notify.Store.
+// transitions excluded. So is mdraid: the array condition announces a degraded
+// array, and its event would say the same thing twice. See notify.Store.
 func (s *Store) CriticalEventsSince(ctx context.Context, now, since time.Time) ([]notify.Event, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT e.id, e.host_id, coalesce(h.hostname, 'host ' || h.id), e.ts, e.type,
@@ -119,7 +120,7 @@ func (s *Store) CriticalEventsSince(ctx context.Context, now, since time.Time) (
 		 WHERE e.severity = 'critical'
 		   AND e.ts > $2
 		   AND e.detail->>'transition' IS NULL
-		   AND e.type <> $3
+		   AND e.type NOT IN ($3, 'mdraid')
 		 ORDER BY e.ts, e.id`, now, since, notify.EventType)
 	if err != nil {
 		return nil, fmt.Errorf("query critical events: %w", err)

@@ -688,6 +688,19 @@ describe("condition transitions", () => {
     ).toBe("Filesystem nearly full — backup no longer reported after 30 m");
   });
 
+  // Apart from the mdraid event of the same array, which says what md did.
+  it("names a degraded array, and a rebuild that failed as a worsening", () => {
+    expect(messageOf(cond("array", "md0", { transition: "opened" }))).toBe(
+      "Array degraded — md0",
+    );
+    expect(
+      messageOf(
+        cond("array", "md0", { transition: "escalated", from: "warning" }),
+      ),
+    ).toBe("Array degraded — md0 worsened from warning");
+    expect(CONDITION_EVENT_TYPES).toContain("array");
+  });
+
   it("renders every kind it claims to know", () => {
     for (const type of CONDITION_EVENT_TYPES) {
       const sentence = messageOf(cond(type, "x", { transition: "opened" }));

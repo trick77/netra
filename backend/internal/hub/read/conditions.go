@@ -36,6 +36,7 @@ func (s *Service) Conditions(ctx context.Context, _ time.Time) (ConditionsRespon
 		       CASE c.kind
 		         WHEN 'disk'  THEN fc.ts
 		         WHEN 'drive' THEN d.last_seen
+		         WHEN 'array' THEN md.ts
 		         -- From the condition's OWN detail, not from a join. The
 		         -- reading's timestamp is refreshed on every pass that finds
 		         -- the subject still bad, and frozen on a pass that could not
@@ -56,6 +57,8 @@ func (s *Service) Conditions(ctx context.Context, _ time.Time) (ConditionsRespon
 		         ON fc.host_id = f.host_id AND fc.fs_id = f.id
 		  LEFT JOIN devices d
 		         ON c.kind = 'drive' AND d.host_id = c.host_id AND d.device = c.subject
+		  LEFT JOIN md_arrays md
+		         ON c.kind = 'array' AND md.host_id = c.host_id AND md.name = c.subject
 		  LEFT JOIN stuck_tasks st
 		         ON c.kind = 'stuck-tasks' AND st.host_id = c.host_id
 		 WHERE c.resolved_ts IS NULL
@@ -187,7 +190,7 @@ func subjectIsStale(kind string, measured, lastSeen *time.Time) bool {
 		return false
 	}
 	switch kind {
-	case conditions.KindDisk, conditions.KindStuckTasks:
+	case conditions.KindDisk, conditions.KindArray, conditions.KindStuckTasks:
 		return lastSeen.Sub(*measured) > conditions.StaleAfter
 	case conditions.KindDrive:
 		return lastSeen.Sub(*measured) > conditions.DriveStaleAfter

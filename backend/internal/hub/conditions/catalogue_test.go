@@ -19,6 +19,7 @@ func TestCatalogueNamesEveryKind(t *testing.T) {
 		conditions.KindFailedUnits: false,
 		conditions.KindDisk:        false,
 		conditions.KindDrive:       false,
+		conditions.KindArray:       false,
 		conditions.KindStuckTasks:  false,
 		conditions.KindTemperature: false,
 		conditions.KindProcesses:   false,

@@ -55,6 +55,7 @@ export const CONDITION_EVENT_TYPES = [
   "disk",
   "failed-units",
   "drive",
+  "array",
   "stuck-tasks",
   // The deviation kinds. `temperature` is a condition and is not the kernel's
   // `thermal` a few lines up, which is an occurrence: the kernel says it
@@ -327,10 +328,15 @@ function mdraidCondition(f: Record<string, unknown>): { word: string } {
   // the repair verbs mean the array is actively rebuilding onto a spare, which
   // is bad but self-healing; idle with members missing means nothing is being
   // done about it, and that is the one to wake someone for.
-  const sync = text(f, "sync_action");
-  const rebuilding =
-    sync === "recover" || sync === "resync" || sync === "repair";
-  return { word: rebuilding ? "rebuilding" : "degraded" };
+  return {
+    word: mdRebuilding(text(f, "sync_action")) ? "rebuilding" : "degraded",
+  };
+}
+
+/** Whether md is putting a missing member back. Mirrors rebuildActions in
+ * internal/hub/conditions/array.go, which rates the array condition by it. */
+export function mdRebuilding(syncAction: string): boolean {
+  return ["recover", "resync", "repair"].includes(syncAction);
 }
 
 function mdraidMessage(name: string, f: Record<string, unknown>): string {
@@ -704,6 +710,7 @@ export const CONDITION_LABELS: Record<string, string> = {
   disk: "Filesystem nearly full",
   "failed-units": "Failed units",
   drive: "Drive errors",
+  array: "Array degraded",
   "stuck-tasks": "Stuck tasks",
   temperature: "Temperature above normal",
   processes: "Process count above normal",
@@ -807,6 +814,7 @@ export function messageOf(event: Event): string {
     case "disk":
     case "failed-units":
     case "drive":
+    case "array":
     case "stuck-tasks":
     case "temperature":
     case "processes":

@@ -57,7 +57,7 @@ const gib = int64(1024) * 1024 * 1024
 // not fail the scan, and its kinds must not count as evaluated.
 func TestIntegrationFailedScanStepsAreLoggedNotEvaluated(t *testing.T) {
 	ctx, s := condCtx(t, store.Serial)
-	for _, table := range []string{"filesystems", "systemd_units", "host_samples", "devices", "stuck_tasks", "sensors"} {
+	for _, table := range []string{"filesystems", "systemd_units", "host_samples", "devices", "md_arrays", "stuck_tasks", "sensors"} {
 		if _, err := s.Pool().Exec(ctx, "ALTER TABLE "+table+" RENAME TO "+table+"_gone"); err != nil {
 			t.Fatalf("rename %s: %v", table, err)
 		}
@@ -73,13 +73,13 @@ func TestIntegrationFailedScanStepsAreLoggedNotEvaluated(t *testing.T) {
 	}
 	for _, kind := range []string{
 		conditions.KindDisk, conditions.KindFailedUnits, conditions.KindSporadic, conditions.KindDrive,
-		conditions.KindStuckTasks, conditions.KindTemperature, conditions.KindProcesses, conditions.KindLoad,
+		conditions.KindArray, conditions.KindStuckTasks, conditions.KindTemperature, conditions.KindProcesses, conditions.KindLoad,
 	} {
 		if scan.Evaluated[kind] {
 			t.Errorf("%v counts as evaluated after its scan failed", kind)
 		}
 	}
-	for _, step := range []string{"filesystems", "units", "reporting", "drives", "stuck tasks", "sensors", "host gauges"} {
+	for _, step := range []string{"filesystems", "units", "reporting", "drives", "arrays", "stuck tasks", "sensors", "host gauges"} {
 		if !strings.Contains(buf.String(), `"area":"condition scan","step":"`+step+`"`) {
 			t.Errorf("no log line for step %q in:\n%s", step, buf.String())
 		}
@@ -661,6 +661,109 @@ func TestIntegrationScanJudgesOnlyCurrentReadingsOfNamedDrives(t *testing.T) {
 	for k := range scan.Bad {
 		if k.HostID == host && k.Kind == conditions.KindDrive {
 			t.Errorf("flagged %+v, want nothing", k)
+		}
+	}
+}
+
+func seedArray(ctx context.Context, t *testing.T, s *store.Store, host int32,
+	name string, at time.Time, degraded int, syncAction string, done, total *int64) {
+	t.Helper()
+	if _, err := s.Pool().Exec(ctx, `
+		INSERT INTO md_arrays (host_id, name, ts, level, raid_disks, degraded,
+		                       state, sync_action, sync_done, sync_total)
+		VALUES ($1, $2, $3, 'raid5', 4, $4, 'clean', $5, $6, $7)`,
+		host, name, at, degraded, syncAction, done, total); err != nil {
+		t.Fatalf("md_arrays: %v", err)
+	}
+}
+
+func arrayKey(host int32, name string) conditions.Key {
+	return conditions.Key{HostID: host, Kind: conditions.KindArray, Subject: name}
+}
+
+// array: one subject per md array, critical unless a rebuild is under way.
+// Every row says array_state "clean", as the kernel does for a degraded one.
+func TestIntegrationScanFindsADegradedArray(t *testing.T) {
+	ctx, s := condCtx(t)
+	host := newHost(ctx, t, s, "cond-array")
+	now := time.Now().UTC().Truncate(time.Second)
+	seedHostCurrent(ctx, t, s, host, now)
+
+	done, total := int64(37), int64(100)
+	seedArray(ctx, t, s, host, "md0", now, 1, "idle", nil, nil)
+	seedArray(ctx, t, s, host, "md1", now, 1, "recover", &done, &total)
+	seedArray(ctx, t, s, host, "md2", now, 0, "idle", nil, nil)
+
+	scan, err := s.ScanConditions(ctx, now, nil, hubUp)
+	if err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+	if !scan.Evaluated[conditions.KindArray] {
+		t.Fatal("the array kind was not evaluated; its query failed")
+	}
+
+	idle, flagged := scan.Bad[arrayKey(host, "md0")]
+	if !flagged {
+		t.Fatalf("a degraded array was not flagged: %+v", scan.Bad)
+	}
+	if idle.Severity != conditions.SeverityCritical {
+		t.Errorf("severity = %q, want critical with nothing rebuilding it", idle.Severity)
+	}
+	if idle.Detail["degraded"] != 1 || idle.Detail["raid_disks"] != 4 ||
+		idle.Detail["level"] != "raid5" || idle.Detail["sync_action"] != "idle" {
+		t.Errorf("detail = %+v", idle.Detail)
+	}
+	if _, there := idle.Detail["sync_done"]; there {
+		t.Errorf("sync_done = %v on an array with no sync", idle.Detail["sync_done"])
+	}
+
+	rebuilding, flagged := scan.Bad[arrayKey(host, "md1")]
+	if !flagged {
+		t.Fatalf("a rebuilding array was not flagged: %+v", scan.Bad)
+	}
+	if rebuilding.Severity != conditions.SeverityWarning {
+		t.Errorf("severity = %q, want warning while it rebuilds", rebuilding.Severity)
+	}
+	if rebuilding.Detail["sync_done"] != done || rebuilding.Detail["sync_total"] != total {
+		t.Errorf("progress = %v of %v, want %d of %d",
+			rebuilding.Detail["sync_done"], rebuilding.Detail["sync_total"], done, total)
+	}
+
+	whole := arrayKey(host, "md2")
+	if !scan.Seen[whole] {
+		t.Error("the healthy array was not judged")
+	}
+	if _, flagged := scan.Bad[whole]; flagged {
+		t.Error("an array with every member was flagged")
+	}
+}
+
+// A row the host stopped refreshing says nothing about the array: it must
+// neither open a condition nor clear one.
+func TestIntegrationScanLeavesAStaleArrayUnjudged(t *testing.T) {
+	ctx, s := condCtx(t)
+	host := newHost(ctx, t, s, "cond-array-stale")
+	now := time.Now().UTC().Truncate(time.Second)
+	seedHostCurrent(ctx, t, s, host, now)
+
+	old := now.Add(-conditions.StaleAfter - time.Second)
+	seedArray(ctx, t, s, host, "md0", old, 1, "idle", nil, nil)
+	seedArray(ctx, t, s, host, "md1", old, 0, "idle", nil, nil)
+
+	scan, err := s.ScanConditions(ctx, now, nil, hubUp)
+	if err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+	for _, name := range []string{"md0", "md1"} {
+		k := arrayKey(host, name)
+		if !scan.Unjudged[k] {
+			t.Errorf("%s: a stale array must be unjudged", name)
+		}
+		if scan.Seen[k] {
+			t.Errorf("%s: a stale array was marked seen; its condition could then clear", name)
+		}
+		if _, flagged := scan.Bad[k]; flagged {
+			t.Errorf("%s: a stale array was flagged", name)
 		}
 	}
 }

@@ -27,6 +27,8 @@ const (
 	KindDisk        = "disk"
 	KindFailedUnits = "failed-units"
 	KindDrive       = "drive"
+	// KindArray is an md array missing members, one subject per array.
+	KindArray = "array"
 	// KindStuckTasks is threads that have not run for minutes in
 	// uninterruptible sleep, as the agent's stucktasks collector tells them
 	// from busy ones.
