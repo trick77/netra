@@ -5,12 +5,14 @@ import { absolute } from "../../lib/format";
 import { CONDITION_LABELS, KERNEL_EVENT_TYPES } from "../events/message";
 
 /** The event types that can notify, so the ones a mute can name. The kernel
- * log's types plus the agent's hub-delivery events; mirrors
+ * log's types, the agent's hub-delivery events, and mdraid, which notifies
+ * for a host whose agent is too old for the array condition; mirrors
  * notify.EventTypes in internal/hub/notify/kinds.go, which rejects any
  * other kind. */
 export const MUTABLE_EVENT_TYPES: readonly string[] = [
   ...KERNEL_EVENT_TYPES,
   "hub",
+  "mdraid",
 ];
 
 /** One alert a mute can be set on: a condition kind or an event type, and
@@ -61,7 +63,11 @@ export function coveringMute(
     .filter(
       (m) =>
         m.host_id === hostId &&
-        (m.kind === "" || m.kind === target.kind) &&
+        (m.kind === "" ||
+          m.kind === target.kind ||
+          // Set to silence that array before the condition took over from the
+          // event.
+          (m.kind === "mdraid" && target.kind === "array")) &&
         (m.subject === null || m.subject === target.subject),
     )
     .sort((a, b) => rank(a) - rank(b))[0];

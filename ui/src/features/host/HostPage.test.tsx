@@ -715,6 +715,40 @@ describe("HostPage", () => {
 
       expect(await screen.findByText(/stopped refreshing/)).toBeInTheDocument();
       expect(within(header).getByText("online")).toBeInTheDocument();
+      expect(
+        screen.getByRole("img", { name: "CPU now 12 %" }),
+      ).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not call its containers' host offline either", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const seen = new Date().toISOString();
+      vi.mocked(api.getHost)
+        .mockResolvedValueOnce({ ...host, last_seen: seen })
+        .mockRejectedValue(new Error("network down"));
+      vi.mocked(api.getContainers).mockResolvedValue([
+        {
+          id: 1,
+          container_key: "shop/web",
+          name: "shop-web-1",
+          image: "nginx",
+          last_seen: seen,
+        } as unknown as api.Container,
+      ]);
+
+      render(<HostPage hostId={7} tab="containers" onTabChange={() => {}} />);
+      const stack = await screen.findByRole("rowheader", { name: /shop/ });
+      await act(async () => {
+        vi.advanceTimersByTime(10 * 60_000);
+      });
+
+      expect(await screen.findByText(/stopped refreshing/)).toBeInTheDocument();
+      expect(stack).toBeInTheDocument();
+      expect(screen.queryByText(/offline|not reporting/)).toBeNull();
     } finally {
       vi.useRealTimers();
     }

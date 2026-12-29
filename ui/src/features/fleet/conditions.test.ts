@@ -748,6 +748,17 @@ describe("array conditions", () => {
     expect(condition!.what).toBe("md0: 1 of 4 members missing, rebuilding");
   });
 
+  it.each(["resync", "repair", "idle"])(
+    "does not call a %s a rebuild",
+    (sync_action) => {
+      const detail = { ...rebuilding, sync_action };
+      const [condition] = hostConditions([array({ detail })], CATALOGUE, NOW);
+      expect(condition!.what).toBe(
+        "md0: 1 of 4 members missing, not rebuilding",
+      );
+    },
+  );
+
   it("names the worst array and counts the rest", () => {
     const conditions = hostConditions(
       [

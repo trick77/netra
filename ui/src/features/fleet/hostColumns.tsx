@@ -567,6 +567,10 @@ export interface ReadingProps {
   /** The moment to read the figure at (epoch ms), from a lane's cursor. Null
    * or absent is now. The trend keeps the colour of now either way. */
   at?: number | null;
+  /** The page's clock, for whether the host still reports. Absent is the
+   * running one; a page whose poll has failed passes the moment its data was
+   * last true, or the figures would vanish minutes into a hub outage. */
+  now?: Date;
 }
 
 const none = () => null;
@@ -602,6 +606,7 @@ export function CpuCell({
   fluid = false,
   current = false,
   at = null,
+  now,
 }: ReadingProps & {
   /** Print host_current's cpu_total rather than the series' last bucket.
    * The host Overview's range goes to 12mo, whose last bucket is yesterday's
@@ -615,7 +620,7 @@ export function CpuCell({
   // the order the column puts its rows in cannot disagree. cpu_total is
   // already percent of THIS host, so a 32-core box does not outrank a busy
   // 4-core one.
-  const busy = !isReporting(row)
+  const busy = !isReporting(row, now)
     ? null
     : current
       ? row.cpu_total
@@ -738,6 +743,7 @@ export function MemoryCell({
   layout = "cell",
   fluid = false,
   at = null,
+  now,
 }: ReadingProps) {
   if (row.mem_total === null) {
     // No known ceiling means no scale to draw the stack against. Drawing one
@@ -771,7 +777,7 @@ export function MemoryCell({
   // range, because the range picks the step and the step picks the storage
   // tier. Same isReporting guard, so a host that stopped talking prints
   // nothing rather than its last percentage.
-  const used = isReporting(row) ? row.mem_used : null;
+  const used = isReporting(row, now) ? row.mem_used : null;
   const fetchSeries = async (next: Range): Promise<DetailData> => {
     const host = await fetchHostFamily(row.id, "host", next);
     return { series: memoryBands(host), window: host.window };
@@ -871,8 +877,9 @@ export function TrafficCell({
   layout = "cell",
   fluid = false,
   at = null,
+  now,
 }: ReadingProps) {
-  const live = isReporting(row);
+  const live = isReporting(row, now);
   const rx =
     at !== null ? valueAt(row, row.rx, at) : live ? row.net_rx_bytes : null;
   const tx =
@@ -1308,7 +1315,8 @@ export function hostColumns(
   worst?: (row: HostRow) => "warning" | "critical" | null,
   /** See HostCell's own `sporadic`. */
   sporadic?: (row: HostRow) => boolean,
-  /** See HostCell's own `now` -- the clock `worst` was derived against. */
+  /** See HostCell's own `now` -- the clock `worst` was derived against, and
+   * the one the reading cells and their sort values judge "reporting" by. */
   now?: Date,
   /** The first column's header: which hosts these are, when the list is
    * split in two. */
@@ -1328,7 +1336,7 @@ export function hostColumns(
       key: "cpu",
       header: "CPU",
       width: READING_WIDTH,
-      cell: (row) => <CpuCell row={row} range={range} fluid />,
+      cell: (row) => <CpuCell row={row} range={range} fluid now={now} />,
       // Where the silhouette ends -- the figure the cell prints, read
       // through the same guard the cell reads it through, so a host whose
       // last sample is hours old sorts as unknown rather than as busy.
@@ -1338,13 +1346,13 @@ export function hostColumns(
       // cpu_total is percent of THIS host, so a 32-core box does not outrank
       // a busy 4-core one.
       sortValue: (row) =>
-        isReporting(row) ? lastReported(row.reporting) : null,
+        isReporting(row, now) ? lastReported(row.reporting) : null,
     },
     {
       key: "memory",
       header: "Memory",
       width: READING_WIDTH,
-      cell: (row) => <MemoryCell row={row} range={range} fluid />,
+      cell: (row) => <MemoryCell row={row} range={range} fluid now={now} />,
       // The FRACTION the cell prints, off the same gauge: mem_used over
       // mem_total. Ordering on the stack's own height ranked the fleet by how
       // little memory was FREE rather than by how much was in use, so a file
@@ -1355,7 +1363,7 @@ export function hostColumns(
       // means the cell draws nothing at all (see MemoryCell), so there is
       // nothing to order on.
       sortValue: (row) => {
-        if (row.mem_total === null || !isReporting(row)) return null;
+        if (row.mem_total === null || !isReporting(row, now)) return null;
         return row.mem_used === null ? null : row.mem_used / row.mem_total;
       },
     },
@@ -1391,7 +1399,7 @@ export function hostColumns(
       key: "traffic",
       header: "Traffic",
       width: TRAFFIC_WIDTH,
-      cell: (row) => <TrafficCell row={row} range={range} fluid />,
+      cell: (row) => <TrafficCell row={row} range={range} fluid now={now} />,
       // The two rates the cell PRINTS, added: the cell shows in and out as a
       // pair and the fleet question is which host is moving the most, not
       // which direction it moved it in. Read through the same isReporting
@@ -1400,7 +1408,7 @@ export function hostColumns(
       // beside them has already gone to a gap, and ordering the list by a
       // number the cell refuses to draw would put a silent host at the top.
       sortValue: (row) => {
-        if (!isReporting(row)) return null;
+        if (!isReporting(row, now)) return null;
         const rx = row.net_rx_bytes;
         const tx = row.net_tx_bytes;
         if (rx === null && tx === null) return null;

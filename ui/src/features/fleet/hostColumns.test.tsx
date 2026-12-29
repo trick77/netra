@@ -246,6 +246,38 @@ describe("hostColumns", () => {
       expect(traffic.sortValue!(row)).toBeNull();
     });
 
+    // A failed poll freezes the page's clock at the last good answer. A cell
+    // on the running clock would drop its figure three minutes later, beside
+    // a host the same row still calls online.
+    it("keeps figures and order on a clock frozen five minutes ago", () => {
+      const frozen = new Date(Date.now() - 5 * 60_000);
+      const row = makeRow({
+        last_seen: new Date(frozen.getTime() - 10_000).toISOString(),
+      });
+      const at = (now?: Date) => {
+        const cols = hostColumns("1h", undefined, undefined, now);
+        return ["cpu", "memory", "traffic"].map((key) => {
+          const col = cols.find((c) => c.key === key)!;
+          const { container, unmount } = render(<>{col.cell(row)}</>);
+          const figure =
+            container.querySelector(".treading-fig")?.textContent ?? "";
+          unmount();
+          return { figure, sort: col.sortValue!(row) };
+        });
+      };
+
+      const [cpu, memory, traffic] = at(frozen);
+      expect(cpu!.figure).toContain("11");
+      expect(memory!.figure).toContain("25");
+      expect(traffic!.figure).toContain("1.5");
+      expect([cpu!.sort, memory!.sort, traffic!.sort]).toEqual([
+        11, 0.25, 1.9e6,
+      ]);
+
+      // Live, the same host has gone quiet.
+      expect(at().map((c) => c.sort)).toEqual([null, null, null]);
+    });
+
     // The fluid trend starts after the figure: without the empty block a
     // silent host's chart began left of every other row's.
     it("holds the rates' block, empty, for a host that is not reporting", () => {

@@ -62,10 +62,13 @@ export function ReadingLanes({
   row,
   range,
   items = [],
+  now,
 }: {
   row: HostRow;
   range: Range;
   items?: readonly EventItem[];
+  /** The page's clock; see ReadingProps. */
+  now?: Date;
 }) {
   const id = useId();
   const shared = useSharedCursor();
@@ -124,7 +127,7 @@ export function ReadingLanes({
   const labelled = placeLabels(markers, width);
 
   const shownIndex = indexAt(at, window, buckets);
-  const lane = { row, range, layout: "lane" as const, at };
+  const lane = { row, range, layout: "lane" as const, at, now };
   return (
     <section
       className="lanes"

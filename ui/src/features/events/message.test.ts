@@ -151,13 +151,22 @@ describe("messageOf, mdraid events", () => {
     );
   });
 
-  it("calls it rebuilding once a repair is under way", () => {
+  it("calls it rebuilding once a recovery is under way", () => {
     expect(
       messageOf(
         event({ detail: { ...REAL_DEGRADED, sync_action: "recover" } }),
       ),
     ).toBe("md0 rebuilding — raid1, 1 of 2 devices");
   });
+
+  it.each(["resync", "repair", "reshape"])(
+    "calls a degraded array degraded through a %s, which restores no member",
+    (sync_action) => {
+      expect(
+        messageOf(event({ detail: { ...REAL_DEGRADED, sync_action } })),
+      ).toMatch(/^md0 degraded — /);
+    },
+  );
 
   // Without prev_sync_action -- a first sighting, or an agent before the
   // key -- the sync can only be said to be running.

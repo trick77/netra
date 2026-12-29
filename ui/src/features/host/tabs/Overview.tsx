@@ -695,7 +695,7 @@ export function Overview({
           })}
         </p>
       )}
-      <ReadingLanes row={row} range={at} items={items} />
+      <ReadingLanes row={row} range={at} items={items} now={now} />
 
       {/* Where the disks stand, the most common thing to go and fix, beside
           what happened and what this machine is. */}
