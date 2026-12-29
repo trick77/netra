@@ -1347,8 +1347,11 @@ td .fleet-host {
    every text link underlines and this one needs to say nothing. */
 /* Underlined on row hover rather than on the link itself: the whole row is
    the target a pointer is over, and underlining only under the cursor made
-   the name look like the one live thing in a row that is entirely live. */
-tbody tr:hover .host-cell-name {
+   the name look like the one live thing in a row that is entirely live. Not
+   in the fleet, whose other cells open the readings: there the underline
+   means the press goes to the host, so it is the link's own hover, which is
+   the name cell's (the ::after below). */
+.tablewrap:not(.hosttable) tbody tr:hover .host-cell-name {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
@@ -1402,6 +1405,37 @@ tbody tr:hover .host-cell-name {
    so it widens the column instead. */
 .fleet-host .host-cell-name {
   white-space: nowrap;
+}
+/* The hostname's link covers its whole cell: the table's first cell, and in a
+   card the head, out to the card's edges and down to the first reading. The
+   link itself must stay unpositioned, or the ::after would be cut to the
+   name; so its focus ring is around the name. */
+.hosttable td:has(> .fleet-host),
+.hcard-head {
+  position: relative;
+}
+.fleet-host .host-cell-name::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.hcard-head .host-cell-name::after {
+  inset: calc(-1 * var(--space-4)) calc(-1 * var(--space-4))
+    calc(-1 * var(--press-spread));
+}
+/* Above it, being later in the document: what has a press or a hover of its
+   own. */
+.fleet-host .offmark,
+.host-findings a,
+.hcard-head > .btn {
+  position: relative;
+}
+/* On the narrow layout the row holds the padding, not its cells. */
+@media (max-width: 900px) {
+  .hosttable .host-cell-name::after {
+    inset: calc(-1 * var(--space-3)) calc(-1 * var(--space-4))
+      calc(-1 * var(--press-spread));
+  }
 }
 
 /* ── A reading: figure, trend, what it is measured against ───────────

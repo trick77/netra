@@ -60,12 +60,13 @@ function makeRow(overrides: Partial<HostRow> = {}): HostRow {
   };
 }
 
-// The location under the hostname. The titled line only: the fixture's host is
-// long silent, so the cell also says when it was last seen.
+// The lines under the hostname are one class: the location, and on a silent
+// host, which the fixture's is, when it was last seen.
+const SEEN = /^(last seen|never reported)/;
 function siteLines(container: HTMLElement): string[] {
-  return [...container.querySelectorAll(".host-cell-site[title]")].map(
-    (el) => el.textContent ?? "",
-  );
+  return [...container.querySelectorAll(".host-cell-site")]
+    .map((el) => el.textContent ?? "")
+    .filter((text) => !SEEN.test(text));
 }
 
 describe("hostColumns", () => {
@@ -638,11 +639,42 @@ describe("hostColumns", () => {
       );
 
       expect(siteLines(container)).toEqual(["OVH · Roubaix, France"]);
-      // The column cuts a long one; the hover has the whole of it.
-      expect(container.querySelector(".host-cell-site")).toHaveAttribute(
-        "title",
-        "OVH · Roubaix, France",
+    });
+
+    // The link lies over the cell, so the hovers of what is under it are on
+    // the link: a location the column cut, and the moment behind an age.
+    it("carries the location and the last contact on the link's hover", () => {
+      const title = (row: HostRow) => {
+        const { container } = render(
+          <HostCell row={row} now={new Date("2026-08-10T14:00:00Z")} />,
+        );
+        return container
+          .querySelector("a.host-cell-name")!
+          .getAttribute("title");
+      };
+      const fresh = "2026-08-10T13:59:50Z";
+      const silent = "2026-08-10T11:46:00Z";
+      const location = "Roubaix, France";
+
+      expect(title(makeRow({ last_seen: fresh, location }))).toBe(location);
+      expect(title(makeRow({ last_seen: silent, location }))).toBe(
+        `${location}\nlast seen ${absolute(silent)}`,
       );
+      expect(title(makeRow({ last_seen: fresh }))).toBeNull();
+      expect(title(makeRow({ last_seen: null }))).toBeNull();
+    });
+
+    // One link to the host, named by it alone; the marks stand beside it.
+    it("links to the host once, with the marks outside the link", () => {
+      const row = makeRow({ intermittent: true });
+      render(<HostCell row={row} worst={() => "warning"} />);
+
+      const link = screen.getByRole("link");
+      expect(link).toHaveAccessibleName("web-01");
+      expect(link).toHaveAttribute("href", "/hosts/1/overview");
+      for (const mark of screen.getAllByRole("img")) {
+        expect(link).not.toContainElement(mark);
+      }
     });
 
     // The place exactly as the agent sent it. AGENT_LOCATION is free text an
@@ -1515,7 +1547,11 @@ describe("hostColumns", () => {
         (c) => c.header === "Host",
       )!;
       const { container } = render(<>{col.cell(row)}</>);
-      return container.querySelector(".host-cell-site:not([title])");
+      return (
+        [...container.querySelectorAll(".host-cell-site")].find((el) =>
+          SEEN.test(el.textContent ?? ""),
+        ) ?? null
+      );
     };
 
     it("prints an age against the page's clock, not the wall clock", () => {
