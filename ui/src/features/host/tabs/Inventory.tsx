@@ -57,6 +57,7 @@ import { Sparkline } from "../../../ui/charts/Sparkline";
 import { ChartPanel, type Band } from "../../../ui/charts/ChartPanel";
 import { Expandable } from "../../../ui/charts/Expandable";
 import { derived } from "../../../ui/charts/scale";
+import { LONE_SERIES } from "../chartSpecs";
 import {
   composeIdentity,
   containerColumns,
@@ -868,7 +869,7 @@ function DriveTempCell({
   }
 
   const series = [
-    { name: `${row.device} temperature`, color: "var(--s1)", values },
+    { name: `${row.device} temperature`, color: LONE_SERIES, values },
   ];
 
   return (
@@ -888,7 +889,7 @@ function DriveTempCell({
       >
         <Sparkline
           values={values}
-          color="var(--s1)"
+          color={LONE_SERIES}
           width={110}
           height={24}
           label={

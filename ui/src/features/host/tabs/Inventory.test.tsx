@@ -926,7 +926,7 @@ describe("Drives", () => {
     const figure = drawn("Temperature · sdc");
     expect(figure).toEqual(drawn(small.getAttribute("aria-label")!));
     expect(figure).toMatchObject({
-      series: [{ color: "var(--s1)" }],
+      series: [{ color: "var(--ink-2)" }],
       mark: "area",
       min: 28,
       max: 30,

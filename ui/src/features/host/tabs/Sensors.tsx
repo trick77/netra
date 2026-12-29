@@ -23,6 +23,7 @@ import {
 } from "../../../ui/charts/Expandable";
 import { derived } from "../../../ui/charts/scale";
 import { Sparkline } from "../../../ui/charts/Sparkline";
+import { LONE_SERIES } from "../chartSpecs";
 
 /**
  * The sensor family's series, narrowed to the kinds one card is about.
@@ -227,16 +228,17 @@ const SPREAD_KINDS = new Set(["temperature", "fan"]);
 function SensorTile({
   res,
   entry,
-  color,
   trend,
 }: {
   res: MetricsResponse | null;
   entry: DrawnSensor;
-  color: string;
   trend: string;
 }) {
   const { name, tile, kind, history, value } = entry;
-  const series = [{ name, color, values: history }];
+  // One line in ink whatever the kind, which the card's title names. Least of
+  // all a warm hue for temperature: those are the accent's and the statuses',
+  // and a CPU at a normal 46 degrees would be drawn as "look at this".
+  const series = [{ name, color: LONE_SERIES, values: history }];
   return (
     /* Free-scaled to its own extent, deliberately: these sit in one card but
        a CPU package and an NVMe drive do not share a sensible axis, and a
@@ -264,7 +266,7 @@ function SensorTile({
         values={history}
         width={64}
         height={16}
-        color={color}
+        color={LONE_SERIES}
         label={`${name} ${trend} trend`}
       />
     </Expandable>
@@ -366,13 +368,11 @@ function groupSummary(members: DrawnSensor[]): string {
 function SensorList({
   res,
   rows,
-  color,
   trend,
   empty,
 }: {
   res: MetricsResponse | null;
   rows: { series: MetricsSeries; index: number }[];
-  color: string;
   /** The word used in each sparkline's accessible label. */
   trend: string;
   empty: string;
@@ -405,7 +405,6 @@ function SensorList({
                   key={`${entry.name}-${at}`}
                   res={res}
                   entry={entry}
-                  color={color}
                   trend={trend}
                 />
               ))}
@@ -484,18 +483,9 @@ export function Sensors({ sensorMetrics }: SensorsProps) {
             title="Temperature"
             className={spanClass(temperatureSeries.length)}
           >
-            {/* Temperature is --s1, not the --s7 orange it used to be. Orange
-                was chosen because temperature reads as heat, and that is
-                exactly the problem: --s7 sits a few degrees from --accent and
-                the warm status hues, so a CPU at a perfectly normal 46 degrees
-                drew itself in the colour this app uses for "look at this". A
-                sensor list states a reading; it does not rank it. --s1 is the
-                single-series default (Sparkline), which is what each row here
-                is. */}
             <SensorList
               res={sensorMetrics}
               rows={temperatureSeries}
-              color="var(--s1)"
               trend="temperature"
               empty="No temperature readings in this window."
             />
@@ -510,7 +500,6 @@ export function Sensors({ sensorMetrics }: SensorsProps) {
             <SensorList
               res={sensorMetrics}
               rows={fanSeries}
-              color="var(--s3)"
               trend="speed"
               empty="No fan readings in this window."
             />
@@ -525,7 +514,6 @@ export function Sensors({ sensorMetrics }: SensorsProps) {
             <SensorList
               res={sensorMetrics}
               rows={powerSeries}
-              color="var(--s5)"
               trend="reading"
               empty="No power readings in this window."
             />

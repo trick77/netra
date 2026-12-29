@@ -83,9 +83,10 @@ const SERIES_VARS = [
  * A lone series with no judgement behind it -- a rate, a count, a duration --
  * draws in ink. A hue says "this is one of several" or "this is a state";
  * a single interrupts line is neither, and the walk's first blue made every
- * one-line panel look like the start of a legend.
+ * one-line panel look like the start of a legend. The host page's rows, cells
+ * and tiles that draw one line take it from here.
  */
-const LONE_SERIES = "var(--ink-2)";
+export const LONE_SERIES = "var(--ink-2)";
 
 /** A direction pair -- in and out, read and write -- in the fleet's two
  * traffic greys, light above the midline and dark below. Never green and

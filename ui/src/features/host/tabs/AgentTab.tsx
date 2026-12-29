@@ -19,6 +19,7 @@ import { Table, type Column } from "../../../ui/Table";
 import { Expandable } from "../../../ui/charts/Expandable";
 import { derived } from "../../../ui/charts/scale";
 import { Sparkline } from "../../../ui/charts/Sparkline";
+import { LONE_SERIES } from "../chartSpecs";
 import { AgentGraphs, type GraphsProps } from "./Graphs";
 import { Panel } from "./Panel";
 import { LOADING } from "./resolveSpec";
@@ -124,8 +125,6 @@ const ms = (v: number | null) =>
     ? ABSENT
     : `${v < 10 ? Math.round(v * 10) / 10 : Math.round(v)} ms`;
 
-const INK = "var(--ink-2)";
-
 /** The Collectors table's columns; the window is the one the durations were
  * answered for. */
 const collectorColumns = (
@@ -199,7 +198,7 @@ const collectorColumns = (
     cell: (row) => {
       if (row.trend.length === 0) return null;
       const title = `${row.name} duration`;
-      const series = [{ name: title, color: INK, values: row.trend }];
+      const series = [{ name: title, color: LONE_SERIES, values: row.trend }];
       return (
         <Expandable
           title={title}
@@ -214,7 +213,7 @@ const collectorColumns = (
             values={row.trend}
             width={140}
             height={24}
-            color={INK}
+            color={LONE_SERIES}
             label={`${title} over time`}
           />
         </Expandable>
