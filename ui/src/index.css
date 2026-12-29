@@ -3634,8 +3634,8 @@ svg.spark {
   color: var(--st-crit-text);
 }
 
-/* The host overview: four readings stacked over one time axis, then the
-   filesystems beside the events and the machine (ReadingLanes.tsx). */
+/* The host overview's lead: four readings stacked over one time axis
+   (ReadingLanes.tsx). */
 .lanes {
   --lane-head: 244px;
   position: relative;
@@ -3776,29 +3776,6 @@ svg.spark {
 .fsused.st-crit .fspct {
   color: var(--st-crit-text);
 }
-.ovside {
-  display: grid;
-  gap: var(--space-3);
-  min-width: 0;
-}
-.ovside .kv dd {
-  overflow-wrap: anywhere;
-}
-.ovgrid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 400px;
-  gap: var(--space-3);
-  align-items: start;
-  margin-bottom: var(--space-4);
-}
-.ovgrid > * {
-  min-width: 0;
-}
-@media (max-width: 1099px) {
-  .ovgrid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
 /* A phone has no room for a column of names beside the plots: each lane's
    name and figure go on a line over it. The lines through the plots pass
    behind that line, and their labels have no row to stand in. */
@@ -3836,8 +3813,14 @@ svg.spark {
     display: none;
   }
 }
-/* The Events card: time, a severity mark, the log's sentence. */
+/* The Events card: time, a severity mark, the event's type, the log's
+   sentence. The tracks are the list's, so the times and types line up down
+   the card at the width their longest one needs. */
 .evlist {
+  display: grid;
+  /* The last track holds a notifying event's Mute, empty on the rest. */
+  grid-template-columns: auto 16px auto minmax(0, 1fr) auto;
+  column-gap: var(--space-3);
   list-style: none;
   margin: 0;
   padding: 0;
@@ -3845,11 +3828,10 @@ svg.spark {
 }
 .evlist li {
   display: grid;
-  /* The last track holds a notifying event's Mute, empty on the rest. */
-  grid-template-columns: 6.5em 16px minmax(0, 1fr) auto;
-  gap: var(--space-2);
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   align-items: baseline;
-  padding: 4px 0;
+  padding: 5px 0;
   border-bottom: 1px solid var(--border);
 }
 .evlist li:last-child {
@@ -3857,22 +3839,44 @@ svg.spark {
 }
 /* A message without spaces (an image reference, a long unit name) breaks
    inside its own track rather than running out of the card. */
-.evlist li > span:nth-child(3) {
+.evtext {
   overflow-wrap: anywhere;
 }
-.evlist time,
+.evtype {
+  color: var(--muted);
+  padding-right: var(--space-5);
+}
 .evlist li > :first-child {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
-/* Info is a small square, the marker's own shape on the charts. */
+/* A phone leaves the message a few words' width beside the other columns: it
+   takes a line of its own under them. */
+@media (max-width: 640px) {
+  .evtext {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+  .evlist li .alertmute {
+    grid-column: -2;
+  }
+}
+/* A glyph's baseline is its bottom edge: dropped by the text's descent to sit
+   centred on the line. */
+.evlist .smark {
+  position: relative;
+  top: 2px;
+}
+/* Info is a small square, the marker's own shape on the charts, under the
+   middle of the 14px glyphs. */
 .evinfo {
   display: inline-block;
+  margin-left: 4px;
   width: 6px;
   height: 6px;
   background: var(--ink-3);
 }
-.ovgrid .more {
+.evcard .more {
   display: inline-block;
   margin-top: var(--space-2);
   font-size: var(--text-label);

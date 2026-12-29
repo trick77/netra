@@ -4,10 +4,10 @@
 // The four readings the host's row on the main page shows -- CPU, memory,
 // the fullest filesystem, traffic -- drawn by the very cells that row uses,
 // so a reading here cannot disagree with the one a page up, and stacked over
-// one time axis (ReadingLanes). Under them every mount, the window's events
-// and the machine itself; the heaviest containers on a host that runs any.
+// one time axis (ReadingLanes). Under them the window's events, the likely
+// cause of what the readings show, then every mount, each across the page.
 // Everything else is a chart or a row on the tab that owns its subject.
-import { Fragment, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { AttentionBand } from "../../../ui/AttentionBand";
 import type {
   ConditionRow,
@@ -19,21 +19,12 @@ import type {
   Unit,
 } from "../../../lib/api";
 import { arrayStatus, mentionDetail, needsMention } from "../arrays";
-import { binaryBytes, bytes, percent, relative } from "../../../lib/format";
-import {
-  FLAP_THRESHOLD,
-  hostStatus,
-  isReporting,
-  osLabel,
-} from "../../../lib/host";
+import { bytes, percent, relative } from "../../../lib/format";
+import { FLAP_THRESHOLD, hostStatus, isReporting } from "../../../lib/host";
 import { Badge, type Severity } from "../../../ui/Badge";
 import { Panel } from "./Panel";
 import { SeverityMark } from "../../../ui/SeverityMark";
 import { When } from "../../../ui/When";
-import { ChartPanel } from "../../../ui/charts/ChartPanel";
-import { containerBands, containerStackTotal } from "../../../lib/bands";
-import { latestValue } from "../../../lib/metrics";
-import { containerTrends } from "../../../lib/containers";
 import { EVENT_LIMITS, rangeLabel, type Range } from "../../../lib/range";
 import { NOTIFICATION_EVENT_TYPE } from "../../events/message";
 import { foldPackageRuns, type EventItem } from "../packageRuns";
@@ -406,44 +397,6 @@ function flapping(unit: Unit): boolean {
   return unit.restarts_1h >= FLAP_THRESHOLD;
 }
 
-/**
- * The machine: what it is, where it is, whose it is.
- *
- * Read once, so it stands last beside the page's readings. A fact the agent
- * never reported is simply not written: a dash is a placeholder for a value
- * that should be there, and a VPS that never reported a cpu_model is not
- * missing anything.
- */
-function machineOf(host: HostDetail): { name: string; value: string }[] {
-  const cores =
-    host.cores === null
-      ? null
-      : host.threads !== null && host.threads !== host.cores
-        ? `${host.cores} cores, ${host.threads} threads`
-        : `${host.cores} ${host.cores === 1 ? "core" : "cores"}`;
-  const join = (...parts: (string | null | undefined)[]) =>
-    parts.filter((part) => typeof part === "string" && part !== "").join(", ");
-  return [
-    {
-      name: "System",
-      value: join(host.os_name === null ? null : osLabel(host.os_name)),
-    },
-    { name: "Kernel", value: join(host.kernel, host.arch) },
-    { name: "Processor", value: join(host.cpu_model, cores) },
-    {
-      name: "Memory",
-      value: join(
-        host.memory_total === null ? null : binaryBytes(host.memory_total),
-      ),
-    },
-    {
-      name: "Location",
-      value: join(host.location, host.provider, host.facility),
-    },
-    { name: "Agent", value: join(host.agent_version) },
-  ].filter((fact) => fact.value !== "");
-}
-
 /** How many events the Overview's card lists before it hands over to the
  * Events tab. */
 const EVENTS_SHOWN = 8;
@@ -470,9 +423,6 @@ export interface OverviewProps {
   events?: readonly Event[] | null;
   /** The mount inventory, for the Filesystems table. */
   filesystems?: readonly Filesystem[] | null;
-  /** family=container, for the Containers CPU panel. Empty on a host
-   * without Docker, which then draws no panel at all. */
-  containerMetrics?: MetricsResponse | null;
   /** Injected by tests so "last reported" is deterministic. */
   now?: Date;
   /** The host's mutes. Without them no line offers a mute. */
@@ -482,9 +432,9 @@ export interface OverviewProps {
 }
 
 /**
- * The window's events, newest first, in the event log's own words: the
- * likely cause of whatever the readings above are showing. The rest are one
- * click away on the Events tab.
+ * The window's events, newest first, one line each, in the event log's own
+ * types and words: the likely cause of whatever the readings above are
+ * showing. The rest are one click away on the Events tab.
  *
  * A critical event of a type that notifies carries a mute. It silences the
  * next ones of that type and subject: this one has been sent already.
@@ -507,7 +457,7 @@ function EventsCard({
   const full =
     range !== undefined && (events?.length ?? 0) >= EVENT_LIMITS[range];
   return (
-    <Panel label="Events" title="Events">
+    <Panel label="Events" title="Events" className="evcard">
       {events === null || events === undefined ? (
         <p className="note">No events have been read yet.</p>
       ) : items.length === 0 ? (
@@ -522,7 +472,8 @@ function EventsCard({
               <li key={e.id}>
                 <When iso={e.ts} />
                 <EventGlyph severity={e.severity} />
-                <span>{text}</span>
+                <span className="evtype">{e.type}</span>
+                <span className="evtext">{text}</span>
                 {mutes !== undefined &&
                   e.severity === "critical" &&
                   MUTABLE_EVENT_TYPES.includes(e.type) && (
@@ -573,7 +524,6 @@ export function Overview({
   range,
   events,
   filesystems,
-  containerMetrics = null,
   now,
   mutes,
   arrays,
@@ -612,25 +562,17 @@ export function Overview({
     ]),
     thresholds,
   )[0]!;
-  const machine = machineOf(host);
   // Notifications are left to the Events tab: each follows the event it
   // reports, and here they would take half the slots meant for causes.
   const items = foldPackageRuns(
     (events ?? []).filter((e) => e.type !== NOTIFICATION_EVENT_TYPE),
   );
   const at: Range = range ?? "1h";
-  const docker = containerBands(containerTrends(containerMetrics), "cpu");
 
   return (
     <>
-      {/* Above the cards, not among them.
-          A card inside .cardcols only ever reaches the top of ONE column, at
-          a third or a half of the page's width -- and under the old balanced
-          flow it did not even reach that reliably: what is wrong with the
-          host sat eighth, below the disk meters. It is the first thing on
-          this tab that must be read, so it is lifted out of the columns
-          entirely and spans the page. The System card below it is hoisted the
-          same way for a different reason -- see there.
+      {/* First, and across the page: what is wrong with the host is the one
+          thing on this tab that must be read.
 
           Present only when something is wrong, the same rule the fleet band
           follows: a permanently visible "All clear" box in the best position
@@ -680,59 +622,26 @@ export function Overview({
       )}
       <ReadingLanes row={row} range={at} items={items} now={now} />
 
-      {/* Where the disks stand, the most common thing to go and fix, beside
-          what happened and what this machine is. */}
-      <div className="ovgrid">
-        {/* A card like the Events card beside it: one box title style. */}
-        <Panel label="Filesystems" title="Filesystems" className="fstable">
-          <FilesystemTable
-            rows={filesystems ?? null}
-            metrics={filesystemMetrics}
-            range={range}
-            lastSeen={host.last_seen}
-            thresholds={thresholds}
-          />
-        </Panel>
-        <div className="ovside">
-          <EventsCard
-            events={events}
-            items={items}
-            hostId={host.id}
-            range={range}
-            mutes={mutes}
-          />
-          {machine.length > 0 && (
-            <Panel label="Machine" title="Machine">
-              <dl className="kv">
-                {machine.map((fact) => (
-                  <Fragment key={fact.name}>
-                    <dt>{fact.name}</dt>
-                    <dd>{fact.value}</dd>
-                  </Fragment>
-                ))}
-              </dl>
-            </Panel>
-          )}
-        </div>
-      </div>
+      {/* Directly under the lanes whose markers are these events. */}
+      <EventsCard
+        events={events}
+        items={items}
+        hostId={host.id}
+        range={range}
+        mutes={mutes}
+      />
 
-      {/* The heaviest containers, the same panel the Containers tab leads
-          with, on a host that runs any. */}
-      {docker.length > 0 && (
-        <ChartPanel
-          title="Docker CPU"
-          about="The five heaviest containers on this host, the rest as one band. Percent of ONE core, as docker stats reports it."
-          fmt={percent}
-          // The stack's height, every container's together: band 0's alone
-          // would print one container's share as Docker's.
-          nowValue={latestValue(containerStackTotal(docker))}
-          series={docker}
-          stacked
-          legend
-          height={150}
-          window={containerMetrics?.window ?? null}
+      {/* Where the disks stand, the most common thing to go and fix. A card
+          like the Events card above it: one box title style. */}
+      <Panel label="Filesystems" title="Filesystems" className="fstable">
+        <FilesystemTable
+          rows={filesystems ?? null}
+          metrics={filesystemMetrics}
+          range={range}
+          lastSeen={host.last_seen}
+          thresholds={thresholds}
         />
-      )}
+      </Panel>
     </>
   );
 }

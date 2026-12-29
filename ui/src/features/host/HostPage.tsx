@@ -521,20 +521,16 @@ export function HostPage({
       async function load(): Promise<Partial<TabData>> {
         switch (tab) {
           case "overview": {
-            // What the four readings, the Filesystems table and the Docker
-            // CPU panel draw, and nothing else: the agent and drive families
-            // used to ride along here for other tabs and drew nothing on this
-            // one. units stays: the attention band lists the failed ones, and
-            // the ones restarting repeatedly. The conditions are what the band
-            // renders, so this page and the fleet cannot disagree about one
-            // host. The container family answers empty on a host without
-            // Docker, and the panel then draws nothing. The Events card is the
-            // log the Events tab shows, as fresh as this poll.
+            // What the four readings and the Filesystems table draw, and
+            // nothing else. units: the attention band lists the failed ones,
+            // and the ones restarting repeatedly. The conditions are what the
+            // band renders, so this page and the fleet cannot disagree about
+            // one host. The Events card is the log the Events tab shows, as
+            // fresh as this poll.
             const [
               hostMetrics,
               filesystemMetrics,
               netMetrics,
-              containerMetrics,
               filesystems,
               units,
               conditions,
@@ -544,7 +540,6 @@ export function HostPage({
               metrics("host"),
               metrics("filesystem"),
               metrics("net"),
-              metrics("container"),
               orSkip("filesystems", getFilesystems(hostId)),
               orSkip("units", getUnits(hostId)),
               orSkip("conditions", getConditions()),
@@ -557,7 +552,6 @@ export function HostPage({
               hostMetrics,
               filesystemMetrics,
               netMetrics,
-              containerMetrics,
               filesystems,
               units,
               conditions,
@@ -1009,7 +1003,6 @@ export function HostPage({
             range={drawn}
             events={data.events}
             filesystems={data.filesystems}
-            containerMetrics={data.containerMetrics}
             arrays={data.arrays}
             mutes={mutes}
             now={frozen}

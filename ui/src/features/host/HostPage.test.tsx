@@ -604,6 +604,19 @@ describe("HostPage", () => {
     });
   });
 
+  // The Overview pays for no family it does not draw: the containers' is the
+  // largest on a Docker host, and the Containers tab's.
+  it("asks for the overview's own metric families only", async () => {
+    render(<HostPage hostId={7} tab="overview" onTabChange={() => {}} />);
+    await screen.findByRole("region", { name: "Readings" });
+
+    await waitFor(() =>
+      expect(
+        vi.mocked(api.getMetrics).mock.calls.map(([, params]) => params.family),
+      ).toEqual(["host", "filesystem", "net"]),
+    );
+  });
+
   // A host that never loaded gets an error page, and its retry asks for the
   // whole page again: the header's record and the tab's families both.
   it("retries both polls from the load-failure page", async () => {

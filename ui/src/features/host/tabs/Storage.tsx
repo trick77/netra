@@ -293,9 +293,9 @@ export function FilesystemTable({
             ),
     });
 
-  // The table alone: the caller gives it its frame -- a card beside the
-  // Events card on the Overview, a section head on the Storage tab. A bare
-  // header row says nothing, so an unread or empty inventory says which.
+  // The table alone: the caller gives it its frame -- a card on the Overview,
+  // a section head on the Storage tab. A bare header row says nothing, so an
+  // unread or empty inventory says which.
   if (joined.length === 0)
     return (
       <p className="note">
