@@ -270,6 +270,9 @@ What is sent, one message per host per minute at most:
   `BACKEND_NOTIFY_REPEAT`, cleared. A send that fails is retried next minute;
   a restart neither repeats nor drops a message. Conditions already open when
   notifications are first turned on are announced once.
+- **One channel down**: when another channel took the message, only the failed
+  one gets it redelivered, every minute for up to 15 minutes. A hub restart
+  forgets these redeliveries.
 - **Critical events** (kernel disk/NVMe/ATA errors, OOM kills, ...): only events
   at most 15 minutes old, so an agent replaying its buffer after an outage does
   not resend the past hour. One message per host, type and device per hour.

@@ -228,6 +228,135 @@ func TestPartialFailureCountsAsSent(t *testing.T) {
 	}
 }
 
+// fakeChannel is one channel: it counts attempts and keeps, in order, what
+// it accepted.
+type fakeChannel struct {
+	down     bool
+	attempts int
+	got      []string
+}
+
+func (c *fakeChannel) Send(title, _ string) error {
+	c.attempts++
+	if c.down {
+		return errors.New("down")
+	}
+	c.got = append(c.got, title)
+	return nil
+}
+
+// fanOut sends to both channels as *tknotify.Channels does. Only for tests
+// with one host, whose sends never overlap.
+type fanOut struct{ a, b *fakeChannel }
+
+const labelA, labelB = "channel 1 (smtp)", "channel 2 (ntfy)"
+
+func (f fanOut) Send(title, body string) error {
+	var failed []string
+	if f.a.Send(title, body) != nil {
+		failed = append(failed, labelA)
+	}
+	if f.b.Send(title, body) != nil {
+		failed = append(failed, labelB)
+	}
+	if len(failed) == 0 {
+		return nil
+	}
+	return &tknotify.SendError{Failed: failed, Partial: len(failed) == 1, Err: errors.New("down")}
+}
+
+// redelivering builds a notifier over channels A and B; pass runs one Once
+// and moves the clock on a minute.
+func redelivering(t *testing.T, st *fakeStore) (a, b *fakeChannel, pass func()) {
+	t.Helper()
+	now := t0
+	a, b = &fakeChannel{}, &fakeChannel{}
+	n := notify.New(st, fanOut{a, b}, "", 24*time.Hour)
+	n.SetClockForTest(func() time.Time { return now })
+	n.RedeliverThrough(map[string]notify.Sender{labelA: a, labelB: b})
+	return a, b, func() {
+		t.Helper()
+		if err := n.Once(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(time.Minute)
+	}
+}
+
+func TestFailedChannelGetsTheMessageLater(t *testing.T) {
+	st := &fakeStore{conds: []notify.Condition{disk(1, 1, notify.Opened)}}
+	a, b, pass := redelivering(t, st)
+
+	b.down = true
+	pass()
+	pass()
+	if b.attempts != 2 {
+		t.Fatalf("B was tried %d times in two passes, want 2", b.attempts)
+	}
+	b.down = false
+	pass()
+	pass()
+	if len(a.got) != 1 || len(b.got) != 1 || a.got[0] != b.got[0] {
+		t.Errorf("A got %q, B got %q, want the same message once each", a.got, b.got)
+	}
+	if a.attempts != 1 || b.attempts != 3 {
+		t.Errorf("attempts A %d, B %d, want 1 and 3", a.attempts, b.attempts)
+	}
+}
+
+func TestRedeliveryEndsWithTheWindow(t *testing.T) {
+	st := &fakeStore{conds: []notify.Condition{disk(1, 1, notify.Opened)}}
+	a, b, pass := redelivering(t, st)
+
+	b.down = true
+	// Minutes 0 to 14 are inside the window, minute 15 drops the message.
+	const inside = int(notify.Freshness / time.Minute)
+	for range inside + 1 {
+		pass()
+	}
+	if b.attempts != inside {
+		t.Errorf("B was tried %d times, want %d", b.attempts, inside)
+	}
+	// Gone, not just held back: a channel that is up again gets nothing.
+	b.down = false
+	pass()
+	if b.attempts != inside || len(b.got) != 0 {
+		t.Errorf("after the window B was tried %d times and got %q", b.attempts, b.got)
+	}
+	if len(a.got) != 1 {
+		t.Errorf("A got %q, want one message", a.got)
+	}
+}
+
+func TestRedeliveryKeepsEveryMessageInOrder(t *testing.T) {
+	st := &fakeStore{}
+	a, b, pass := redelivering(t, st)
+
+	srv := disk(2, 1, notify.Opened)
+	srv.Subject = "/srv"
+	b.down = true
+	for _, c := range []notify.Condition{disk(1, 1, notify.Opened), srv, disk(1, 1, notify.Cleared)} {
+		st.conds = []notify.Condition{c}
+		before := b.attempts
+		pass()
+		// The oldest queued message (none on the first pass) and the new one.
+		if got := b.attempts - before; got > 2 {
+			t.Errorf("a pass tried B %d times, want the queue to stop at its first failure", got)
+		}
+	}
+	if len(b.got) != 0 || len(a.got) != 3 {
+		t.Fatalf("A got %q, B got %q, want three and none", a.got, b.got)
+	}
+
+	// Something new in the pass B is back in comes after what it missed.
+	b.down = false
+	st.conds = []notify.Condition{disk(3, 1, notify.Reminder)}
+	pass()
+	if len(b.got) != 4 || fmt.Sprint(b.got) != fmt.Sprint(a.got) {
+		t.Errorf("B got %q, want what A got, in order: %q", b.got, a.got)
+	}
+}
+
 func TestMessagesAreLogged(t *testing.T) {
 	now := t0
 	st := &fakeStore{conds: []notify.Condition{disk(1, 1, notify.Opened)}}
