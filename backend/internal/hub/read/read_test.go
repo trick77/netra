@@ -504,6 +504,47 @@ func TestIntegrationHostCarriesTheLocationItsAgentReported(t *testing.T) {
 	}
 }
 
+// On both sides, like the location above, and null rather than 0 for a host
+// whose agent does not send it: 0 B is a size.
+func TestIntegrationHostCarriesTheInstalledMemory(t *testing.T) {
+	ctx := context.Background()
+	svc, pool := newService(t)
+
+	known := seedHost(t, pool, "known")
+	unknown := seedHost(t, pool, "unknown")
+	exec(t, pool, `UPDATE hosts SET memory_total = 33260000000, memory_installed = 34359738368 WHERE id = $1`, known)
+	exec(t, pool, `UPDATE hosts SET memory_total = 33260000000 WHERE id = $1`, unknown)
+
+	hosts, err := svc.ListHosts(ctx)
+	if err != nil {
+		t.Fatalf("ListHosts: %v", err)
+	}
+	listed := map[int32]*int64{}
+	for _, h := range hosts {
+		listed[h.ID] = h.MemoryInstalled
+	}
+	for _, id := range []int32{known, unknown} {
+		host, err := svc.Host(ctx, id)
+		if err != nil {
+			t.Fatalf("Host: %v", err)
+		}
+		if host.MemoryTotal == nil || *host.MemoryTotal != 33260000000 {
+			t.Errorf("%s: memory_total = %v, want it untouched", host.Hostname, host.MemoryTotal)
+		}
+		for side, got := range map[string]*int64{"list": listed[id], "detail": host.MemoryInstalled} {
+			if id == unknown {
+				if got != nil {
+					t.Errorf("%s memory_installed = %d, want null", side, *got)
+				}
+				continue
+			}
+			if got == nil || *got != 34359738368 {
+				t.Errorf("%s memory_installed = %v, want 34359738368", side, got)
+			}
+		}
+	}
+}
+
 // Setting none of the variables is the common case, and it has to arrive as
 // null rather than as an empty string: the fleet row writes no line at all for
 // a host with no location, and "" would render a separator with nothing either

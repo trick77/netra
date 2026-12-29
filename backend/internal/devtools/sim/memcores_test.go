@@ -38,6 +38,26 @@ func TestMemoryPartsNeverClaimMoreThanTheHostHas(t *testing.T) {
 	}
 }
 
+// The dev app has to show both cases: hosts sold with more than they can use,
+// and one whose agent does not say.
+func TestTheFleetCarriesInstalledMemoryAndOneHostWithoutIt(t *testing.T) {
+	var with, without int
+	for _, p := range Fleet() {
+		md := p.Metadata("sim", "sim")
+		if md.MemoryInstalled == nil {
+			without++
+			continue
+		}
+		with++
+		if md.GetMemoryInstalled() <= md.GetMemoryTotal() {
+			t.Errorf("%s: installed %d is not above the usable %d", p.Hostname, md.GetMemoryInstalled(), md.GetMemoryTotal())
+		}
+	}
+	if with == 0 || without == 0 {
+		t.Errorf("%d hosts with an installed size and %d without, want both", with, without)
+	}
+}
+
 // The per-core stack's top edge is the MEAN of the cores, and the chart shows
 // it against the same cpu_total the meter reads. A bias that does not average
 // to 1 makes those two numbers disagree for the same instant.

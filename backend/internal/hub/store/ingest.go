@@ -553,6 +553,9 @@ func (s *Store) SaveMetadata(ctx context.Context, hostID int32, hash []byte, md 
 			cores         = NULLIF($10, 0),
 			threads       = NULLIF($11, 0),
 			memory_total  = NULLIF($12, 0::BIGINT),
+			-- NULL from an agent that does not send it, like the rest: after a
+			-- downgrade or a RAM swap a kept size would be the old machine's.
+			memory_installed = NULLIF($18, 0::BIGINT),
 			-- Where the host is, as the agent reports it. Same NULLIF rule as
 			-- every optional field above, and for a sharper reason here: these
 			-- three are set by an operator editing a unit file or a compose
@@ -579,7 +582,8 @@ func (s *Store) SaveMetadata(ctx context.Context, hostID int32, hash []byte, md 
 		md.GetKernel(), md.GetOsName(), md.GetArch(), md.GetCpuModel(),
 		int32(md.GetCores()), int32(md.GetThreads()), int64(md.GetMemoryTotal()), //nolint:gosec // core and thread counts and a memory total reported by the agent for its own host, all far inside their column types
 		hash, capabilitiesJSON(md.GetCapabilities()),
-		md.GetLocation(), md.GetProvider(), md.GetFacility())
+		md.GetLocation(), md.GetProvider(), md.GetFacility(),
+		int64(md.GetMemoryInstalled())) //nolint:gosec // a memory size reported by the agent for its own host, far inside a BIGINT
 	if err != nil {
 		return fmt.Errorf("save metadata: %w", err)
 	}

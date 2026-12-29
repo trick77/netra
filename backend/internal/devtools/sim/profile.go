@@ -44,6 +44,10 @@ type Profile struct {
 	MemoryTotal uint64
 	HostType    string
 
+	// The size the machine was sold with, MemoryTotal plus what kernel and
+	// firmware keep. Zero is an agent that does not send it.
+	MemoryInstalled uint64
+
 	Provider string
 	Facility string
 	Location string
@@ -314,7 +318,7 @@ func (p *Profile) runsCollector(name string) bool {
 // the hosts row. The fingerprint is synthetic but stable per profile, so a
 // re-run does not look like the token was copied to a different machine.
 func (p *Profile) Metadata(agentVersion, goVersion string) *netrav1.Metadata {
-	return &netrav1.Metadata{
+	md := &netrav1.Metadata{
 		AgentVersion: agentVersion,
 		GoVersion:    goVersion,
 		Hostname:     p.Hostname,
@@ -332,4 +336,8 @@ func (p *Profile) Metadata(agentVersion, goVersion string) *netrav1.Metadata {
 		Fingerprint:  fingerprint(p.Hostname),
 		Capabilities: p.Capabilities,
 	}
+	if p.MemoryInstalled > 0 {
+		md.MemoryInstalled = &p.MemoryInstalled
+	}
+	return md
 }

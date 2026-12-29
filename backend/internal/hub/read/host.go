@@ -63,7 +63,7 @@ func (s *Service) ListHosts(ctx context.Context) ([]HostSummary, error) {
 		       c.last_seen, c.received_at, c.cpu_total, c.mem_used, c.mem_total, c.uptime_s,
 		       c.net_rx_bytes, c.net_tx_bytes, c.services_total, c.services_failed,
 		       h.threads, coalesce(h.capabilities, '{}'::jsonb),
-		       h.location, h.provider, h.facility, h.os_name,
+		       h.location, h.provider, h.facility, h.os_name, h.memory_installed,
 		       coalesce(fu.names, '{}'::text[]), fu.since,
 		       coalesce(fs.rows, '[]'::jsonb)
 		  FROM hosts h
@@ -92,7 +92,7 @@ func (s *Service) ListHosts(ctx context.Context) ([]HostSummary, error) {
 			&h.LastSeen, &h.ReceivedAt, &h.CPUTotal, &h.MemUsed, &h.MemTotal, &h.UptimeS,
 			&h.NetRxBytes, &h.NetTxBytes, &h.ServicesTotal, &h.ServicesFailed,
 			&h.Threads, &h.Capabilities,
-			&h.Location, &h.Provider, &h.Facility, &h.OSName,
+			&h.Location, &h.Provider, &h.Facility, &h.OSName, &h.MemoryInstalled,
 			&h.FailedUnits, &h.FailedSince, &h.Filesystems); err != nil {
 			return nil, fmt.Errorf("scan host: %w", err)
 		}
@@ -121,7 +121,7 @@ func (s *Service) Host(ctx context.Context, hostID int32) (HostDetail, error) {
 		       c.net_rx_bytes, c.net_tx_bytes, c.services_total, c.services_failed,
 		       h.location, h.provider, h.facility,
 		       h.fingerprint, h.host_type, h.agent_version, h.go_version,
-		       h.kernel, h.os_name, h.arch, h.cpu_model, h.cores, h.threads, h.memory_total,
+		       h.kernel, h.os_name, h.arch, h.cpu_model, h.cores, h.threads, h.memory_total, h.memory_installed,
 		       h.latitude, h.longitude, h.created_at, h.capabilities,
 		       coalesce(fu.names, '{}'::text[]), fu.since,
 		       coalesce(fs.rows, '[]'::jsonb)
@@ -142,7 +142,7 @@ func (s *Service) Host(ctx context.Context, hostID int32) (HostDetail, error) {
 		&h.NetRxBytes, &h.NetTxBytes, &h.ServicesTotal, &h.ServicesFailed,
 		&h.Location, &h.Provider, &h.Facility,
 		&h.Fingerprint, &h.HostType, &h.AgentVersion, &h.GoVersion,
-		&h.Kernel, &h.OSName, &h.Arch, &h.CPUModel, &h.Cores, &h.Threads, &h.MemoryTotal,
+		&h.Kernel, &h.OSName, &h.Arch, &h.CPUModel, &h.Cores, &h.Threads, &h.MemoryTotal, &h.MemoryInstalled,
 		&h.Latitude, &h.Longitude, &h.CreatedAt, &h.Capabilities, &h.FailedUnits,
 		&h.FailedSince, &h.Filesystems)
 	if errors.Is(err, pgx.ErrNoRows) {
