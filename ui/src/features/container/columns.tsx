@@ -82,7 +82,7 @@ import type { Container } from "../../lib/api";
 import { rangeMs, type Range } from "../../lib/range";
 import { ContainerChart } from "./ContainerChart";
 import { hasInteriorGaps } from "../../lib/metrics";
-import { hostStatus } from "../../lib/host";
+import { hostStatus, statedMemory } from "../../lib/host";
 import { containerSamplesBlocked } from "../../lib/containers";
 import {
   deriveState,
@@ -166,6 +166,9 @@ export type ContainerRow = Container & {
    * row calls it one thing.
    */
   host_mem_total?: number | null;
+  /** `Host.memory_installed`: the size the captions state. The percentages
+   * stay on host_mem_total, see statedMemory. */
+  host_mem_installed?: number | null;
 };
 
 /**
@@ -455,7 +458,8 @@ export function containerGroupReading(rows: readonly ContainerRow[]): {
   memPct: number | null;
   memBytes: number | null;
   threads: number | null;
-  memTotal: number | null;
+  /** The host's memory as the heading states it, not what memPct divides by. */
+  memStated: number | null;
 } {
   let cpu: number | null = null;
   let mem: number | null = null;
@@ -482,7 +486,10 @@ export function containerGroupReading(rows: readonly ContainerRow[]): {
     memPct: mem !== null && memTotal !== null ? (mem / memTotal) * 100 : null,
     memBytes: mem,
     threads,
-    memTotal,
+    memStated:
+      memTotal === null
+        ? null
+        : statedMemory(first?.host_mem_installed, memTotal),
   };
 }
 
@@ -529,7 +536,7 @@ export function containerGroupWorst(
 export function containerGroupCells(
   rows: readonly ContainerRow[],
 ): Record<string, ReactNode> {
-  const { cpuPct, memPct, threads, memTotal } = containerGroupReading(rows);
+  const { cpuPct, memPct, threads, memStated } = containerGroupReading(rows);
 
   // The figure a row prints, minus the trend: there is no series to sum, and
   // a heading is a reading of now rather than a history. Everything else is
@@ -544,14 +551,14 @@ export function containerGroupCells(
         </span>
       ),
     memory:
-      memPct === null || memTotal === null ? null : (
+      memPct === null || memStated === null ? null : (
         <span className="group-reading">
           <Figure pct={memPct} label="Memory for this group" />
           {/* The bare form, with no ` host` suffix: a heading is always a
               share of one machine, so there is nothing to tell it apart
               from. A row says "of 62.6 GiB host" only because the row
               beside it might be saying "of 4.0 GB" about a limit. */}
-          <span className="u">{`of ${binaryBytes(memTotal)}`}</span>
+          <span className="u">{`of ${binaryBytes(memStated)}`}</span>
         </span>
       ),
   };
@@ -713,7 +720,7 @@ export function memDenominator(row: ContainerRow): {
   if (host !== null) {
     return {
       denom: host,
-      under: `of ${binaryBytes(host)} host`,
+      under: `of ${binaryBytes(statedMemory(row.host_mem_installed, host))} host`,
       isHostShare: true,
     };
   }

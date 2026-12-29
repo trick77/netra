@@ -1086,6 +1086,7 @@ export function HostPage({
               // thing, so the mapping happens here rather than in the cell.
               threads: host.threads,
               mem_total: host.memory_total,
+              memory_installed: host.memory_installed,
             }}
             metrics={data.containerMetrics ?? null}
             range={drawn}

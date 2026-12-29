@@ -45,6 +45,10 @@ export type Host = {
   cpu_total: number | null;
   mem_used: number | null;
   mem_total: number | null;
+  // The size the machine was sold with; mem_total is what the kernel can use
+  // of it. Null when the agent does not know. Print it through statedMemory()
+  // in lib/host.ts, and keep every percentage on mem_total.
+  memory_installed: number | null;
   uptime_s: number | null;
   // Traffic summed over the host's interfaces at its last scrape, in bytes
   // per second. A gauge, not the end of a series: read off a fetched series

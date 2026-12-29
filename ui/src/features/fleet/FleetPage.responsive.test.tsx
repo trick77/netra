@@ -13,6 +13,7 @@ function row(overrides: Partial<HostRow> = {}): HostRow {
     cpu_total: null,
     mem_used: null,
     mem_total: null,
+    memory_installed: null,
     uptime_s: 900,
     threads: null,
     reporting: [],

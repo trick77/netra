@@ -22,6 +22,7 @@ function makeRow(over: Partial<HostRow> = {}): HostRow {
     cpu_total: 42,
     mem_used: 4e9,
     mem_total: 16e9,
+    memory_installed: null,
     uptime_s: 100,
     threads: 8,
     reporting: [10, 20, 30, 40, 42],

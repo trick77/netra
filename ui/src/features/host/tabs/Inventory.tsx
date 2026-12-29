@@ -305,6 +305,8 @@ export function Containers({
     threads?: number | null;
     /** The host's RAM, for the memory bar on a container with no limit. */
     mem_total?: number | null;
+    /** The size that bar's caption states. */
+    memory_installed?: number | null;
   };
   /** A family=container response for this host. */
   metrics?: MetricsResponse | null;
@@ -374,6 +376,7 @@ export function Containers({
     // the same column set.
     host_threads: host.threads,
     host_mem_total: host.mem_total,
+    host_mem_installed: host.memory_installed,
     window: metrics?.window ?? null,
     ...byKey.get(row.container_key),
   }));

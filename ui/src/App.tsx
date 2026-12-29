@@ -631,6 +631,7 @@ function FleetScreen({
             // threads "cores".
             host_threads: host.threads,
             host_mem_total: host.mem_total,
+            host_mem_installed: host.memory_installed,
             // Still per ROW, and now the same window on every one of them:
             // this list spans hosts, and one request answered all of them
             // from one plan. It was per row because it had to be -- N

@@ -46,6 +46,7 @@ function makeRow(overrides: Partial<HostRow> = {}): HostRow {
     cpu_total: 42,
     mem_used: 4_000_000_000,
     mem_total: 16_000_000_000,
+    memory_installed: null,
     uptime_s: 864_000,
     threads: null,
     reporting: [10, 12, 11],
@@ -1340,6 +1341,28 @@ describe("hostColumns", () => {
       expect(container.querySelector(".fig")?.textContent).toBe("25%");
       // binaryBytes, like the host page's Memory panel: 16 GB is 14.9 GiB.
       expect(container.textContent).toContain("of 14.9 GiB");
+    });
+
+    // Two totals in one cell on purpose: the size is what the machine was sold
+    // with, the percent is of what it can use. Against 32 GiB this host would
+    // read 48% and could never reach 100%.
+    it("states the installed size and keeps the percent on the usable total", () => {
+      const memCol = hostColumns("1h").find((c) => c.header === "Memory")!;
+      const { container } = render(
+        <>
+          {memCol.cell(
+            makeRow({
+              memory_installed: 32 * 1024 ** 3,
+              mem_total: 31 * 1024 ** 3,
+              mem_used: 15.5 * 1024 ** 3,
+              last_seen: new Date().toISOString(),
+            }),
+          )}
+        </>,
+      );
+
+      expect(container.querySelector(".fig")?.textContent).toBe("50%");
+      expect(container.textContent).toContain("of 32 GiB");
     });
 
     it("prints no reading for a host that stopped reporting", () => {

@@ -38,6 +38,7 @@ import {
   hostStatus,
   isLagging,
   isReporting,
+  statedMemory,
   type HostStatus,
 } from "../../lib/host";
 import { rangeLabel, type Range } from "../../lib/range";
@@ -808,8 +809,13 @@ export function MemoryCell({
         )
       }
       // binaryBytes, like the host page's Memory panel: labelled decimally
-      // here and binarily there, one quantity would look like two.
-      under={used === null ? undefined : `of ${binaryBytes(total)}`}
+      // here and binarily there, one quantity would look like two. The size is
+      // the installed one, the percent above it is of the usable total.
+      under={
+        used === null
+          ? undefined
+          : `of ${binaryBytes(statedMemory(row.memory_installed, total))}`
+      }
       trend={trend}
     />
   );

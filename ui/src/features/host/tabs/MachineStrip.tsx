@@ -2,7 +2,7 @@
 // the System tab, the facts every chart under it is read against.
 import type { HostDetail } from "../../../lib/api";
 import { binaryBytes } from "../../../lib/format";
-import { osLabel } from "../../../lib/host";
+import { osLabel, statedMemory } from "../../../lib/host";
 
 interface Fact {
   name: string;
@@ -24,6 +24,7 @@ function machineOf(host: HostDetail): Fact[] {
       : host.threads !== null && host.threads !== host.cores
         ? `${host.cores} cores, ${host.threads} threads`
         : `${host.cores} ${host.cores === 1 ? "core" : "cores"}`;
+  const memory = statedMemory(host.memory_installed, host.memory_total);
   const join = (...parts: (string | null | undefined)[]) =>
     parts.filter((part) => typeof part === "string" && part !== "").join(", ");
   return [
@@ -35,9 +36,7 @@ function machineOf(host: HostDetail): Fact[] {
     { name: "Processor", value: join(host.cpu_model, cores) },
     {
       name: "Memory",
-      value: join(
-        host.memory_total === null ? null : binaryBytes(host.memory_total),
-      ),
+      value: join(memory === null ? null : binaryBytes(memory)),
       short: true,
     },
     {
