@@ -356,7 +356,12 @@ describe("HostTable", () => {
                     kind: "disk",
                     label: "Filesystem nearly full",
                     what: "/var is 91% full",
-                    mute: { kind: "disk", subject: "var", open: true },
+                    mute: {
+                      kind: "disk",
+                      subject: "var",
+                      open: true,
+                      reach: "Mutes this filesystem.",
+                    },
                   },
                 ]
           }
@@ -385,6 +390,20 @@ describe("HostTable", () => {
       await user.click(chart("db-01", "Memory"));
       await user.click(screen.getByRole("button", { name: /^mute/i }));
       expect(lanes()).toHaveLength(1);
+
+      // Nor anywhere else in the open form, its error included.
+      const form = screen.getByRole("form", { name: /^mute/i });
+      vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
+      await user.click(within(form).getByRole("button", { name: "Mute" }));
+      const error = await within(form).findByRole("alert");
+      for (const beside of [
+        form,
+        within(form).getByText("Mutes this filesystem."),
+        error,
+      ]) {
+        await user.click(beside);
+        expect(lanes()).toHaveLength(1);
+      }
 
       await user.click(finding);
       expect(lanes()).toHaveLength(0);
