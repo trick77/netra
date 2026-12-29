@@ -221,6 +221,23 @@ describe("HostCards", () => {
       expect(lanes()).toHaveLength(1);
     });
 
+    it("closes on a press on the open card's head, beside its name", async () => {
+      const user = userEvent.setup();
+      const location = "Roubaix, France";
+      render(<HostCards rows={[makeRow({ location })]} range="24h" />);
+      for (const target of [
+        () => card("web-01").querySelector("header")!,
+        () => screen.getByText(location),
+      ]) {
+        await user.click(chart("web-01", "CPU"));
+        expect(lanes()).toHaveLength(1);
+        // The link does not reach over the line, so its hover is its own.
+        expect(screen.getByText(location)).toHaveAttribute("title", location);
+        await user.click(target());
+        expect(lanes()).toHaveLength(0);
+      }
+    });
+
     it("keeps one card open", async () => {
       const user = userEvent.setup();
       render(<HostCards rows={two} range="24h" />);
