@@ -18,10 +18,14 @@ const Interval = 60 * time.Second
 // passTimeout ends a pass whose query never returns, on a lock say, which
 // would otherwise block the loop for good without a log line.
 //
-// A hang guard, not a performance limit: the moving-average fold can
-// legitimately run for minutes, and a tight bound would cut off every pass and
-// evaluate nothing at all.
+// A hang guard, not a performance limit: a tight bound would cut off every pass
+// on a slow database and evaluate nothing at all.
 const passTimeout = 5 * time.Minute
+
+// foldTimeout bounds the moving-average fold on its own, outside passTimeout: a
+// fold that used up the pass's time would leave the scan an expired context,
+// and no condition of any kind would open or resolve.
+const foldTimeout = 2 * time.Minute
 
 // Store is what the evaluator needs from the database.
 //
@@ -82,9 +86,10 @@ type Evaluator struct {
 	// same escape hatch the agent's client keeps for its own ticker. Nothing
 	// mutates it after construction.
 	interval time.Duration
-	// passTimeout is always the constant in production, a field for the same
-	// reason as interval.
+	// passTimeout and foldTimeout are always the constants in production,
+	// fields for the same reason as interval.
 	passTimeout time.Duration
+	foldTimeout time.Duration
 }
 
 // New builds an Evaluator that began running at startedAt.
@@ -95,6 +100,7 @@ func New(store Store, startedAt time.Time) *Evaluator {
 		startedAt:   startedAt,
 		interval:    Interval,
 		passTimeout: passTimeout,
+		foldTimeout: foldTimeout,
 	}
 }
 
@@ -106,6 +112,9 @@ func (e *Evaluator) SetIntervalForTest(d time.Duration) { e.interval = d }
 
 // SetPassTimeoutForTest ends a hanging pass sooner than five minutes.
 func (e *Evaluator) SetPassTimeoutForTest(d time.Duration) { e.passTimeout = d }
+
+// SetFoldTimeoutForTest ends a hanging fold sooner than two minutes.
+func (e *Evaluator) SetFoldTimeoutForTest(d time.Duration) { e.foldTimeout = d }
 
 // WarmUp is how long after start-up the evaluator declines to judge silence.
 //
@@ -146,10 +155,7 @@ func (e *Evaluator) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			passCtx, cancel := context.WithTimeout(ctx, e.passTimeout)
-			err := e.Once(passCtx)
-			cancel()
-			if err != nil {
+			if err := e.Once(ctx); err != nil {
 				// Logged and continued: a pass that failed is one missed
 				// evaluation, and the next is a minute away. Stopping the loop
 				// would mean a transient database error silently ends
@@ -160,11 +166,29 @@ func (e *Evaluator) Run(ctx context.Context) {
 	}
 }
 
-// Once runs a single evaluation pass.
+// Once runs a single evaluation pass, the fold and then the rest, each under a
+// deadline of its own.
 func (e *Evaluator) Once(ctx context.Context) error {
+	// The moving averages first, so the scan judges each subject against an
+	// average that already includes the reading it is about to judge.
+	//
+	// Logged and swallowed rather than returned: a fold that failed costs the
+	// deviation kinds one tick of freshness, and the kinds that owe the moving
+	// average nothing should not lose a whole pass over it.
+	foldCtx, cancelFold := context.WithTimeout(ctx, e.foldTimeout)
+	err := e.store.FoldSamples(foldCtx)
+	cancelFold()
+	if err != nil {
+		slog.Error("fold samples failed", "area", "conditions", logging.Err(err))
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, e.passTimeout)
+	defer cancel()
+
+	// After the fold, which can take minutes.
 	now := e.now()
 
-	// Open first, so the scan knows which conditions already have an onset and
+	// Open before the scan, so the scan knows which conditions already have an onset and
 	// does not walk one back a second time -- see Store.ScanConditions.
 	open, err := e.store.OpenConditions(ctx)
 	if err != nil {
@@ -173,16 +197,6 @@ func (e *Evaluator) Once(ctx context.Context) error {
 	openKeys := make(map[Key]bool, len(open))
 	for _, o := range open {
 		openKeys[o.Key] = true
-	}
-
-	// The moving averages first, so the scan judges each subject against an
-	// average that already includes the reading it is about to judge.
-	//
-	// Logged and swallowed rather than returned: a fold that failed costs the
-	// deviation kinds one tick of freshness, and the five kinds that owe the
-	// moving average nothing should not lose a whole pass over it.
-	if err := e.store.FoldSamples(ctx); err != nil {
-		slog.Error("fold samples failed", "area", "conditions", logging.Err(err))
 	}
 
 	scan, err := e.store.ScanConditions(ctx, now, openKeys, e.startedAt)

@@ -3,14 +3,15 @@ package notify
 import "github.com/trick77/netra/internal/hub/conditions"
 
 // EventTypes are the event types that can be critical and so notify: the
-// agent's kernel log types (agent/collector/kmsg.go) and the agent's own
-// hub-delivery events. mdraid can be critical and is not here: the array
-// condition notifies in its place. Mirrored by MUTABLE_EVENT_TYPES in
-// ui/src/features/host/mutes.ts, which offers a mute on these events only.
+// agent's kernel log types (agent/collector/kmsg.go), the agent's own
+// hub-delivery events, and mdraid, which notifies only for a host whose agent
+// is too old for the array condition (store.CriticalEventsSince). Mirrored by
+// MUTABLE_EVENT_TYPES in ui/src/features/host/mutes.ts, which offers a mute on
+// these events only.
 var EventTypes = []string{
 	"disk_error", "ata_error", "scsi_error", "nvme_error", "md_fail",
 	"fs_error", "oom_kill", "hw_error", "thermal", "kernel_fault",
-	"link_change", "hub",
+	"link_change", "hub", "mdraid",
 }
 
 // MutableKind reports whether a mute on kind can ever match anything: a

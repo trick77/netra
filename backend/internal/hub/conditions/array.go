@@ -1,17 +1,10 @@
 package conditions
 
-// rebuildActions are the md sync_action values that mean the kernel is putting
-// a missing member back. The agent's mdraid collector rates its events by the
-// same set (agent/collector/mdraid.go); array_test.go holds the two equal.
-var rebuildActions = map[string]bool{
-	"recover": true,
-	"resync":  true,
-	"repair":  true,
-}
-
 // ArrayRebuilding is whether an md array with this sync_action is putting a
-// missing member back. A check is not: it reads, and restores nothing.
-func ArrayRebuilding(syncAction string) bool { return rebuildActions[syncAction] }
+// missing member back. Only recover does: a resync, repair, reshape or check on
+// a degraded array leaves it as degraded as before. The agent's mdraid
+// collector rates its events by a wider set.
+func ArrayRebuilding(syncAction string) bool { return syncAction == "recover" }
 
 // ArraySeverity rates an md array by its missing members, "" for a whole one.
 //
