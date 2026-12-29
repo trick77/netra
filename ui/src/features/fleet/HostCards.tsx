@@ -147,6 +147,7 @@ export function HostCards({
                   range={range}
                   now={now}
                   title={`Readings${SEP}${row.hostname}`}
+                  live={false}
                 />
               ) : (
                 <>

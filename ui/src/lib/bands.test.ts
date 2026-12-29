@@ -332,24 +332,11 @@ describe("perCoreBands", () => {
     ],
   });
 
-  // The fleet list draws a 4-core and a 32-core host in the same 0-100 cell,
-  // so there the stack has to top out at cpu_total -- the mean across cores.
-  it("normalises by core count so the stack tops out at cpu_total", () => {
-    const bands = perCoreBands(cores, { normalise: true });
-    const top = bands.reduce((sum, b) => sum + (b.values[0] as number), 0);
-
-    expect(bands).toHaveLength(4);
-    expect(top).toBe(25);
-    expect(bands[0]!.values[0]).toBe(20);
-  });
-
-  // The host page draws the same cores raw, because there the numbers matter
-  // more than cross-host comparability: a core at 80% must read 80, not its
-  // 20-point share of the host total. The chart drawing it hides its y axis,
-  // since the stack then runs to cores x 100.
-  it("keeps each core's real utilisation when it is not normalised", () => {
+  // A core at 80% must read 80, not its 20-point share of the host total.
+  it("keeps each core's real utilisation", () => {
     const bands = perCoreBands(cores);
 
+    expect(bands).toHaveLength(4);
     expect(bands[0]!.values[0]).toBe(80);
     expect(bands[1]!.values[0]).toBe(20);
   });
@@ -417,7 +404,7 @@ describe("perCoreBands", () => {
   });
 
   // The fade is a property of the PALETTE, not of the chart, so it rides on
-  // the band and a panel cannot disagree with the dialog opened out of it.
+  // the band and two charts of the same bands cannot disagree.
   it("fades every swept band and nothing else", () => {
     for (const band of perCoreBands(cores)) {
       expect(band.fill).toBe(SWEPT_FILL_OPACITY);

@@ -1,15 +1,7 @@
 // The window the fleet list is drawn over.
 //
-// It used to also carry FLEET_RANGE_VALUES, the narrower set an enlarged
-// fleet chart offered. That set is gone: the enlarged view's rail draws one
-// fixed ladder wherever it is opened from (RAIL_RANGES in lib/range), because
-// every tile is a separate read of ONE host and the fan-out this set existed
-// to prevent never happens there.
-//
-// Not in FleetPage.tsx, where it used to live: the container list and the
-// host columns need it, and importing it from the page that imports those
-// components is a cycle. Exactly the reason and exactly the shape of
-// features/host/ranges.ts.
+// Not in FleetPage.tsx, where it used to live: the container list needs it,
+// and importing it from the page that imports that component is a cycle.
 import type { Range } from "../../lib/range";
 
 /**

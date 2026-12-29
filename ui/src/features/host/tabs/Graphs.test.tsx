@@ -617,15 +617,7 @@ describe("clicking a chart", () => {
   it("expands a ledger row without asking the hub for anything", async () => {
     const asked = vi.fn();
     vi.stubGlobal("fetch", asked);
-    render(
-      <NetworkGraphs
-        hostSnmp={fullHostSnmp}
-        range="1h"
-        fetchFamily={asked}
-        fetchEvents={asked}
-        fetchArraySyncs={asked}
-      />,
-    );
+    render(<NetworkGraphs hostSnmp={fullHostSnmp} range="1h" />);
     const [trend] = screen.getAllByRole("button", { name: /^Expand / });
     await userEvent.click(trend!);
 

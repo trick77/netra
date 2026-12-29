@@ -325,8 +325,6 @@ export interface ContainerPageProps {
   metrics: MetricsResponse;
   range: Range;
   onRangeChange: (range: Range) => void;
-  /** Not read here. */
-  fetchMetrics?: (range: Range) => Promise<MetricsResponse>;
   /**
    * The host's `container_network` capability, when it reported one.
    *

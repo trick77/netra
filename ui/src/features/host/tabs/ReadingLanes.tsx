@@ -65,6 +65,7 @@ export function ReadingLanes({
   now,
   title = "Readings now",
   id,
+  live = true,
 }: {
   row: HostRow;
   range: Range;
@@ -75,6 +76,10 @@ export function ReadingLanes({
   title?: string;
   /** For the aria-controls of what opened the lanes. */
   id?: string;
+  /** Print the host's current CPU rather than the series' last bucket (see
+   * CpuCell's `current`). Off under a fleet row, whose own CPU cell prints
+   * the last bucket: the lane and the row must not disagree. */
+  live?: boolean;
 }) {
   const cursorId = useId();
   const shared = useSharedCursor();
@@ -142,7 +147,7 @@ export function ReadingLanes({
           ? title
           : `Readings at ${timeLabel(new Date(at), to - from)}`}
       </h3>
-      <CpuCell {...lane} current />
+      <CpuCell {...lane} current={live} />
       <MemoryCell {...lane} />
       <DiskCell {...lane} />
       <TrafficCell {...lane} />

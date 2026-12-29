@@ -104,59 +104,6 @@ type Source =
   | "cpuCore"
   | "agent";
 
-/**
- * The family names the read API takes, as its registry spells them
- * (internal/hub/read/family.go). A name outside this set is a 400.
- *
- * Written as a union rather than `string` because `string` is what let a
- * Source reach the wire unmapped: both fetchers took `(family: string, ...)`,
- * a Source is assignable to string, and `family=cpuCore` type-checked all the
- * way to a rejected request. Now it does not compile.
- *
- * The whole registry, not only the names a panel spec uses: this list is the
- * one statement of what the hub serves, so a caller outside the Graphs specs
- * (Overview's sensor chart, a future smart page) has a name to
- * pass rather than a reason to fall back to `string`. The type is derived
- * from the array so the two cannot drift, and the tests sweep against the
- * same export instead of a hand-copied twin.
- */
-export const FAMILIES = [
-  "host",
-  "host_snmp",
-  "host_proto",
-  "net",
-  "disk_io",
-  "filesystem",
-  "collector",
-  "cpu_core",
-  "agent",
-  "container",
-  "sensor",
-  "smart",
-] as const;
-
-export type Family = (typeof FAMILIES)[number];
-
-/**
- * A panel's source to the family name the read API takes.
- *
- * Two of the seven differ (diskIo/disk_io, cpuCore/cpu_core), which is
- * exactly why this is a table rather than a cast: the enlarged view fetches
- * by family, and a silently wrong name is a 400 that surfaces as one chart
- * refusing to widen.
- */
-const FAMILY: Record<Source, Family> = {
-  host: "host",
-  hostSnmp: "host_snmp",
-  hostProto: "host_proto",
-  net: "net",
-  diskIo: "disk_io",
-  filesystem: "filesystem",
-  collector: "collector",
-  cpuCore: "cpu_core",
-  agent: "agent",
-};
-
 interface PanelSpec {
   /**
    * This panel's identity in a URL: /hosts/3/chart/<slug>.
@@ -289,8 +236,8 @@ interface PanelSpec {
    * here for that case; every other pinned panel keeps the derived rule.
    */
   filled?: boolean;
-  /** Hide the enlarged view's y axis, for a stack whose height is a shape
-   * rather than a quantity. */
+  /** Hide the value axis, for a stack whose height is a shape rather than a
+   * quantity. */
   hideAxis?: boolean;
   /** Draw the bases as mirrored pairs about a midline -- in above, out
    * below. Only meaningful when the bases come in twos, in that order. */
@@ -554,8 +501,7 @@ function maxAcross(series: (number | null)[][]): (number | null)[] {
 }
 
 export const SYSTEM: PanelSpec[] = [
-  // The fleet row's CPU reading, on a page: the host's total, which is the
-  // top edge of the per-core stack the fleet's dialog draws, plus the busiest
+  // The fleet row's CPU reading, on a page: the host's total, plus the busiest
   // core the total averages away. Which core, and when, is the heat strip
   // under the lead charts. See cpuLeadBands.
   {
@@ -567,8 +513,8 @@ export const SYSTEM: PanelSpec[] = [
     source: "host",
     bases: [
       { base: "cpu_total", label: "total" },
-      // Named so the page fetches the per-core family beside this one and
-      // the enlarged view asks for both. The builder reads it.
+      // Named so sourcesFor() lists the per-core family beside this one. The
+      // builder reads it.
       { base: "busy", label: "busiest core", source: "cpuCore" },
     ],
     bands: (res, extra) => cpuLeadBands(res, extra.cpuCore),
@@ -819,8 +765,8 @@ export const NETWORK: PanelSpec[] = [
     // the whole stack rather than one per interface: per interface is the
     // invented number this refused for good reason -- the interfaces do not
     // peak in the same bucket -- but the summed edge is the very reading the
-    // fleet cell's enlarged view draws, and a host's traffic chart that
-    // disagrees with the cell it was opened from is worse than the bias.
+    // fleet's traffic cell draws, and a host's traffic chart that disagrees
+    // with its cell in the fleet is worse than the bias.
     fmt: bytes,
   },
   /**
@@ -1896,21 +1842,9 @@ export function specForSlug(slug: string): PanelSpec | undefined {
 }
 
 /**
- * The wire family a spec's data comes from. The one way to ask -- every
- * fetcher goes through here rather than reading spec.source, which is a UI
- * key and not a family name.
- */
-export function familyFor(spec: PanelSpec): Family {
-  return FAMILY[spec.source];
-}
-
-/**
  * Every source a spec reads from: its own, plus whatever its bases override.
- *
- * The list the enlarged view fetches. familyFor() alone is the spec's own
- * family, and a dialog that fetched only that would widen a cross-source
- * panel by dropping its foreign bands -- strictly less than the 260px panel
- * it was opened from.
+ * A caller that read only spec.source would drop a cross-source panel's
+ * foreign bands.
  *
  * Deduplicated and primary-first, so a caller can rely on [0] being the
  * spec's own.
@@ -1921,11 +1855,6 @@ export function sourcesFor(spec: PanelSpec): Source[] {
     if (source !== undefined && !out.includes(source)) out.push(source);
   }
   return out;
-}
-
-/** The same list as wire family names. */
-export function familiesFor(spec: PanelSpec): Family[] {
-  return sourcesFor(spec).map((s) => FAMILY[s]);
 }
 
 export { bandsFor };

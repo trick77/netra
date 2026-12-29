@@ -183,54 +183,27 @@ export function memoryBands(res: MetricsResponse | null): Band[] {
 }
 
 /**
- * One band per CPU core.
- *
- * `normalise` decides which of two true charts this is, and the choice is
- * forced by where it is drawn:
- *
- * - Normalised (the fleet list, and the host page's Overview and System
- *   charts): every core is divided by the core count, so the top of the
- *   stack is the MEAN across cores -- cpu_total -- and a 4-core and a
- *   32-core host can share one 0-100 cell and stay comparable. It is also
- *   what lets a panel be pinned to a 0-100 axis, so a reader can tell an
- *   idle host from a busy one without enlarging it. The cost is that a
- *   band's value is that core's share of the host total, not its own
- *   utilisation: a core at 43% busy on a 32-core box reads 1.3, so a chart
- *   drawing these needs a formatter with the decimals to say so.
- * - Raw (the System tab's "CPU cores" panel, and nothing else): each band is
- *   the core's real utilisation, so every number in the tooltip and the
- *   stats table is the number that core actually reported. The stack then
- *   runs to N x 100, which is why the chart drawing it hides its y axis --
- *   the height is a shape, not a quantity. This is what beszel does, and it
- *   is right there: one host, no cross-host comparison to protect, and a
- *   reader who wants to know what core 7 is doing.
+ * One band per CPU core: each the core's real utilisation, never its share of
+ * the host total, so every number read off one is the number that core
+ * actually reported.
  *
  * N is the response's own series count, never the host's inventory `threads`:
  * the two disagree when a core stops reporting mid-window, and only the
  * response knows how many series it actually carries.
  */
-export function perCoreBands(
-  res: MetricsResponse | null,
-  { normalise = false }: { normalise?: boolean } = {},
-): Band[] {
+export function perCoreBands(res: MetricsResponse | null): Band[] {
   if (res === null || res.series.length === 0) return [];
   const n = res.series.length;
 
   return res.series
-    .map((series, i) => {
-      const raw = griddedValues(res, i, "busy");
-      const values = normalise
-        ? raw.map((v) => (v === null ? null : v / n))
-        : raw;
-      return {
-        // The key names the core. The sweep gives each one its own hue now,
-        // but a hue is not a label: this is what a hovered band reads out.
-        name: `core ${series.key.core ?? i}`,
-        color: seriesHue(i, n, CORE_HUE_OFFSET),
-        fill: SWEPT_FILL_OPACITY,
-        values,
-      };
-    })
+    .map((series, i) => ({
+      // The key names the core. The sweep gives each one its own hue now,
+      // but a hue is not a label: this is what a hovered band reads out.
+      name: `core ${series.key.core ?? i}`,
+      color: seriesHue(i, n, CORE_HUE_OFFSET),
+      fill: SWEPT_FILL_OPACITY,
+      values: griddedValues(res, i, "busy"),
+    }))
     .filter((b) => b.values.length > 0);
 }
 
@@ -461,11 +434,9 @@ export const CORE_HUE_OFFSET = 212;
  * container starting or stopping re-colours the whole stack on the next poll.
  * Three containers sit at 0/120/240; a fourth appears and they redraw at
  * 0/90/180/270, so the second one goes green to yellow with nothing else on
- * the page changing. The enlarged view can differ from the panel for the same
- * reason, since it refetches at a wider range and may see a container the
- * panel's window does not. That is accepted: the colour identifies a band
- * against its neighbours within one chart, never across time, and the key on
- * hover and the enlarged view's stats table are what name a container.
+ * the page changing. That is accepted: the colour identifies a band against
+ * its neighbours within one chart, never across time, and the key on hover is
+ * what names a container.
  *
  * This is NOT the monotonic one-hue ramp that was rejected here before: that
  * one subdivided a single hue's lightness, landing 0.047 apart in L per step
@@ -475,12 +446,7 @@ export const CORE_HUE_OFFSET = 212;
  *
  * The offsets keep each sweep anchored to the token its chart used to lead
  * with: CORE_HUE_OFFSET is --cpu-1 #3987e5's own hue, so band 0 is still that
- * blue. totalBand() in features/fleet/hostTrends.ts -- the cpu_total
- * silhouette drawn when the cpu_core family does not answer -- computes band 0
- * of this sweep rather than the --s1 it used to hold, so a one-core host draws
- * the same chart either way. That property predates the sweep and survives it;
- * at the series saturation the two are 12 dE apart if the fallback is left
- * behind, which is why it is not.
+ * blue.
  *
  * Accepted cost: container hue 0 lands in the 0-41 degree band index.css
  * reserves for --accent and the status palette. A full sweep cannot avoid

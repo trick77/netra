@@ -76,7 +76,7 @@ describe("mirrorEdge", () => {
   // the band renders the same #5d5e75, and an operator reported the result as
   // a solid fill. The edge is what makes an area read as a shape.
   it("keeps the edge while a data column is wider than it", () => {
-    // A dialog: 285 five-minute buckets across 1000px is 3.5px a column, and
+    // A full-width figure: 285 five-minute buckets across 1000px is 3.5px a column, and
     // a 1.25px edge sits comfortably inside one.
     expect(mirrorEdge(1000, 285)).toEqual({
       fillOpacity: MIRROR_FILL_OPACITY,

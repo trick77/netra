@@ -466,8 +466,6 @@ export interface OverviewProps {
   conditionsUnavailable?: boolean;
   /** The range this page is showing. */
   range?: Range;
-  /** Not read here. */
-  fetchFamily?: (family: string, range: Range) => Promise<MetricsResponse>;
   /** The window's events, newest first or not: the card sorts them. */
   events?: readonly Event[] | null;
   /** The mount inventory, for the Filesystems table. */
@@ -609,12 +607,7 @@ export function Overview({
     new Map([
       [
         host.id,
-        hostTrendsFrom(
-          hostMetrics,
-          netMetrics ?? null,
-          filesystemMetrics,
-          null,
-        ),
+        hostTrendsFrom(hostMetrics, netMetrics ?? null, filesystemMetrics),
       ],
     ]),
     thresholds,

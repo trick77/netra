@@ -24,7 +24,6 @@ import { Overlay } from "./Overlay";
 import { peak } from "./scale";
 import { useMeasuredWidth } from "./useMeasuredWidth";
 import { InfoTip } from "../InfoTip";
-import type { Range } from "../../lib/range";
 
 /** A single plotted series. Re-exported as `Band` because that is the name
  * the task brief uses for ChartPanel's `series` prop. */
@@ -47,8 +46,6 @@ export interface ChartPanelProps {
    * formats the magnitude, and only "B/s" says it is per second. */
   unit?: string;
   series?: Band[];
-  /** Not read by the panel. */
-  detailSeries?: Band[];
   max?: number;
   /**
    * A fixed floor for a non-stacked panel, overriding the data's own
@@ -134,15 +131,6 @@ export interface ChartPanelProps {
   hideAxis?: boolean;
   /** The answered window, for the time axis and the crosshair. */
   window?: { from: string; to: string } | null;
-  /** Not read by the panel. */
-  range?: Range;
-  /** Not read by the panel. */
-  ranges?: readonly Range[];
-  /** Not read by the panel. */
-  fetchSeries?: (range: Range) => Promise<{
-    series: Band[];
-    window: { from: string; to: string } | null;
-  }>;
   /**
    * A reading that QUALIFIES this chart, drawn under it inside the panel.
    *
@@ -190,10 +178,8 @@ export function ChartPanel({
   unavailable,
   unavailableHeadline = "Not collected",
   width = 260,
-  // Tall enough to carry an axis. A panel used to be a 64px shape whose only
-  // number was the headline, so reading a magnitude off it meant enlarging
-  // it; the extra 48px buy two value labels and three time labels, and the
-  // panel answers "how much, and when" on its own.
+  // Tall enough to carry an axis: two value labels and three time labels, so
+  // the panel answers "how much, and when" on its own.
   height = 112,
   highlight,
   stacked,
@@ -385,7 +371,7 @@ export function ChartPanel({
   // asking for two over a 0-100 axis returns five (20/40/60/80/100), and
   // five labels at 12px do not fit a 58px plot -- they collided in the panel
   // before this was tuned. One interval yields the two or three that do.
-  // The chart page, with room for eight, asks for more.
+  // ChartFigure, with room for eight, asks for more.
   // Fill a line chart's area wherever the floor is the data's own, however
   // many lines it draws.
   //

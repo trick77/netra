@@ -24,8 +24,6 @@ function makeRow(over: Partial<HostRow> = {}): HostRow {
     mem_total: 16e9,
     uptime_s: 100,
     threads: 8,
-    cpu: [],
-    mem: [],
     reporting: [10, 20, 30, 40, 42],
     memUsed: [8e9, 8e9, 8e9, 4e9, 4e9],
     rx: [1e6, 2e6, 3e6, 4e6, 5e6],
@@ -33,7 +31,6 @@ function makeRow(over: Partial<HostRow> = {}): HostRow {
     net_rx_bytes: 5e6,
     net_tx_bytes: 1e6,
     fullest: { mount: "/data", pct: 88, series: [80, 82, 84, 86, 88] },
-    disk: [],
     ...over,
   };
 }
@@ -100,6 +97,16 @@ describe("ReadingLanes", () => {
     render(<ReadingLanes row={makeRow()} range="6h" />);
     expect(document.querySelectorAll(".lane-plot svg.spark")).toHaveLength(4);
     expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  // The host's own gauge has moved on since the last bucket was filled.
+  it("prints the current CPU, or the last bucket when it is not live", () => {
+    const row = makeRow({ cpu_total: 77 });
+    const { rerender } = render(<ReadingLanes row={row} range="6h" />);
+    expect(figures()[0]).toContain("77%");
+
+    rerender(<ReadingLanes row={row} range="6h" live={false} />);
+    expect(figures()[0]).toContain("42%");
   });
 
   // Under a fleet row the lanes name their host, until a moment is read.

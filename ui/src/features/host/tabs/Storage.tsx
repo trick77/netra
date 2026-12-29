@@ -421,6 +421,7 @@ export function DriveRows({
     chart: ReactNode,
     extra: {
       mirrored?: boolean;
+      mirrorPeak?: { up: number; down: number };
       filled?: boolean;
       max?: number;
       min?: number;
@@ -500,6 +501,7 @@ export function DriveRows({
                             />,
                             {
                               mirrored: true,
+                              mirrorPeak: ioPeak,
                               max: Math.max(ioPeak.up, ioPeak.down),
                               fmt: io.spec.fmt,
                               unit: io.spec.unit,

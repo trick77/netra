@@ -19,7 +19,7 @@ describe("Readout", () => {
     expect(screen.getByRole("status")).toHaveTextContent("busyno reading");
   });
 
-  it("names how many series it left to the enlarged view", () => {
+  it("counts the series it has no room to name", () => {
     const series = Array.from({ length: 11 }, (_, i) => ({
       name: `core ${i}`,
       color: "var(--s1)",
@@ -38,7 +38,7 @@ describe("Readout", () => {
     const readout = screen.getByRole("status");
     expect(readout).toHaveTextContent("core 7");
     expect(readout).not.toHaveTextContent("core 8");
-    expect(readout).toHaveTextContent("3 more in the enlarged view");
+    expect(screen.getByText("3 more")).toBeInTheDocument();
     // The total still counts every series, shown or not: 0 + 1 + ... + 10
     expect(readout).toHaveTextContent("total55");
   });

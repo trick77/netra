@@ -4,10 +4,10 @@
 //
 // The distinction that matters here is that SIZE and FURNITURE are separate
 // knobs, not one preset. A fleet cell is 150x45 with nothing on it; a panel
-// is 260x112 with a compact axis; a chart page is full width with everything.
-// Those are three sizes and three furniture sets, but they are not a single
-// enum -- hostColumns draws an Overlay at sparkline size, and a container
-// list sparkline is itself enlargeable. So every piece of furniture below is
+// is 260x112 with a compact axis; an expanded figure is full width with
+// everything. Those are three sizes and three furniture sets, but they are
+// not a single enum -- a lead panel is full width with a panel's axis, and a
+// drive cell carries markers and no axis. So every piece of furniture below is
 // an opt-in prop that defaults to absent, and a caller that asks for nothing
 // gets exactly the mark it drew before.
 
@@ -74,10 +74,8 @@ export interface ChartSeries {
    * On the series rather than on the chart because it belongs to the
    * PALETTE, not to the size: lib/bands.ts sets it on the swept stacks it
    * builds (per-core CPU, Docker CPU, Docker Memory) and on nothing else, so
-   * a panel and the enlarged view opened out of it -- which rebuilds its
-   * bands through the same function at a wider range -- cannot come to
-   * disagree about how heavy the mark is. A prop threaded through
-   * ChartPanel, Overlay, Enlargeable, ChartFigure and ChartDetail could.
+   * two charts of the same bands cannot come to disagree about how heavy the
+   * mark is. A prop threaded through every component between could.
    *
    * Opaque is the default because the semantic stacks depend on it: the host
    * memory family has its contrast measured against --surface at full
@@ -119,11 +117,9 @@ const MARKER_INK = {
  * The four-way choice every caller drawing "the same chart" has to make the
  * same way.
  *
- * Written out once because three components now make it -- Overlay for the
- * panel, ChartFigure for the enlarged view, RangeRail for each tile beside
- * it -- and they are all drawing one metric at three sizes. A mark that
- * differs between them is a different chart on click, which is the one thing
- * enlarging must never do.
+ * Written out once because two components make it -- Overlay for the panel,
+ * ChartFigure for the figure a small chart expands into. A mark that differs
+ * between them is a different chart for the same reading.
  */
 export function markFor(opts: {
   filled?: boolean;
@@ -622,7 +618,7 @@ function MirrorMarks({
         if (up === undefined) return null;
         // Whether this chart has room for an edge at all. Derived from the
         // plot, not from the call site: the same component draws a 175px
-        // fleet cell at more than one point per pixel and a 1000px dialog at
+        // fleet cell at more than one point per pixel and a 1000px figure at
         // three and a half, and only one of those can carry a 1.25px outline
         // without the outline becoming the mark. See mirrorEdge().
         //
@@ -705,9 +701,10 @@ function MirrorMarks({
 
                 Over the ENVELOPE, because the envelope is a 0.18 fill and
                 under it the zero line was washed out across the envelope's
-                whole span -- so the same host's fleet dialog and Traffic
-                panel drew zero two different ways. It stopped being invisible
-                when ZeroRule stopped redrawing zero over the whole group.
+                whole span -- so the same host's mirrored pair and stacked
+                Traffic panel drew zero two different ways. It stopped being
+                invisible when ZeroRule stopped redrawing zero over the whole
+                group.
 
                 Half a row down, because a 1px stroke is centred on its
                 coordinate: at an integer y it covers half the row above and

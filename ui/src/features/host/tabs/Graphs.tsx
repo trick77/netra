@@ -28,7 +28,6 @@ import {
   STORAGE_GROUPS,
   SYSTEM_GROUPS,
   sourcesFor,
-  type Family,
   type PanelGroup,
   type PanelSpec,
 } from "../chartSpecs";
@@ -51,12 +50,8 @@ export interface GraphsProps {
   agent?: MetricsResponse | null;
   /** The range the page is showing. */
   range?: Range;
-  /** Not read here. */
-  fetchFamily?: (family: Family, range: Range) => Promise<MetricsResponse>;
   /** The window's events, drawn on the lead charts (PanelSpec.lead) only. */
   events?: readonly TimedEvent[];
-  /** Not read here. */
-  fetchEvents?: (range: Range) => Promise<readonly TimedEvent[]>;
   /** The host's thread count, for the specs that rule against it. */
   threads?: number | null;
   /** The host's md arrays, for the Storage tab's Arrays section and the
@@ -64,8 +59,6 @@ export interface GraphsProps {
   arrays?: readonly MdArray[] | null;
   /** Their syncs over the page's window, for the mismatch chart. */
   arraySyncs?: ArraySyncs | null;
-  /** Not read here. */
-  fetchArraySyncs?: (range: Range) => Promise<ArraySyncs>;
   /** The mount inventory, for the Storage tab's Filesystems table. */
   filesystems?: readonly Filesystem[] | null;
   /** The host's last_seen, dating each mount's stored gauge. */

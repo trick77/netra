@@ -87,10 +87,9 @@ export interface OverlayProps {
    * Draw the series as a cumulative stack rather than as independent lines.
    *
    * The maths is stackBands() from geometry.ts, the same function the fleet
-   * columns' StackedSparkline uses -- it is size-independent, so a panel and
-   * its enlarged view draw the identical mark rather than two components
-   * that have to be kept agreeing by hand. That is the property ChartDetail
-   * exists to preserve.
+   * columns' StackedSparkline uses -- it is size-independent, so a stack is
+   * the identical mark at every size rather than two components that have to
+   * be kept agreeing by hand.
    *
    * A stack needs a real ceiling, so `max` is used verbatim and never
    * widened to the data's own extent: a stack scaled to its own running

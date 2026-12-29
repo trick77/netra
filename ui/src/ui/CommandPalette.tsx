@@ -75,9 +75,8 @@ export function BarSearch({ go }: { go: (to: string) => void }) {
   const close = useCallback(() => {
     setOpen(false);
     // Back to where the reader was. Without this focus lands on
-    // document.body and the next Tab starts from the top of the page --
-    // the same return ChartDetail makes for the same reason. The button is
-    // the fallback, and without scrolling: the bar is off screen on a
+    // document.body and the next Tab starts from the top of the page. The
+    // button is the fallback, and without scrolling: the bar is off screen on a
     // scrolled page, and closing the palette there must not throw the reader
     // back to the top.
     const from = openerRef.current;
@@ -207,8 +206,7 @@ function Palette({
 
   // Escape on the document, not on the panel: the rows are out of the tab
   // order (see Group), so a Tab from the field leaves .pal at once and a
-  // handler bound to the panel would be dead the moment it did. The chart
-  // dialog binds it in the same place for the same reason. The arrows and
+  // handler bound to the panel would be dead the moment it did. The arrows and
   // Enter stay on the panel -- they only mean anything with the field
   // focused.
   const close = useEffectEvent(() => onClose());
@@ -238,7 +236,7 @@ function Palette({
 
   return (
     // The backdrop closes on a click and the panel stops the click inside
-    // itself, exactly as the chart dialog does -- and it dims the bar too.
+    // itself. It dims the bar too.
     <div className="pal-back" onClick={onClose}>
       <div
         className="pal"

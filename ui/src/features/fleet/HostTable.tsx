@@ -126,6 +126,7 @@ export function HostTable({
               range={range}
               now={now}
               title={`Readings${SEP}${row.hostname}`}
+              live={false}
             />
           </div>
         ),

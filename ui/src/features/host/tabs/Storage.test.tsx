@@ -16,7 +16,7 @@ vi.mock("../../../ui/charts/Chart", async (original) => {
 
 /** What the chart of this name was last drawn from. */
 function drawn(label: string) {
-  const { series, mark, min, max } = vi
+  const { series, mark, min, max, mirrorPeak } = vi
     .mocked(Chart)
     .mock.calls.map(([props]) => props)
     .filter((props) => props.label === label)
@@ -26,6 +26,7 @@ function drawn(label: string) {
     mark,
     min,
     max,
+    mirrorPeak,
   };
 }
 
@@ -399,6 +400,8 @@ describe("DriveRows", () => {
     const throughput = drawn(title());
     expect(throughput.mark).toBe("mirror");
     expect(throughput.series).toEqual(drawn("sdb throughput over time").series);
+    // sda's peaks: the quiet drive does not fill its own figure.
+    expect(throughput.mirrorPeak).toEqual({ up: 1000, down: 2000 });
 
     opened = await expand(util!);
     expect(document.querySelectorAll(".xp-row")).toHaveLength(1);

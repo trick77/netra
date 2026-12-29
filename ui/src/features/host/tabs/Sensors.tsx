@@ -23,7 +23,6 @@ import {
 } from "../../../ui/charts/Expandable";
 import { derived } from "../../../ui/charts/scale";
 import { Sparkline } from "../../../ui/charts/Sparkline";
-import type { Range } from "../../../lib/range";
 
 /**
  * The sensor family's series, narrowed to the kinds one card is about.
@@ -430,10 +429,6 @@ export interface SensorsProps {
   /** family=sensor for this host: temperatures, fans, voltages, currents and
    * power, one series per chip+label. */
   sensorMetrics: MetricsResponse | null;
-  /** Not read here. */
-  range?: Range;
-  /** Not read here. */
-  fetchFamily?: (family: string, range: Range) => Promise<MetricsResponse>;
 }
 
 /**
