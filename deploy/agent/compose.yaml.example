@@ -96,7 +96,7 @@ services:
     # The agent never gains privileges through a setuid binary. smartctl is
     # invoked with the capabilities granted below and needs no escalation path.
     security_opt:
-      - no-new-privileges:true
+      - no-new-privileges=true
 
     # Memory bounded so a leak in the agent cannot take down the host it
     # watches. Measured on a 31 GiB host with containers: 30 MiB peak, smartctl

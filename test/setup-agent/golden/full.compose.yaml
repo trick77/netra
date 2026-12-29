@@ -39,7 +39,7 @@ services:
       - .env
 
     security_opt:
-      - no-new-privileges:true
+      - no-new-privileges=true
 
     mem_limit: ${AGENT_MEM_LIMIT:-128m}
     environment:
