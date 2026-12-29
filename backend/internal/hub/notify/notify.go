@@ -60,6 +60,13 @@ const Cooldown = time.Hour
 // past its minute and age events out of Freshness before they were sent.
 const parallelSends = 8
 
+// storeTimeout ends a store call that never returns, on a lock say, which
+// would otherwise block the loop for good without a log line.
+//
+// Per call, never over the whole pass: a pass cut off between a send and its
+// MarkNotified would send the same message again.
+const storeTimeout = time.Minute
+
 // What is the reason a condition is in a message.
 type What string
 
@@ -110,6 +117,9 @@ type Notifier struct {
 
 	now      func() time.Time
 	interval time.Duration
+	// storeTimeout is always the constant in production; a field only so a
+	// test need not wait it out.
+	storeTimeout time.Duration
 
 	// seen holds the events already dealt with, by id, until they leave the
 	// freshness window. In memory only: after a restart the window is primed
@@ -134,20 +144,32 @@ type Notifier struct {
 // New builds a Notifier. hubURL may be empty; messages then carry no link.
 func New(store Store, sender Sender, hubURL string, repeat time.Duration) *Notifier {
 	return &Notifier{
-		store:    store,
-		sender:   sender,
-		hubURL:   hubURL,
-		repeat:   repeat,
-		now:      time.Now,
-		interval: Interval,
-		seen:     map[int32]time.Time{},
-		lastSent: map[eventKey]time.Time{},
-		failing:  map[int32]map[Alert]bool{},
+		store:        store,
+		sender:       sender,
+		hubURL:       hubURL,
+		repeat:       repeat,
+		now:          time.Now,
+		interval:     Interval,
+		storeTimeout: storeTimeout,
+		seen:         map[int32]time.Time{},
+		lastSent:     map[eventKey]time.Time{},
+		failing:      map[int32]map[Alert]bool{},
 	}
+}
+
+// storeCtx bounds one store call. Cancel right after the call.
+func (n *Notifier) storeCtx(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, n.storeTimeout)
 }
 
 // SetClockForTest drives the notifier's sense of time.
 func (n *Notifier) SetClockForTest(now func() time.Time) { n.now = now }
+
+// SetIntervalForTest drives the loop faster than a minute.
+func (n *Notifier) SetIntervalForTest(d time.Duration) { n.interval = d }
+
+// SetStoreTimeoutForTest ends a hanging store call sooner than a minute.
+func (n *Notifier) SetStoreTimeoutForTest(d time.Duration) { n.storeTimeout = d }
 
 // Run notifies on a ticker until the context ends. Call Prime first, before
 // the hub accepts ingest; Once retries it while it has not succeeded.
@@ -183,7 +205,7 @@ func (n *Notifier) Prime(ctx context.Context) error {
 	if n.startedAt.IsZero() {
 		n.startedAt = now
 	}
-	events, err := n.store.CriticalEventsSince(ctx, now, now.Add(-Freshness))
+	events, err := n.freshEvents(ctx, now)
 	if err != nil {
 		return err
 	}
@@ -194,6 +216,13 @@ func (n *Notifier) Prime(ctx context.Context) error {
 	}
 	n.primed = true
 	return nil
+}
+
+// freshEvents reads the critical events inside the freshness window.
+func (n *Notifier) freshEvents(ctx context.Context, now time.Time) ([]Event, error) {
+	ctx, cancel := n.storeCtx(ctx)
+	defer cancel()
+	return n.store.CriticalEventsSince(ctx, now, now.Add(-Freshness))
 }
 
 // hostBatch is everything one message about one host will say.
@@ -222,12 +251,17 @@ type hostBatch struct {
 func (n *Notifier) Once(ctx context.Context) error {
 	now := n.now()
 
-	if err := n.store.PruneMutes(ctx, now); err != nil {
+	storeCtx, cancel := n.storeCtx(ctx)
+	err := n.store.PruneMutes(storeCtx, now)
+	cancel()
+	if err != nil {
 		slog.Error("prune mutes failed", "area", "notify", logging.Err(err))
 	}
 
 	var errs []error
-	conds, err := n.store.PendingConditions(ctx, now, n.repeat)
+	storeCtx, cancel = n.storeCtx(ctx)
+	conds, err := n.store.PendingConditions(storeCtx, now, n.repeat)
+	cancel()
 	if err != nil {
 		errs = append(errs, err)
 	}
@@ -238,7 +272,7 @@ func (n *Notifier) Once(ctx context.Context) error {
 		if err := n.Prime(ctx); err != nil {
 			errs = append(errs, err)
 		}
-	} else if events, err = n.store.CriticalEventsSince(ctx, now, now.Add(-Freshness)); err != nil {
+	} else if events, err = n.freshEvents(ctx, now); err != nil {
 		errs = append(errs, err)
 	}
 
@@ -346,7 +380,10 @@ func (n *Notifier) record(ctx context.Context, b *hostBatch, now time.Time) {
 	}
 	marked := append(append([]Condition{}, b.conditions...), b.done...)
 	if len(marked) > 0 {
-		if err := n.store.MarkNotified(ctx, marked, now); err != nil {
+		storeCtx, cancel := n.storeCtx(ctx)
+		err := n.store.MarkNotified(storeCtx, marked, now)
+		cancel()
+		if err != nil {
 			// The message went out and the mark did not stick, so the next
 			// tick repeats it. Rare, and a duplicate beats a silence.
 			slog.Error("mark notified failed", "area", "notify", "host", b.hostname, logging.Err(err))
@@ -380,7 +417,9 @@ func (n *Notifier) logMessage(ctx context.Context, b *hostBatch, now time.Time) 
 		severity = "warning"
 	}
 	rec := notification(alerts, b.outcome, b.failed)
-	if err := n.store.RecordNotification(ctx, b.hostID, now, severity, rec); err != nil {
+	storeCtx, cancel := n.storeCtx(ctx)
+	defer cancel()
+	if err := n.store.RecordNotification(storeCtx, b.hostID, now, severity, rec); err != nil {
 		slog.Error("record message failed", "area", "notify", "host", b.hostname, logging.Err(err))
 	}
 }

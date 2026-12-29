@@ -29,6 +29,10 @@ const Interval = 5 * time.Minute
 // must not send one message per step.
 const cooldown = time.Hour
 
+// storeTimeout ends a query that never returns, on a lock say, which would
+// otherwise block the loop for good without a log line.
+const storeTimeout = time.Minute
+
 // The caps keep a message within what every channel takes: Pushover stops at
 // 1024 characters, and Telegram refuses a message past its limit, which would
 // then fail on every retry. The hub's log has the full list and errors.
@@ -58,6 +62,11 @@ type Watcher struct {
 	sender Sender
 	repeat time.Duration
 
+	// interval and storeTimeout are always the constants in production;
+	// fields only so a test need not wait them out.
+	interval     time.Duration
+	storeTimeout time.Duration
+
 	// suspects are the jobs overdue on the previous pass. A job counts from
 	// the second one: after a long downtime every job is overdue until the
 	// scheduler has caught up.
@@ -75,13 +84,20 @@ type Watcher struct {
 func New(store Store, sender Sender, repeat time.Duration) *Watcher {
 	return &Watcher{
 		store: store, sender: sender, repeat: repeat,
+		interval: Interval, storeTimeout: storeTimeout,
 		suspects: map[int32]bool{}, logged: map[int32]bool{}, announced: map[int32]bool{},
 	}
 }
 
+// SetIntervalForTest drives the loop faster than every five minutes.
+func (w *Watcher) SetIntervalForTest(d time.Duration) { w.interval = d }
+
+// SetStoreTimeoutForTest ends a hanging query sooner than a minute.
+func (w *Watcher) SetStoreTimeoutForTest(d time.Duration) { w.storeTimeout = d }
+
 // Run checks on a ticker until the context ends.
 func (w *Watcher) Run(ctx context.Context) {
-	ticker := time.NewTicker(Interval)
+	ticker := time.NewTicker(w.interval)
 	defer ticker.Stop()
 	for {
 		select {
@@ -98,7 +114,9 @@ func (w *Watcher) Run(ctx context.Context) {
 // Once runs a single pass. A failed read changes nothing: it says nothing
 // about the jobs.
 func (w *Watcher) Once(ctx context.Context, now time.Time) error {
-	overdue, err := w.store.OverdueJobs(ctx, now)
+	storeCtx, cancel := context.WithTimeout(ctx, w.storeTimeout)
+	overdue, err := w.store.OverdueJobs(storeCtx, now)
+	cancel()
 	if err != nil {
 		return err
 	}
