@@ -212,6 +212,15 @@ docker compose restart timescaledb
 docker compose up -d
 ```
 
+The image also installs the extension into the `postgres` database, which Netra
+does not use and the hub does not update. An old version left there can make the
+database log `job 3 threw an error` every six hours while the hub reports no
+failing job. Netra's data is not affected. Remove it once:
+
+```sh
+docker compose exec timescaledb psql -X -U netra -d postgres -c 'DROP EXTENSION timescaledb'
+```
+
 ---
 
 ## Notifications
