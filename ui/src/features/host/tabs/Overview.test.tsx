@@ -6,7 +6,6 @@ import type {
   MetricsResponse,
   Unit,
 } from "../../../lib/api";
-import { ABSENT } from "../../../lib/format";
 import { Overview, needsAttention } from "./Overview";
 import { catalogueOf } from "../../fleet/conditions";
 import type { ConditionKindInfo, ConditionRow } from "../../../lib/api";
@@ -180,94 +179,16 @@ function renderOverview(over: Partial<Parameters<typeof Overview>[0]> = {}) {
   );
 }
 
-/** The Machine card, as "name: value" per row. */
-function facts() {
-  return screen.queryAllByRole("term").map(
-    // The value is the term's own row's, not the next one in the document.
-    (term) => `${term.textContent}: ${term.nextElementSibling?.textContent}`,
-  );
-}
-
-describe("Overview system facts", () => {
-  // GOOS is a build constant, so an agent that could not read /etc/os-release
-  // falls back to it and the page used to print the compiler's token.
-  it("names the operating system rather than printing GOOS", () => {
-    renderOverview({ host: { ...host, os_name: "linux" } });
-    expect(facts()).toContain("System: Linux");
-  });
-
-  it("does not title-case its way to Darwin and Freebsd", () => {
-    renderOverview({ host: { ...host, os_name: "darwin" } });
-    expect(facts()).toContain("System: macOS");
-  });
-
-  // ~32 GiB of MemTotal. Decimally this reads "33.3 GB", which is above the
-  // capacity the machine actually has.
-  it("states installed memory in the binary units it was sold in", () => {
-    renderOverview({ host: { ...host, memory_total: 33_260_000_000 } });
-    expect(facts()).toContain("Memory: 31 GiB");
-  });
-
-  it("states what the machine is and where", () => {
-    renderOverview();
-    expect(facts()).toEqual([
-      "System: Ubuntu 24.04",
-      "Kernel: 6.8.0-31-generic, amd64",
-      "Processor: EPYC 7003, 4 cores, 8 threads",
-      "Memory: 7.5 GiB",
-      "Location: Roubaix, France, OVH, RBX2",
-      "Agent: 0.4.1",
-    ]);
-  });
-
-  // A fact the agent never reported is not written: a dash is a placeholder
-  // for a value that should be there, and a VPS without a cpu_model is not
-  // missing anything.
-  it("omits a fact the host never reported rather than writing a dash", () => {
-    renderOverview({
-      host: {
-        ...host,
-        kernel: null,
-        cpu_model: null,
-        location: null,
-        provider: null,
-        facility: null,
-        cores: 1,
-        threads: 1,
-      },
-    });
-    expect(facts()).toEqual([
-      "System: Ubuntu 24.04",
-      "Kernel: amd64",
-      "Processor: 1 core",
-      "Memory: 7.5 GiB",
-      "Agent: 0.4.1",
-    ]);
-    expect(facts().join(" ")).not.toContain(ABSENT);
-  });
-
-  it("draws no card at all for a host that reported nothing", () => {
-    renderOverview({
-      host: {
-        ...host,
-        os_name: null,
-        kernel: null,
-        arch: null,
-        cpu_model: null,
-        cores: null,
-        memory_total: null,
-        location: null,
-        provider: null,
-        facility: null,
-        agent_version: null,
-      },
-    });
-    expect(screen.queryByText("Machine")).toBeNull();
-    expect(facts()).toEqual([]);
-  });
-});
-
 describe("Overview", () => {
+  it("draws the readings, the events and the filesystems, in that order", () => {
+    renderOverview();
+    expect(
+      screen
+        .getAllByRole("region")
+        .map((region) => region.getAttribute("aria-label")),
+    ).toEqual(["Readings", "Events", "Filesystems"]);
+  });
+
   // "Nothing is wrong" and "netra could not be asked what is wrong" render
   // identically as an absent panel, and only one of them is a fact about this
   // host. Without this the failure is invisible: an offline host with a full
@@ -473,6 +394,21 @@ describe("the Events card", () => {
     expect(within(items[2]!).getByRole("img", { name: "info" }));
   });
 
+  it("names each event's type as the Events tab does", () => {
+    renderOverview({
+      events: [
+        event(1, "info"),
+        { ...event(2, "warning"), type: "link_change", subject: "eth0" },
+      ],
+    });
+    const card = screen.getByRole("region", { name: "Events" });
+    expect(
+      within(card)
+        .getAllByRole("listitem")
+        .map((li) => li.querySelector(".evtype")?.textContent),
+    ).toEqual(["link_change", "unit_failed"]);
+  });
+
   it("hands the rest over to the Events tab", () => {
     renderOverview({
       events: Array.from({ length: 11 }, (_, i) => event(i, "info")),
@@ -514,32 +450,6 @@ describe("the Events card", () => {
     unmount();
     renderOverview({ events: null });
     expect(screen.getByText("No events have been read yet."));
-  });
-});
-
-describe("the Docker CPU panel", () => {
-  const containers = (n: number) =>
-    response({
-      family: "container",
-      key_columns: ["container"],
-      columns: ["cpu_pct", "mem_used", "mem_limit"],
-      series: Array.from({ length: n }, (_, i) => ({
-        key: { container: `stack/svc-${i}` },
-        points: [[1_786_323_540_000, i + 1, 10, null]],
-      })),
-    });
-
-  it("draws the heaviest containers on a host that runs any", () => {
-    renderOverview({ containerMetrics: containers(3) });
-    const panel = screen.getByRole("region", { name: "Docker CPU chart" });
-    // The plot is not a button; the (i) beside the title is the only one.
-    expect(panel.querySelector(".plotfit svg")).not.toBeNull();
-    expect(panel.querySelector(".plotfit button")).toBeNull();
-  });
-
-  it("draws nothing on a host without containers", () => {
-    renderOverview({ containerMetrics: containers(0) });
-    expect(screen.queryByRole("region", { name: /Docker CPU/ })).toBeNull();
   });
 });
 
