@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"flag"
-	"fmt"
 	"log/slog"
 	"net"
 	"os"
@@ -81,8 +80,8 @@ func run() error {
 	}
 
 	// SIGINT/SIGTERM end the whole run, startup included: a stop while
-	// Migrate waits on another replica's lock, or OIDC discovery hangs, unwinds
-	// through the defers instead of killing the process mid-way.
+	// Migrate waits on another replica's lock unwinds through the defers instead
+	// of killing the process mid-way.
 	ctx, stop := kitrun.Context(context.Background())
 	defer stop()
 
@@ -96,34 +95,28 @@ func run() error {
 		return err
 	}
 
-	// Browser sign-in, when configured. Discovery is a network call, so it
-	// happens once here rather than on the first login attempt: a provider that
-	// cannot be reached should stop the hub starting, not surface as a broken
-	// button to whoever tries first. The admin token still works either way,
-	// which is what makes failing here safe -- there is a way back in.
-	var oidcSvc *kitauth.OIDC
+	// Browser sign-in, when configured. Discovery is a network call and runs in
+	// the background, retried until it succeeds: exiting because the provider is
+	// down would take ingest and alerting down with it. Until then the sign-in
+	// routes answer 503 and the admin token is the way in. A bad configuration
+	// has already stopped the start in config.Load.
+	var oidcSvc *httpapi.LazyOIDC
 	if cfg.OIDC.Enabled() {
-		// Bounded, because "cannot be reached" includes an issuer that drops
-		// packets rather than refusing them. On the process-lifetime context
-		// that discovery would hang here forever: the hub never binds, never
-		// logs a reason, and only a SIGTERM ends it.
-		discovery, cancel := context.WithTimeout(ctx, 15*time.Second)
-		oidcSvc, err = kitauth.NewOIDC(discovery, kitauth.OIDCConfig{
-			Issuer:       cfg.OIDC.Issuer,
-			ClientID:     cfg.OIDC.ClientID,
-			ClientSecret: cfg.OIDC.ClientSecret,
-			RedirectURL:  cfg.RedirectURL(),
-			// No "groups": netra has one role, so the claim would be requested
-			// and then ignored.
-			Scopes:       []string{"openid", "profile", "email"},
-			CookiePrefix: "netra_",
-			Secure:       true,
+		log := slog.With("area", "login", "issuer", cfg.OIDC.Issuer, "redirect", cfg.RedirectURL())
+		oidcSvc = httpapi.NewLazyOIDC(log, func(ctx context.Context) (*kitauth.OIDC, error) {
+			return kitauth.NewOIDC(ctx, kitauth.OIDCConfig{
+				Issuer:       cfg.OIDC.Issuer,
+				ClientID:     cfg.OIDC.ClientID,
+				ClientSecret: cfg.OIDC.ClientSecret,
+				RedirectURL:  cfg.RedirectURL(),
+				// No "groups": netra has one role, so the claim would be requested
+				// and then ignored.
+				Scopes:       []string{"openid", "profile", "email"},
+				CookiePrefix: "netra_",
+				Secure:       true,
+			})
 		})
-		cancel()
-		if err != nil {
-			return fmt.Errorf("oidc init: %w", err)
-		}
-		slog.Info("browser sign-in enabled", "issuer", cfg.OIDC.Issuer, "redirect", cfg.RedirectURL())
+		go oidcSvc.Run(ctx)
 	}
 
 	// The hub's first background loop, and the reason it has to be one: every

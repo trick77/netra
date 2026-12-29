@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	kitauth "github.com/trick77/ship/kit/auth"
 	"github.com/trick77/ship/kit/httpx"
 
 	"github.com/trick77/netra/internal/hub/admin"
@@ -34,7 +33,7 @@ import (
 // until somebody adds it to that list.
 //
 // channels are the notification channels, nil when notifications are off.
-func NewRouter(a *auth.Authenticator, s *store.Store, cfg config.Config, oidcSvc *kitauth.OIDC,
+func NewRouter(a *auth.Authenticator, s *store.Store, cfg config.Config, oidcSvc *LazyOIDC,
 	channels NotifyChannels) http.Handler {
 	svc := admin.NewService(s.Pool())
 	rd := read.NewService(s.Pool())
