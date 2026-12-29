@@ -23,6 +23,7 @@ import type { OverlaySeries } from "./Overlay";
 import { ChartFigure } from "./ChartFigure";
 import { peak } from "./scale";
 import { useMeasuredWidth } from "./useMeasuredWidth";
+import { InfoTip } from "../InfoTip";
 import { ABSENT } from "../../lib/format";
 
 const FIGURE_HEIGHT = 160;
@@ -152,6 +153,9 @@ export function ChartButton({
 export interface ExpandableProps {
   /** Names the figure, and the button unless `label` overrides it. */
   title: string;
+  /** What the chart measures, behind an (i) beside the figure's title. Given
+   * only where the title is not enough. */
+  about?: string;
   unit?: string;
   /** The series the small chart draws, in its colours. */
   series: OverlaySeries[];
@@ -245,6 +249,7 @@ export function Expandable(props: ExpandableProps) {
 function Figure({
   id,
   title,
+  about,
   unit,
   series,
   min = 0,
@@ -278,6 +283,7 @@ function Figure({
     >
       <div className="xp-head">
         <h4>{title}</h4>
+        {about !== undefined && <InfoTip text={about} label={title} />}
         {unit && <span className="u">{unit}</span>}
       </div>
       <div ref={ref}>

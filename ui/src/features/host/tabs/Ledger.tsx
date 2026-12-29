@@ -219,6 +219,7 @@ export function Ledger({ groups, sources, fold = false }: LedgerProps) {
         return (
           <Expandable
             title={row.name}
+            about={row.spec.about}
             unit={row.spec.unit}
             series={series}
             // The sparkline's own extent: it is free-scaled.

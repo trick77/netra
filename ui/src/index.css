@@ -2236,14 +2236,18 @@ tbody tr:hover .host-cell-name {
    right-most column of the .sm grid, off the page. Against the header the
    bubble starts where the title does, and a .sm column is at least 292px, so
    it cannot leave the card it belongs to. `position: static` on .itip is what
-   hands the absolute positioning up to the header. */
-.smp .t {
+   hands the absolute positioning up to the header. An expanded figure's
+   header likewise: .xp-fig scrolls sideways, so it would clip the bubble. */
+.smp .t,
+.xp-head {
   position: relative;
 }
-.smp .t .itip {
+.smp .t .itip,
+.xp-head .itip {
   position: static;
 }
-.smp .t .itipbub {
+.smp .t .itipbub,
+.xp-head .itipbub {
   left: 0;
 }
 .smp.na {

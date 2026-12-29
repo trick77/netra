@@ -2,7 +2,13 @@
 // Column<HostRow>[] this file produces and owns no idea of its own about
 // "what a host row looks like", so a column added here is a column the fleet
 // shows; there is no second place one could go missing from.
-import { createContext, useContext, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import type { Column } from "../../ui/Table";
 import { UsageBar } from "../../ui/UsageBar";
 import { indexAt } from "../../ui/charts/cursor";
@@ -549,6 +555,9 @@ export interface OpenHost {
   open: string | null;
   /** Opens this host in place of whichever is open, or closes it. */
   toggle: (hostId: string) => void;
+  /** Told which chart button is about to toggle its host, for a list that
+   * hands the focus back to it. */
+  onPress?: (button: HTMLElement) => void;
 }
 
 /** Which host of the fleet list is open. Null where there is no list to open
@@ -572,6 +581,16 @@ export function lanesId(hostId: string): string {
   return `host-lanes-${hostId}`;
 }
 
+/** Focuses the first of these the browser accepts. Which of a host's charts
+ * are drawn depends on the window's width, and focus() on one that is not, or
+ * that has left the page, does nothing. */
+export function focusFirst(candidates: Iterable<HTMLElement>): void {
+  for (const element of candidates) {
+    element.focus();
+    if (document.activeElement === element) return;
+  }
+}
+
 /** A host's small chart as the button that opens the host's reading lanes.
  * Every reading of a host opens the same four, so all of its buttons are
  * expanded together. A lane is what they open and is no button itself. */
@@ -587,15 +606,20 @@ function OpensHost({
   children: ReactNode;
 }) {
   const host = useContext(OpenHostContext);
+  const button = useRef<HTMLButtonElement>(null);
   if (host === null || layout === "lane") return children;
   const id = String(row.id);
   const expanded = host.open === id;
   return (
     <ChartButton
+      ref={button}
       className="inline"
       expanded={expanded}
       controls={expanded ? lanesId(id) : undefined}
-      onToggle={() => host.toggle(id)}
+      onToggle={() => {
+        if (button.current !== null) host.onPress?.(button.current);
+        host.toggle(id);
+      }}
       label={`Readings for ${row.hostname}: ${reading}`}
     >
       {children}

@@ -24,6 +24,7 @@ function Trend({
   min?: number;
   max?: number;
   fmt?: (n: number | null) => string;
+  about?: string;
 }) {
   return (
     <Expandable
@@ -219,6 +220,30 @@ describe("Expandable", () => {
 
     await userEvent.click(button("CPU"));
     expect(figure("CPU")).toBeNull();
+  });
+
+  it("explains the chart beside the figure's title, where told how", async () => {
+    const { rerender } = render(<Trend title="CPU" about="Time spent busy." />);
+    expect(screen.queryByRole("button", { name: "About CPU" })).toBeNull();
+
+    await userEvent.click(button("CPU"));
+    const tip = within(figure("CPU")!).getByRole("button", {
+      name: "About CPU",
+    });
+    await userEvent.click(tip);
+    expect(screen.getByRole("tooltip")).toHaveTextContent("Time spent busy.");
+
+    // Escape closes the tip first, the figure second.
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(figure("CPU")).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    expect(figure("CPU")).toBeNull();
+    expect(button("CPU")).toHaveFocus();
+
+    rerender(<Trend title="CPU" />);
+    await userEvent.click(button("CPU"));
+    expect(within(figure("CPU")!).queryByRole("button")).toBeNull();
   });
 });
 
