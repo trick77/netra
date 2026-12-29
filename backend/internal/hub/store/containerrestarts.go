@@ -220,12 +220,10 @@ func stableSortByTS(o []observation) {
 // carriesRestartData reports whether any sample for this key says anything
 // inspect-derived.
 //
-// The fast path out of the transaction below. A container on a host with no
-// Docker socket -- or one whose daemon refuses inspect -- can never produce a
-// restart event, because every rule in restartEvents needs a non-nil count on
-// both sides of a step. Those containers keep the single-statement upsert they
-// have always had, and only containers that could actually have restarted pay
-// for the transaction.
+// A container on a host with no Docker socket -- or one whose daemon refuses
+// inspect -- can never produce a restart event, because every rule in
+// restartEvents needs a non-nil count on both sides of a step. Those skip
+// reading the stored state first.
 func carriesRestartData(rows []*netrav1.ContainerSample, key string) bool {
 	for _, r := range rows {
 		if r.GetContainerKey() == key && (r.RestartCount != nil || r.StartedAtMs != nil) {

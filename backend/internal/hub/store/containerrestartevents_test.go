@@ -403,7 +403,8 @@ func TestIntegrationRepeatedRestartEventsAreAllStored(t *testing.T) {
 }
 
 // One container Postgres refuses must not take another container's restart down
-// with it. That is why the transaction is per container rather than per batch.
+// with it, whichever of the two write paths it takes. That is why each
+// container has a savepoint, and all share one commit.
 func TestIntegrationAPoisonContainerDoesNotLoseAnotherContainersRestart(t *testing.T) {
 	ctx := context.Background()
 	st := openMigrated(t)
@@ -419,9 +420,21 @@ func TestIntegrationAPoisonContainerDoesNotLoseAnotherContainersRestart(t *testi
 	// A NUL byte is the classic unstorable text value; it must be quarantined
 	// alone.
 	poison := restartSample("bad\x00key", base.Add(time.Minute), "nginx:1", u64(1), nil)
+	poisonNoCount := restartSample("bad\x00too", base.Add(time.Minute), "nginx:1", nil, nil)
 	good := restartSample("shop/web", base.Add(time.Minute), "nginx:1", u64(2), nil)
-	if _, err := st.InsertContainerSamples(ctx, id, []*netrav1.ContainerSample{poison, good}); err != nil {
+	goodNoCount := restartSample("shop/db", base.Add(time.Minute), "pg:1", nil, nil)
+	if _, err := st.InsertContainerSamples(ctx, id,
+		[]*netrav1.ContainerSample{poison, poisonNoCount, good, goodNoCount}); err != nil {
 		t.Fatalf("mixed batch: %v", err)
+	}
+
+	var stored int64
+	if err := st.Pool().QueryRow(ctx,
+		`SELECT count(*) FROM containers WHERE host_id = $1`, id).Scan(&stored); err != nil {
+		t.Fatalf("query containers: %v", err)
+	}
+	if stored != 2 {
+		t.Errorf("containers = %d, want the 2 good ones", stored)
 	}
 
 	var rows int64
