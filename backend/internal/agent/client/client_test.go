@@ -10,6 +10,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -236,10 +238,12 @@ func TestFlushRejectsUnauthorized(t *testing.T) {
 	if err == nil {
 		t.Fatal("Flush() succeeded against a 401, want an error")
 	}
-	// A revoked host must stop hammering the hub, so the buffer is cleared
-	// rather than replayed forever.
-	if c.BufferDepth() != 0 {
-		t.Fatalf("BufferDepth() = %d, want 0 after a 401", c.BufferDepth())
+	if !errors.Is(err, client.ErrUnauthorized) {
+		t.Fatalf("Flush() = %v, want ErrUnauthorized: Run's slow retry hangs on it", err)
+	}
+	// The token may be fixed on the hub, so the buffer waits for that.
+	if c.BufferDepth() != 1 {
+		t.Fatalf("BufferDepth() = %d, want 1 after a 401", c.BufferDepth())
 	}
 }
 
@@ -278,13 +282,13 @@ func (w countingWideCollector) Collect(ctx context.Context) (*collector.Result, 
 // At the production cadence it cannot: capacityFor caps the ring at
 // window/interval, and the 6h maximum window over a fixed 60s interval is 360
 // entries. On a 64-core host that is ~23,000 rows, just past one batch — so
-// the multi-batch behaviours below (drop-the-batch vs drop-the-ring,
-// first-batch backfill vs whole-replay backfill) are reachable in principle
-// but awkward to provoke. A millisecond interval takes the ring to
-// maxBufferSlots, and the wide collector makes each entry carry 641 rows, so
-// the guards themselves can be tested without buffering 20,000 scrapes. Few
-// wide scrapes rather than many narrow ones: each one's hub probe opens three
-// connections, and thousands in TIME_WAIT exhaust the machine's local ports.
+// the multi-batch behaviours below (first-batch backfill vs whole-replay
+// backfill) are reachable in principle but awkward to provoke. A millisecond
+// interval takes the ring to maxBufferSlots, and the wide collector makes each
+// entry carry 641 rows, so the guards themselves can be tested without
+// buffering 20,000 scrapes. Few wide scrapes rather than many narrow ones: each
+// one's hub probe opens three connections, and thousands in TIME_WAIT exhaust
+// the machine's local ports.
 func newDeepBufferClient(t *testing.T, url string) *client.Client {
 	t.Helper()
 	cfg := config.Config{
@@ -301,37 +305,283 @@ func newDeepBufferClient(t *testing.T, url string) *client.Client {
 	return client.NewWithInterval(cfg, collectors, time.Millisecond)
 }
 
-// The 401 path must drop the WHOLE ring, not just the batch it attempted.
-//
-// The single-sample case above passes either way: with one sample buffered,
-// "drop the attempted batch" and "drop everything" are the same thing. With
-// more rows than maxBatchRows the two diverge, and the old
-// AckThrough(highest) left every sample beyond the first batch in the ring —
-// so a revoked agent stayed pinned near capacity while ScrapeOnce kept adding.
-func TestFlushOnUnauthorizedDropsTheEntireBufferNotJustTheBatch(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusUnauthorized)
+// bulkyCollector emits one event of a given size per scrape, numbered so a test
+// can tell WHICH scrapes arrived. One huge row keeps maxBatchRows out of the
+// picture: only the byte bound can split these.
+type bulkyCollector struct {
+	bytes   int
+	scrapes int
+	resends int
+}
+
+const bulkyEvent = "bulky"
+
+func (*bulkyCollector) Name() string { return "bulky" }
+func (b *bulkyCollector) Collect(context.Context) (*collector.Result, error) {
+	b.scrapes++
+	return &collector.Result{Events: []*netrav1.Event{{
+		TsMs:       time.Now().UnixMilli(),
+		Type:       bulkyEvent,
+		Subject:    strconv.Itoa(b.scrapes),
+		DetailJson: strings.Repeat("x", b.bytes),
+	}}}, nil
+}
+func (b *bulkyCollector) ResendInventory() { b.resends++ }
+
+// wantBulkyScrapes fails unless exactly the scrapes from..to arrived, each once
+// and in order.
+func wantBulkyScrapes(t *testing.T, reqs []*netrav1.IngestRequest, from, to int) {
+	t.Helper()
+	var got, want []string
+	for _, req := range reqs {
+		for _, ev := range req.GetEvents() {
+			if ev.GetType() == bulkyEvent {
+				got = append(got, ev.GetSubject())
+			}
+		}
+	}
+	for i := from; i <= to; i++ {
+		want = append(want, strconv.Itoa(i))
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("scrapes delivered = %v, want %v", got, want)
+	}
+}
+
+// limitedHub records what it accepts and answers 413 to any larger body.
+type limitedHub struct {
+	recorder
+	limit    int
+	rejected atomic.Int64
+}
+
+func (h *limitedHub) start(t *testing.T) *httptest.Server {
+	t.Helper()
+	record := h.handler(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Read whole before refusing: closing on an unread upload can reach
+		// the client as a connection reset instead of the 413.
+		raw, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read body: %v", err)
+			return
+		}
+		if len(raw) > h.limit {
+			h.rejected.Add(1)
+			w.WriteHeader(http.StatusRequestEntityTooLarge)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(raw))
+		record.ServeHTTP(w, r)
 	}))
 	t.Cleanup(srv.Close)
+	return srv
+}
 
-	c := newDeepBufferClient(t, srv.URL)
+// A backlog can pass maxBatchRows and still encode to more than the hub takes.
+func TestFlushSplitsABacklogLargerThanTheBodyLimit(t *testing.T) {
+	// Given: a hub with the production cap that asks for metadata once.
+	hub := &limitedHub{limit: 4 << 20}
+	hub.respond = func(req *netrav1.IngestRequest) *netrav1.IngestResponse {
+		return &netrav1.IngestResponse{AckSeq: req.GetSeq(), RequestMetadata: req.GetSeq() == 1}
+	}
+	srv := hub.start(t)
+	c := client.New(testConfig(srv.URL), []collector.Collector{&bulkyCollector{bytes: 200 << 10}})
 	ctx := context.Background()
+	c.ScrapeOnce(ctx)
+	if err := c.Flush(ctx); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
 
-	// Comfortably more than one maxBatchRows worth: 40 scrapes from the wide
-	// collector is 40 host rows plus 25,600 core rows.
-	const buffered = 40
-	for i := 0; i < buffered; i++ {
+	// And: ~8 MiB of backlog, so the first build is thrown away.
+	const backlog = 40
+	for range backlog {
 		c.ScrapeOnce(ctx)
 	}
-	if got := c.BufferDepth(); got != buffered {
-		t.Fatalf("BufferDepth() = %d before the flush, want %d", got, buffered)
+
+	// When: it drains. Every flush delivers at least one scrape.
+	for i := 0; i < backlog && c.BufferDepth() > 0; i++ {
+		if err := c.Flush(ctx); err != nil {
+			t.Fatalf("Flush: %v", err)
+		}
 	}
 
-	if err := c.Flush(ctx); err == nil {
-		t.Fatal("Flush() succeeded against a 401, want an error")
-	}
+	// Then: everything arrived and nothing was ever refused.
 	if got := c.BufferDepth(); got != 0 {
-		t.Fatalf("BufferDepth() = %d after a 401, want 0 — the whole buffer must go, not one batch", got)
+		t.Fatalf("BufferDepth() = %d, want 0", got)
+	}
+	if got := hub.rejected.Load(); got != 0 {
+		t.Errorf("hub rejected %d bodies as too large, want 0", got)
+	}
+	reqs := hub.all()
+	if len(reqs) < 3 {
+		t.Errorf("backlog took %d POSTs, want several", len(reqs)-1)
+	}
+	wantBulkyScrapes(t, reqs, 1, backlog+1)
+
+	// And: the discarded build did not use up the metadata the hub asked for.
+	if reqs[1].GetMetadata() == nil {
+		t.Error("the first POST of the backlog carried no metadata")
+	}
+}
+
+// A proxy with a smaller body limit than the hub's is only discovered by its
+// 413, which must cost a retry and not the batch.
+func TestRejectedBatchIsResentInSmallerParts(t *testing.T) {
+	// Given: something on the way that takes 1 MiB, and ~6 MiB of backlog.
+	hub := &limitedHub{limit: 1 << 20}
+	srv := hub.start(t)
+	col := &bulkyCollector{bytes: 100 << 10}
+	c := client.New(testConfig(srv.URL), []collector.Collector{col})
+	ctx := context.Background()
+	const backlog = 60
+	for range backlog {
+		c.ScrapeOnce(ctx)
+	}
+
+	// When: the first flush is refused.
+	var permErr *client.PermanentError
+	if err := c.Flush(ctx); !errors.As(err, &permErr) {
+		t.Fatalf("Flush() = %v, want a PermanentError", err)
+	}
+
+	// Then: nothing was dropped.
+	if got := c.BufferDepth(); got != backlog {
+		t.Fatalf("BufferDepth() = %d after a 413 on a batch, want %d", got, backlog)
+	}
+
+	// When: the agent keeps flushing.
+	for i := 0; i < 2*backlog && c.BufferDepth() > 0; i++ {
+		if err := c.Flush(ctx); err != nil && !errors.As(err, &permErr) {
+			t.Fatalf("Flush: %v", err)
+		}
+	}
+
+	// Then: every scrape arrived, as replayed history.
+	if got := c.BufferDepth(); got != 0 {
+		t.Fatalf("BufferDepth() = %d, want 0", got)
+	}
+	wantBulkyScrapes(t, hub.all(), 1, backlog)
+	for i, req := range hub.all() {
+		if !req.GetBackfill() {
+			t.Errorf("request %d had backfill=false during the replay", i+1)
+		}
+	}
+
+	// And: the limit is remembered, so a second backlog is not refused again.
+	rejected := hub.rejected.Load()
+	for range backlog {
+		c.ScrapeOnce(ctx)
+	}
+	for i := 0; i < backlog && c.BufferDepth() > 0; i++ {
+		if err := c.Flush(ctx); err != nil {
+			t.Fatalf("Flush of the second backlog: %v", err)
+		}
+	}
+	if got := hub.rejected.Load(); got != rejected {
+		t.Errorf("hub rejected %d more bodies, want 0 once the limit is known", got-rejected)
+	}
+	wantBulkyScrapes(t, hub.all(), 1, 2*backlog)
+
+	// And: no loss is reported, and no inventory has to be sent again. More
+	// than one event is fine: a small batch may pass before the limit is found.
+	events := hubEvents(hub.all())
+	if len(events) == 0 {
+		t.Fatal("got no hub event, want the refused batch reported")
+	}
+	for _, ev := range events {
+		detail := hubDetail(t, ev)
+		if detail["reason"] != "rejected" {
+			t.Errorf("reason = %v, want rejected", detail["reason"])
+		}
+		if lost, ok := detail["lost"]; ok {
+			t.Errorf("lost = %v, want none reported", lost)
+		}
+	}
+	if col.resends != 0 {
+		t.Errorf("inventory re-armed %d times, want 0: nothing was lost", col.resends)
+	}
+}
+
+// A rejected token costs only what the ring evicts while it lasts.
+func TestBufferSurvivesARejectedToken(t *testing.T) {
+	tests := []struct {
+		name        string
+		slots       int
+		firstKept   int
+		wantLost    float64
+		wantResends int
+	}{
+		{name: "backlog fits the ring", slots: 60, firstKept: 1},
+		{name: "ring overflows", slots: 3, firstKept: 3, wantLost: 2, wantResends: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given: a hub that rejects the token.
+			var revoked atomic.Bool
+			revoked.Store(true)
+			rec := &recorder{}
+			record := rec.handler(t)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if revoked.Load() {
+					w.WriteHeader(http.StatusUnauthorized)
+					return
+				}
+				record.ServeHTTP(w, r)
+			}))
+			t.Cleanup(srv.Close)
+
+			cfg := testConfig(srv.URL)
+			cfg.BufferWindow = time.Duration(tt.slots) * config.ScrapeInterval
+			col := &bulkyCollector{bytes: 1}
+			c := client.New(cfg, []collector.Collector{col})
+			ctx := context.Background()
+
+			// When: five scrapes are taken, with a 401 after the first and last.
+			c.ScrapeOnce(ctx)
+			if err := c.Flush(ctx); !errors.Is(err, client.ErrUnauthorized) {
+				t.Fatalf("Flush() = %v, want ErrUnauthorized", err)
+			}
+			for range 4 {
+				c.ScrapeOnce(ctx)
+			}
+			if err := c.Flush(ctx); !errors.Is(err, client.ErrUnauthorized) {
+				t.Fatalf("Flush() = %v, want ErrUnauthorized", err)
+			}
+
+			// And: the token is accepted again.
+			revoked.Store(false)
+			if err := c.Flush(ctx); err != nil {
+				t.Fatalf("Flush after the token was fixed: %v", err)
+			}
+
+			// Then: what the ring still held arrived, as replayed history.
+			wantBulkyScrapes(t, rec.all(), tt.firstKept, 5)
+			if !rec.last().GetBackfill() {
+				t.Error("backfill = false on the scrapes buffered during the 401s")
+			}
+			if col.resends != tt.wantResends {
+				t.Errorf("inventory re-armed %d times, want %d", col.resends, tt.wantResends)
+			}
+
+			// And: the event riding the next scrape counts evictions, once.
+			c.ScrapeOnce(ctx)
+			if err := c.Flush(ctx); err != nil {
+				t.Fatalf("Flush carrying the event: %v", err)
+			}
+			events := hubEvents(rec.all())
+			if len(events) != 1 {
+				t.Fatalf("got %d hub events, want 1", len(events))
+			}
+			detail := hubDetail(t, events[0])
+			if detail["reason"] != "token-rejected" {
+				t.Errorf("reason = %v, want token-rejected", detail["reason"])
+			}
+			lost, _ := detail["lost"].(float64)
+			if lost != tt.wantLost {
+				t.Errorf("lost = %v, want %v", lost, tt.wantLost)
+			}
+		})
 	}
 }
 
@@ -1091,11 +1341,9 @@ func TestFlushCarriesPerCoreRowsAndDropsFailedCollectors(t *testing.T) {
 	}
 }
 
-// The batch bound exists to keep a body inside the hub's 4 MiB cap. Counting
-// scrapes stopped being a proxy for body size the moment a scrape started
-// carrying per-entity rows: 2000 scrapes from a 64-core host is 130,000 rows,
-// and the resulting 413 would repeat forever, because the ring re-sends the
-// same oversized prefix on every flush.
+// The row bound keeps Flush from building a deep ring whole only to halve it.
+// Counting scrapes says nothing about size: 2000 scrapes from a 64-core host is
+// 130,000 rows.
 func TestFlushBoundsBatchByTotalRowsNotScrapeCount(t *testing.T) {
 	// Given: a deep ring of wide scrapes, well past one batch of rows.
 	rec := &recorder{}

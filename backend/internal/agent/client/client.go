@@ -9,7 +9,6 @@ import (
 	"io"
 	"log/slog"
 	"maps"
-	"math"
 	"math/rand/v2"
 	"net"
 	"net/http"
@@ -39,24 +38,27 @@ const ingestPath = "/api/agent/v1/ingest"
 // cannot stall the agent indefinitely.
 const maxAdoptedRetryAfter = 10 * time.Minute
 
+// maxBodyBytes mirrors the hub's cap on an ingest body (httpapi.maxBodyBytes).
+// A copy, because the agent must not import hub packages.
+const maxBodyBytes = 4 << 20
+
+// bodyHeadroom is what Flush keeps free below maxBodyBytes, so a batch is
+// split before it brushes the cap rather than after the hub has refused it.
+const bodyHeadroom = 64 << 10
+
 // maxBatchRows caps how many rows one POST carries: host samples plus every
 // per-entity row riding with them.
 //
-// The hub caps an ingest body at 4 MiB (httpapi.maxBodyBytes). Sending an
-// over-sized ring whole would earn a 413 the agent can never recover from:
-// the ring only drops its oldest entry to make room for a new one, so it
-// stays at capacity and every later flush re-sends the same oversized body.
-// Draining a prefix per flush keeps every request comfortably inside the
-// hub's limit; AckThrough is prefix-based and seq is monotonic, so a partial
-// drain is exactly as safe as a whole one.
+// Only a cheap pre-bound: Client.bodyLimit is what keeps a body inside the
+// hub's cap, but measuring that takes a built request, and building a deep
+// ring whole just to halve it several times is work this avoids. 20000 rows at
+// a generous 100 bytes each is ~2 MB, so an ordinary batch fits first time.
 //
-// This counts ROWS, not scrapes. Counting scrapes was a sound proxy for body
-// size only while a scrape was one narrow row: a 64-core host now carries 65
-// rows per scrape, so 2000 scrapes would be 130,000 rows and blow the very
-// limit this constant exists to respect.
+// This counts ROWS, not scrapes: a 64-core host carries 65 rows per scrape, so
+// a scrape count says nothing about body size.
 //
-// 20000 rows at a generous 100 bytes each is ~2 MB, half the cap, leaving
-// room for the metadata block and for the families that later 1C PRs add.
+// AckThrough is prefix-based and seq is monotonic, so a partial drain is
+// exactly as safe as a whole one.
 const maxBatchRows = 20000
 
 // maxBufferSlots caps the ring's capacity in entries, independently of the
@@ -87,8 +89,9 @@ func (e *RetryAfterError) Error() string { return e.err.Error() }
 func (e *RetryAfterError) Unwrap() error { return e.err }
 
 // PermanentError wraps a rejection that retrying cannot fix: the hub has
-// refused this BODY, not this moment. Flush drops the batch that earned it
-// rather than offering it again.
+// refused this BODY, not this moment. Flush never offers the same body again:
+// a batch of several scrapes goes out in smaller parts, a single scrape, which
+// cannot be split, is dropped.
 type PermanentError struct {
 	err error
 }
@@ -119,6 +122,13 @@ type Client struct {
 	metadata     *netrav1.Metadata
 	metadataHash []byte
 	sendMetadata bool
+
+	// bodyLimit is the largest encoded body Flush sends when it can split the
+	// batch. It starts just under the hub's cap and only ever shrinks: a 413 on
+	// several scrapes means something on the way, typically a proxy, takes
+	// less. Kept until restart, since that something does not go away between
+	// two flushes.
+	bodyLimit int
 
 	// pendingSnapshot is the newest systemd unit snapshot the collector has
 	// produced but the hub has not acked.
@@ -245,6 +255,7 @@ func newClient(cfg config.Config, collectors []collector.Collector, interval tim
 		metadataHash:  HashMetadata(md),
 		// The hub asks for metadata when it needs it; nothing is assumed.
 		sendMetadata: false,
+		bodyLimit:    maxBodyBytes - bodyHeadroom,
 		startedAt:    time.Now(),
 	}
 }
@@ -327,10 +338,6 @@ func (c *Client) ScrapeOnce(ctx context.Context) *netrav1.HostSample {
 // loss, so a long outage re-arms ONCE on recovery instead of once a minute
 // throughout. Waiting also makes the re-armed set useful: emitted mid-outage it
 // would only join the queue of scrapes being dropped.
-//
-// This covers the 401 dump too. That path empties the ring and sets
-// inventoryLost, and the first flush that succeeds once the token is fixed
-// finds the ring empty and re-arms then.
 //
 // Cheap and idempotent -- it only clears a "last reported" marker, so a
 // re-arm after a drop that carried no inventory costs one redundant set.
@@ -741,11 +748,11 @@ func appendFamilies(s *buffer.Scrape, res *collector.Result) {
 // countRows is how many rows a scrape contributes to a request body: the host
 // row plus every per-entity row measured with it.
 //
-// The flush bound is expressed in rows because a scrape stopped being one row.
-// A family missing from this sum silently un-enforces the 4 MiB body limit --
-// nothing fails until a large host replays after an outage and 413s forever,
-// which is why TestScrapeRowCountCoversEveryFamily walks the struct rather
-// than trusting this list to stay complete.
+// The pre-bound is expressed in rows because a scrape stopped being one row.
+// A family missing from this sum silently weakens it -- nothing fails, a large
+// host's replay just builds oversized requests to throw away -- which is why
+// TestScrapeRowCountCoversEveryFamily walks the struct rather than trusting
+// this list to stay complete.
 func countRows(s *buffer.Scrape) int {
 	return 1 +
 		len(s.Cores) + len(s.Disks) + len(s.Sensors) + len(s.Nets) +
@@ -797,40 +804,10 @@ func (c *Client) refreshCapabilities() {
 // distinguish "not measured" from zero.
 func ptr[T any](v T) *T { return &v }
 
-// Flush posts every buffered sample, oldest first, and drops the ones the hub
-// acknowledges.
-func (c *Client) Flush(ctx context.Context) error {
-	pending := c.ring.Pending()
-	if len(pending) == 0 {
-		return nil
-	}
-
-	// Send at most maxBatchRows per POST, oldest first. Pending is ordered and
-	// AckThrough drops a prefix, so the remainder simply goes out on the next
-	// flush rather than being lost.
-	//
-	// Counted in rows rather than scrapes: a scrape now carries its host row
-	// plus every per-entity row measured with it, so the scrape count says
-	// nothing about the encoded body size.
-	// Seeded with the snapshot, which rides this POST without being drawn from
-	// pending and so would otherwise be invisible to the bound. 400 units is a
-	// meaningful share of maxBatchRows, and a bound that does not know about
-	// them is a bound that stops holding on exactly the large hosts it exists
-	// for.
-	rows := len(c.pendingSnapshot.GetUnits()) + len(c.pendingMdSnapshot.GetArrays()) +
-		len(c.pendingStuckTasks.GetTasks())
-	for i, e := range pending {
-		next := countRows(e.Scrape)
-		// The i > 0 guard lets a single oversized scrape through on its own.
-		// Without it a host whose scrape exceeds the cap would never flush,
-		// and the ring would fill and start dropping.
-		if i > 0 && rows+next > maxBatchRows {
-			pending = pending[:i]
-			break
-		}
-		rows += next
-	}
-
+// buildRequest packs pending into one request. It only reads the client's
+// one-shot state (metadata, snapshots): Flush may discard the result and build
+// a smaller one, and that state is spent by an ack, never by a build.
+func (c *Client) buildRequest(pending []buffer.Entry) *netrav1.IngestRequest {
 	samples := make([]*netrav1.HostSample, 0, len(pending))
 	req := &netrav1.IngestRequest{}
 	for _, e := range pending {
@@ -880,9 +857,8 @@ func (c *Client) Flush(ctx context.Context) error {
 			req.Packages = s.Packages
 		}
 	}
-	highest := pending[len(pending)-1].Seq
 
-	req.Seq = highest
+	req.Seq = pending[len(pending)-1].Seq
 	req.MetadataHash = c.metadataHash
 	req.HostSamples = samples
 	// Rides every POST until acked. Unlike the inventory families above it is
@@ -897,6 +873,48 @@ func (c *Client) Flush(ctx context.Context) error {
 	req.Backfill = c.replaying
 	if c.sendMetadata {
 		req.Metadata = c.metadata
+	}
+	return req
+}
+
+// Flush posts the oldest buffered scrapes, as many as fit one request, and
+// drops the ones the hub acknowledges.
+func (c *Client) Flush(ctx context.Context) error {
+	pending := c.ring.Pending()
+	if len(pending) == 0 {
+		return nil
+	}
+
+	// Send at most maxBatchRows per POST, oldest first. Pending is ordered and
+	// AckThrough drops a prefix, so the remainder simply goes out on the next
+	// flush rather than being lost.
+	//
+	// Seeded with the snapshots, which ride this POST without being drawn from
+	// pending and so would otherwise be invisible to the bound.
+	rows := len(c.pendingSnapshot.GetUnits()) + len(c.pendingMdSnapshot.GetArrays()) +
+		len(c.pendingStuckTasks.GetTasks())
+	for i, e := range pending {
+		next := countRows(e.Scrape)
+		// The i > 0 guard lets a single oversized scrape through on its own.
+		// Without it a host whose scrape exceeds the cap would never flush,
+		// and the ring would fill and start dropping.
+		if i > 0 && rows+next > maxBatchRows {
+			pending = pending[:i]
+			break
+		}
+		rows += next
+	}
+
+	// Rows vary too much in size to stand in for bytes, so the encoding itself
+	// is measured. Halving rather than estimating per scrape: the split is
+	// rare. A single scrape goes out whatever its size, it is the unit of
+	// sequence number and ack.
+	req := c.buildRequest(pending)
+	size := proto.Size(req)
+	for size > c.bodyLimit && len(pending) > 1 {
+		pending = pending[:len(pending)/2]
+		req = c.buildRequest(pending)
+		size = proto.Size(req)
 	}
 
 	resp, err := c.post(ctx, req)
@@ -920,72 +938,59 @@ func (c *Client) Flush(ctx context.Context) error {
 		c.tokenRejected = errors.Is(err, ErrUnauthorized)
 
 		if errors.Is(err, ErrUnauthorized) {
-			// The token is gone. Replaying forever would hammer the hub for
-			// nothing, so the buffer is dropped and the operator has to act.
+			// The buffer stays: the token may be fixed on the hub, or a proxy
+			// may have answered, and then all of it is deliverable. Run's
+			// unauthorizedRetry keeps the attempts slow meanwhile, and the
+			// ring is bounded. What it evicts is already accounted for --
+			// ScrapeOnce latches inventoryLost, endOutage reads
+			// ring.Dropped() -- so nothing is counted here.
 			//
-			// The WHOLE buffer, not just the batch that was attempted.
-			// AckThrough(highest) dropped only the prefix that fit in one
-			// maxBatchRows batch, out of the
-			// maxBufferSlots the ring can hold, and ScrapeOnce keeps adding on
-			// every tick — so a revoked token left the ring pinned at capacity
-			// indefinitely, which is exactly the state this branch says it is
-			// avoiding. math.MaxUint64 is above every sequence number the agent
-			// can issue.
-			// Counted before the dump, because after it there is nothing left
-			// to count. These are scrapes no retry will ever deliver, which is
-			// the difference between this and an ordinary outage.
-			c.outage.discarded += uint64(c.ring.Depth()) //nolint:gosec // a ring buffer depth, bounded by its fixed capacity
-			// Latched, not reported. An event written here would go into the
-			// next scrape and be dumped by the next 401 -- exactly what the
-			// inventory comment below says about a set emitted at this point.
-			// The run stays open and the first flush that succeeds, once the
-			// token is fixed, reports it with the whole discarded total.
+			// The reason is latched, not reported: the run stays open until a
+			// flush succeeds.
 			c.noteReason(reasonTokenRejected)
-			c.ring.AckThrough(math.MaxUint64)
-			// Everything just discarded may have included an inventory set the
-			// hub never saw. Noted rather than acted on now: the token is still
-			// rejected, so a set emitted here would go straight into the ring
-			// and be dumped again on the next attempt. The first flush that
-			// succeeds once the token is fixed re-arms.
-			c.inventoryLost = true
-			c.replaying = false
+			c.replaying = true
 			c.retryAfter = 0
 			return err
 		}
 
-		// A body the hub will never take. Retrying it is not resilience, it is
-		// a loop: the ring only drops its oldest entry to make room for a new
-		// one, so an undeliverable prefix stayed at the head forever and every
-		// later flush re-sent the identical bytes. maxBatchRows exists to keep
-		// a MULTI-scrape body inside the hub's 4 MiB cap, and the i > 0 guard
-		// in the batching above deliberately lets a single oversized scrape
-		// through on its own -- so the one case the row bound cannot cover is
-		// exactly the one that wedged. A host with a few thousand containers or
-		// processes reaches it, which is why the maxBufferSlots comment names
-		// those two families as the ones to revisit.
-		//
-		// Dropped through AckThrough(highest), the same prefix drop a success
-		// performs, so the seq accounting stays identical either way. The
-		// samples are lost -- they were never deliverable -- but the ring is
-		// free and the agent keeps reporting.
+		// A body that will never be taken, so the identical bytes must not go
+		// out again: the ring only drops its oldest entry to make room for a
+		// new one, and an undeliverable prefix would stay at the head forever.
 		var permErr *PermanentError
 		if errors.As(err, &permErr) {
-			slog.Error("hub permanently rejected a batch; dropping it to unblock the buffer",
-				logging.Err(err), "scrapes", len(samples), "rows", rows,
-				"buffer_depth", c.ring.Depth())
-			c.outage.discarded += uint64(len(samples))
-			// Not "unreachable": this hub answered, and refused the body. A
-			// host permanently over maxBatchRows hits this on every flush, and
-			// reporting it as an outage would put "Hub unreachable for 0 s" in
+			// Not "unreachable": this hub answered, and refused the body.
+			// Reporting it as an outage would put "Hub unreachable for 0 s" in
 			// the log of a hub that was never away.
 			c.noteReason(reasonRejectedBody)
-			c.ring.AckThrough(highest)
-			// The dropped batch may have carried an inventory set the hub never
+			c.retryAfter = 0
+
+			if len(pending) > 1 {
+				// The batch was too big, not any scrape in it. Halving what was
+				// just refused reaches a proxy's limit, which nobody tells the
+				// agent, within a few flushes.
+				c.bodyLimit = min(c.bodyLimit, size/2)
+				slog.Warn("batch rejected as too large; sending smaller ones from now on",
+					logging.Err(err), "scrapes", len(pending), "bytes", size,
+					"body_limit", c.bodyLimit, "buffer_depth", c.ring.Depth())
+				c.replaying = true
+				return err
+			}
+
+			// One scrape over the limit on its own: a host with several
+			// thousand containers. It cannot be split, so it is lost, but the
+			// ring is free and the agent keeps reporting. Dropped through
+			// AckThrough, the same prefix drop a success performs, so the seq
+			// accounting stays identical either way.
+			slog.Error("hub permanently rejected a batch; dropping it to unblock the buffer",
+				logging.Err(err), "scrapes", len(pending), "rows", countRows(pending[0].Scrape),
+				"bytes", size, "buffer_depth", c.ring.Depth())
+			c.outage.discarded++
+			c.ring.AckThrough(req.GetSeq())
+			// The dropped scrape may have carried an inventory set the hub never
 			// saw, exactly as an overflow drop would. Latched, not acted on
 			// here: resendInventory runs when the ring next reaches empty.
 			c.inventoryLost = true
-			c.retryAfter = 0
-			// Backfill only if there is still buffered history BEHIND the batch
+			// Backfill only if there is still buffered history BEHIND the scrape
 			// just dropped. Setting it unconditionally would flag the next
 			// scrape -- fresh, live, taken after the drop -- as replayed
 			// history, and the hub would invalidate aggregate ranges for a
@@ -1035,7 +1040,7 @@ func (c *Client) Flush(ctx context.Context) error {
 		// Run wait out a stale delay (up to maxAdoptedRetryAfter) for a
 		// failure the hub never asked to be retried slowly.
 		c.retryAfter = 0
-		return fmt.Errorf("hub returned ack_seq=0 for a batch of %d samples", len(samples))
+		return fmt.Errorf("hub returned ack_seq=0 for a batch of %d samples", len(pending))
 	}
 
 	c.ring.AckThrough(resp.GetAckSeq())
@@ -1106,9 +1111,8 @@ func (c *Client) post(ctx context.Context, req *netrav1.IngestRequest) (*netrav1
 		}
 	}
 	// A body the hub will never accept, however many times it is offered. 413
-	// is the one this batching is built around -- the hub caps an ingest body
-	// at httpapi.maxBodyBytes -- and it is a property of the BYTES, so the
-	// same bytes earn it again every time.
+	// is a property of the BYTES, from the hub's cap or a proxy's smaller one,
+	// so the same bytes earn it again every time.
 	//
 	// 400 deliberately does NOT belong here, however similar it looks. Both of
 	// the hub's 400 paths are transient by construction: one is "read body",
@@ -1116,9 +1120,7 @@ func (c *Client) post(ctx context.Context, req *netrav1.IngestRequest) (*netrav1
 	// proto.Unmarshal failure -- and since these bytes came straight out of
 	// proto.Marshal, an unmarshal failure means the body was truncated or
 	// corrupted in transit, which a resend fixes. Treating it as permanent
-	// threw a whole batch of buffered history away over one flaky upload. A
-	// proxy with a smaller body limit answers 413 as well, so nothing the drop
-	// is for is lost by leaving 400 on the retry path.
+	// would shrink bodyLimit, or throw a scrape away, over one flaky upload.
 	if httpResp.StatusCode == http.StatusRequestEntityTooLarge {
 		return nil, &PermanentError{err: fmt.Errorf("hub returned %s", httpResp.Status)}
 	}
@@ -1177,22 +1179,23 @@ const unauthorizedRetry = 5 * time.Minute
 //
 // The ring holds at most MaxBufferWindow/ScrapeInterval slots -- 360 at the 6h
 // maximum -- and maxBatchRows is 20000, so even a 64-core host's worst case of
-// ~23,000 buffered rows clears in two. Four leaves headroom for a host whose
-// per-scrape row count is larger than anything measured, while still bounding
-// how long this goroutine can stay away from ScrapeOnce and ctx.Done: Client's
-// fields are not mutex-guarded, so everything has to stay on this one
-// goroutine, and an unbounded drain loop would starve the scrape it exists to
-// preserve.
+// ~23,000 buffered rows clears in two. A host with fatter rows, or behind a
+// proxy with a small body limit, needs more POSTs and spreads them over several
+// ticks: every POST delivers at least one scrape and a tick adds one, so the
+// backlog still shrinks. The bound limits how long this goroutine can stay away
+// from ScrapeOnce and ctx.Done: Client's fields are not mutex-guarded, so
+// everything has to stay on this one goroutine, and an unbounded drain loop
+// would starve the scrape it exists to preserve.
 const maxDrainBatches = 4
 
 // drain flushes until the ring is empty, a flush fails, or maxDrainBatches
 // POSTs have gone out.
 //
-// Flush carries at most maxBatchRows per POST, so a backlog needs more than
-// one. Waiting a whole scrape interval between batches stretched recovery out
-// and made the hub invalidate its aggregate ranges once per batch instead of
-// once per recovery -- for no reason, since the hub has just demonstrated it is
-// up by accepting the previous one.
+// Flush carries at most maxBatchRows and bodyLimit per POST, so a backlog needs
+// more than one. Waiting a whole scrape interval between batches stretched
+// recovery out and made the hub invalidate its aggregate ranges once per batch
+// instead of once per recovery -- for no reason, since the hub has just
+// demonstrated it is up by accepting the previous one.
 //
 // Bounded rather than looping to empty. The ring keeps growing at one scrape
 // per tick, and an unbounded loop would hold this goroutine -- the only one
@@ -1240,8 +1243,10 @@ func (c *Client) flushOnShutdown() {
 		// changes that. Posting anyway is a guaranteed 401 that costs up to
 		// shutdownFlushTimeout of shutdown latency on every restart of a
 		// revoked agent -- and on a fleet redeploy, one such request per host.
+		// The buffer is lost with the process, up to a whole window of it, so
+		// the line says how much.
 		slog.Warn("skipping the final flush; the hub has rejected this agent's token",
-			"buffer_depth", depth)
+			"lost", depth)
 		return
 	}
 
