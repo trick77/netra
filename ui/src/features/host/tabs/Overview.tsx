@@ -53,6 +53,7 @@ import { FilesystemTable } from "./Storage";
 // mentioning, or a host warns in one place and reads clean in the other (#92)
 // -- and the way they agree now is that neither of them decides.
 import {
+  arraySentence,
   deviationReading,
   diskThresholds,
   driveSentence,
@@ -283,6 +284,17 @@ export function needsAttention(input: {
     });
   }
 
+  // One line per array, like the drives.
+  for (const row of rowsOf("array")) {
+    const sentence =
+      arraySentence(row) ??
+      `${row.subject}: ${kindLabel(input.catalogue, "array")}`;
+    out.push({
+      ...carry(row),
+      what: `${sentence}${staleNote(row, now)}`,
+    });
+  }
+
   for (const row of rowsOf("stuck-tasks")) {
     out.push({
       ...carry(row),
@@ -356,6 +368,7 @@ export function needsAttention(input: {
     "sporadic",
     "disk",
     "drive",
+    "array",
     "failed-units",
     "stuck-tasks",
     "temperature",

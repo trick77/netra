@@ -40,7 +40,6 @@ describe("mute wording", () => {
   });
 
   it("offers every event type the hub accepts", () => {
-    expect(MUTABLE_EVENT_TYPES).toContain("mdraid");
     expect(MUTABLE_EVENT_TYPES).toContain("hub");
     expect(MUTABLE_EVENT_TYPES).toContain("disk_error");
   });

@@ -900,6 +900,49 @@ describe("the attention band and the host's drives", () => {
     });
     expect(testee[0]!.since).toBeNull();
   });
+
+  it("names each degraded array and whether it is rebuilding", () => {
+    const array = (
+      subject: string,
+      over: Partial<ConditionRow>,
+    ): ConditionRow => drive(subject, "", { kind: "array", subject, ...over });
+    const testee = needsAttention({
+      ...quiet,
+      host,
+      conditions: [
+        array("md0", {
+          detail: { degraded: 1, raid_disks: 2, sync_action: "idle" },
+        }),
+        array("md1", {
+          severity: "warning",
+          detail: {
+            degraded: 1,
+            raid_disks: 4,
+            sync_action: "recover",
+            sync_done: 379,
+            sync_total: 1000,
+          },
+        }),
+      ],
+      now: new Date("2026-08-10T01:00:00Z"),
+    });
+    expect(testee).toEqual([
+      {
+        severity: "critical",
+        what: "md0: 1 of 2 members missing, not rebuilding",
+        since: "2026-08-10T00:00:00Z",
+        sinceAtLeast: false,
+        mute: { kind: "array", subject: "md0", open: true },
+      },
+      {
+        severity: "warning",
+        what: "md1: 1 of 4 members missing, rebuilding 37%",
+        since: "2026-08-10T00:00:00Z",
+        sinceAtLeast: false,
+        mute: { kind: "array", subject: "md1", open: true },
+      },
+    ]);
+  });
 });
 
 // A mute is set on the alert it silences, so only a line a notification

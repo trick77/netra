@@ -42,6 +42,7 @@ const KINDS: ConditionKindInfo[] = [
     },
   },
   { kind: "drive", label: "Drive errors", severity: "critical" },
+  { kind: "array", label: "Array degraded", severity: "critical" },
 ];
 
 const CATALOGUE = catalogueOf(KINDS);
@@ -691,5 +692,89 @@ describe("drive conditions", () => {
     const [condition] = hostConditions([drive()], CATALOGUE, NOW);
     expect(condition!.since).toBeNull();
     expect(condition!.evidence).toBeNull();
+  });
+});
+
+describe("array conditions", () => {
+  const array = (over: Partial<ConditionRow> = {}) =>
+    row({
+      kind: "array",
+      subject: "md0",
+      severity: "critical",
+      detail: {
+        degraded: 1,
+        raid_disks: 4,
+        level: "raid5",
+        sync_action: "idle",
+      },
+      ...over,
+    });
+  const rebuilding = {
+    degraded: 1,
+    raid_disks: 4,
+    level: "raid5",
+    sync_action: "recover",
+    sync_done: 379,
+    sync_total: 1000,
+  };
+
+  it("says how many members are missing and that nothing rebuilds them", () => {
+    const [condition] = hostConditions([array()], CATALOGUE, NOW);
+    expect(condition!.severity).toBe("critical");
+    expect(condition!.label).toBe("Array degraded");
+    expect(condition!.what).toBe("md0: 1 of 4 members missing, not rebuilding");
+    expect(condition!.since).toBe("2026-08-12T06:00:00Z");
+    expect(condition!.tab).toBe("storage");
+    expect(condition!.mute).toEqual({
+      kind: "array",
+      subject: "md0",
+      open: true,
+    });
+  });
+
+  it("says how far a rebuild is, rounded down", () => {
+    const [condition] = hostConditions(
+      [array({ severity: "warning", detail: rebuilding })],
+      CATALOGUE,
+      NOW,
+    );
+    expect(condition!.severity).toBe("warning");
+    expect(condition!.what).toBe("md0: 1 of 4 members missing, rebuilding 37%");
+  });
+
+  it("leaves the percentage out of a rebuild that carries no progress", () => {
+    const detail = { degraded: 1, raid_disks: 4, sync_action: "recover" };
+    const [condition] = hostConditions([array({ detail })], CATALOGUE, NOW);
+    expect(condition!.what).toBe("md0: 1 of 4 members missing, rebuilding");
+  });
+
+  it("names the worst array and counts the rest", () => {
+    const conditions = hostConditions(
+      [
+        array({ severity: "warning", detail: rebuilding }),
+        array({ id: 2, subject: "md1" }),
+      ],
+      CATALOGUE,
+      NOW,
+    );
+    expect(conditions).toHaveLength(1);
+    expect(conditions[0]!.what).toBe(
+      "md1: 1 of 4 members missing, not rebuilding (+1 more)",
+    );
+    expect(conditions[0]!.mute).toBeUndefined();
+  });
+
+  it("says when the reading is old", () => {
+    const [condition] = hostConditions(
+      [array({ stale: true, measured_ts: "2026-08-12T08:00:00Z" })],
+      CATALOGUE,
+      NOW,
+    );
+    expect(condition!.what).toContain("not rebuilding — not measured since");
+  });
+
+  it("still appears when the detail lost its count", () => {
+    const [condition] = hostConditions([array({ detail: {} })], CATALOGUE, NOW);
+    expect(condition!.what).toBe("md0: Array degraded");
   });
 });

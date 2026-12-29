@@ -70,6 +70,12 @@ func (s *Store) ScanConditions(ctx context.Context, now time.Time,
 		scan.Evaluated[conditions.KindDrive] = true
 	}
 
+	if err := s.scanArrays(ctx, &scan); err != nil {
+		logScanFailed("arrays", err)
+	} else {
+		scan.Evaluated[conditions.KindArray] = true
+	}
+
 	if err := s.scanStuckTasks(ctx, &scan); err != nil {
 		logScanFailed("stuck tasks", err)
 	} else {
@@ -771,6 +777,74 @@ func (s *Store) scanDrives(ctx context.Context, scan *conditions.Scan) error {
 				"urgency": int(worst.Urgency),
 			},
 		}
+	}
+	return nil
+}
+
+// scanArrays raises the array condition, one subject per md array.
+//
+// An array the host no longer has needs no rule here: the snapshot that leaves
+// it out deletes its row (ApplyMdSnapshot), and Diff resolves the condition as
+// vanished.
+func (s *Store) scanArrays(ctx context.Context, scan *conditions.Scan) error {
+	rows, err := s.pool.Query(ctx, `
+		SELECT m.host_id, m.name, m.ts, m.level, m.raid_disks, m.degraded,
+		       m.sync_action, m.sync_done, m.sync_total, hc.last_seen
+		  FROM md_arrays m
+		  JOIN host_current hc ON hc.host_id = m.host_id
+		 WHERE hc.last_seen IS NOT NULL`)
+	if err != nil {
+		return fmt.Errorf("query arrays: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var hostID int32
+		var name, level, syncAction string
+		var raidDisks, degraded int
+		var syncDone, syncTotal *int64
+		var readingTS, lastSeen time.Time
+		if err := rows.Scan(&hostID, &name, &readingTS, &level, &raidDisks, &degraded,
+			&syncAction, &syncDone, &syncTotal, &lastSeen); err != nil {
+			return fmt.Errorf("scan array: %w", err)
+		}
+
+		key := conditions.Key{HostID: hostID, Kind: conditions.KindArray, Subject: name}
+
+		// The agent sends every array on every scrape, so an old row on a host
+		// that still reports is a collector that cannot read sysfs. That says
+		// nothing about the array. Against the host's own last_seen, for the
+		// mount's reason.
+		if lastSeen.Sub(readingTS) > conditions.StaleAfter {
+			scan.Unjudged[key] = true
+			continue
+		}
+
+		scan.Seen[key] = true
+
+		severity := conditions.ArraySeverity(degraded, syncAction)
+		if severity == "" {
+			continue
+		}
+
+		detail := map[string]any{
+			"degraded":    degraded,
+			"raid_disks":  raidDisks,
+			"level":       level,
+			"sync_action": syncAction,
+		}
+		if syncDone != nil {
+			detail["sync_done"] = *syncDone
+		}
+		if syncTotal != nil {
+			detail["sync_total"] = *syncTotal
+		}
+		// No onset, so Diff fills in now: the row holds only the latest
+		// reading, and a member that drops out is seen within a scrape.
+		scan.Bad[key] = conditions.Finding{Key: key, Severity: severity, Detail: detail}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read arrays: %w", err)
 	}
 	return nil
 }

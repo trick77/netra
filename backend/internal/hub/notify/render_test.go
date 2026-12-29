@@ -89,6 +89,48 @@ func TestRenderNamesTheArraysAtWorkBesideTheLoad(t *testing.T) {
 	}
 }
 
+// A degraded array says how many members are missing and whether a rebuild is
+// bringing them back.
+func TestRenderArray(t *testing.T) {
+	tests := []struct {
+		name   string
+		detail map[string]any
+		want   string
+	}{
+		{
+			name: "rebuilding, progress rounded down",
+			detail: map[string]any{"degraded": 1.0, "raid_disks": 4.0, "sync_action": "recover",
+				"sync_done": 379.0, "sync_total": 1000.0},
+			want: "md0 (1 of 4 members missing, rebuilding 37%), since",
+		},
+		{
+			name:   "rebuilding without progress",
+			detail: map[string]any{"degraded": 1.0, "raid_disks": 4.0, "sync_action": "recover"},
+			want:   "md0 (1 of 4 members missing, rebuilding), since",
+		},
+		{
+			name:   "idle",
+			detail: map[string]any{"degraded": 1.0, "raid_disks": 4.0, "sync_action": "idle"},
+			want:   "md0 (1 of 4 members missing, not rebuilding), since",
+		},
+		{
+			name: "a check restores nothing",
+			detail: map[string]any{"degraded": 1.0, "raid_disks": 4.0, "sync_action": "check",
+				"sync_done": 379.0, "sync_total": 1000.0},
+			want: "md0 (1 of 4 members missing, not rebuilding), since",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, body := notify.Render("nas", 7, []notify.Condition{{Kind: "array", Subject: "md0",
+				Severity: "critical", OpenedTS: t0, What: notify.Opened, Detail: tt.detail}}, nil, "", t0)
+			if !strings.Contains(body, tt.want) {
+				t.Errorf("body lacks %q:\n%s", tt.want, body)
+			}
+		})
+	}
+}
+
 // Kernel text reaches the title, and the title is a mail header: a CR/LF in
 // a process name must not start a new header line.
 func TestRenderStripsControlCharacters(t *testing.T) {
@@ -120,8 +162,8 @@ func TestRenderOpenedAtLeast(t *testing.T) {
 
 func TestMutableKind(t *testing.T) {
 	for kind, want := range map[string]bool{
-		"": true, "disk": true, "failed-units": true, "disk_error": true, "mdraid": true,
-		"disks": false, "DISK": false,
+		"": true, "disk": true, "failed-units": true, "disk_error": true, "array": true,
+		"mdraid": false, "disks": false, "DISK": false,
 	} {
 		if got := notify.MutableKind(kind); got != want {
 			t.Errorf("MutableKind(%q) = %v, want %v", kind, got, want)

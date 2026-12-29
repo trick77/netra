@@ -114,6 +114,7 @@ As many `conditions` as `limit` may be cut, and the ones that opened first go fi
 | `failed-units`: systemd units failed | `""` | `count`, `units` (some of the names) |
 | `disk`: filesystem nearly full | the mount's label | `pct`, `free`, `mount` |
 | `drive`: SMART errors or wear | the device | `text` (the worst finding), `alarms` (how many), `device` |
+| `array`: md array missing members; `warning` while it rebuilds | the array | `degraded` (missing members) of `raid_disks`, `level`, `sync_action`, `sync_done` of `sync_total` sectors, both absent when no sync runs |
 | `stuck-tasks`: tasks hanging in uninterruptible sleep | `""` | `count`, `tasks` (the first few) |
 | `temperature`: above the sensor's own normal or its limit | the sensor | `value`, `smoothed`, `warn`, `crit`, `normal`, `unit` |
 | `processes`: process count above the host's normal | `""` | as for `temperature` |

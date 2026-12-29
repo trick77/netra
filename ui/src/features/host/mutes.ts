@@ -5,12 +5,11 @@ import { absolute } from "../../lib/format";
 import { CONDITION_LABELS, KERNEL_EVENT_TYPES } from "../events/message";
 
 /** The event types that can notify, so the ones a mute can name. The kernel
- * log's types plus mdraid and the agent's hub-delivery events; mirrors
+ * log's types plus the agent's hub-delivery events; mirrors
  * notify.EventTypes in internal/hub/notify/kinds.go, which rejects any
  * other kind. */
 export const MUTABLE_EVENT_TYPES: readonly string[] = [
   ...KERNEL_EVENT_TYPES,
-  "mdraid",
   "hub",
 ];
 

@@ -348,6 +348,8 @@ func TestIntegrationCriticalEventsSince(t *testing.T) {
 	insert(now.Add(-time.Hour), "disk_error", "critical", `{}`)
 	// A condition transition is announced from the condition, not here.
 	insert(now.Add(-time.Minute), "disk", "critical", `{"transition":"opened"}`)
+	// The array condition announces a degraded array, its event does not.
+	insert(now.Add(-time.Minute), "mdraid", "critical", `{"degraded":1}`)
 
 	got, err := s.CriticalEventsSince(ctx, now, now.Add(-notify.Freshness))
 	if err != nil {
