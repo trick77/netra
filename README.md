@@ -16,7 +16,7 @@ Both images are published on every release:
 
 ![The fleet: every host's CPU, memory, fullest filesystem and traffic, the ones that need attention on top](docs/img/fleet.png)
 
-![One host: what is wrong, the four readings, recent events and every filesystem](docs/img/host.png)
+![One host: what is wrong, the four readings and recent events](docs/img/host.png)
 
 <sub>A simulated fleet (`netra-sim`), not a real one.</sub>
 
