@@ -369,7 +369,18 @@ describe("HostPage", () => {
   });
 
   // The header names the host and says how it is doing; where the machine
-  // stands is the Overview tab's System card's to state, and it does.
+  // stands is the System tab's machine strip's to state, and it does.
+  it("heads the System tab with the machine's facts", async () => {
+    render(<HostPage hostId={7} tab="system" onTabChange={() => {}} />);
+
+    const strip = await screen.findByRole("region", { name: "Machine" });
+    expect(within(strip).getByText("Kernel")).toBeInTheDocument();
+    expect(
+      strip.compareDocumentPosition(screen.getByText("Resources")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
   it("shows uptime and last seen beside the status", async () => {
     render(<HostPage hostId={7} tab="overview" onTabChange={() => {}} />);
 

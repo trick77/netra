@@ -66,6 +66,7 @@ import {
 } from "./tabs/Graphs";
 import { AgentTab } from "./tabs/AgentTab";
 import { LimitsCard } from "./tabs/LimitsCard";
+import { MachineStrip } from "./tabs/MachineStrip";
 import { Sensors } from "./tabs/Sensors";
 import {
   Containers,
@@ -1010,8 +1011,9 @@ export function HostPage({
         )}
         {tab === "system" && (
           <>
-            {/* First: a failed service is the question this tab can answer
-              before any chart. On a healthy host it is one line. */}
+            <MachineStrip host={host} />
+            {/* Before any chart: a failed service is the question this tab can
+              answer without one. On a healthy host it is one line. */}
             <Units
               rows={data.units}
               pending={!anyFailed}
