@@ -193,10 +193,32 @@ describe("HostCards", () => {
       expect(lanes()).toHaveLength(0);
 
       await user.click(chart("web-01", "CPU"));
-      await user.click(within(lanes()[0]!).getByRole("heading"));
+      // The button down and no click, as at the start of a text selection.
+      await user.pointer({
+        keys: "[MouseLeft>]",
+        target: within(lanes()[0]!).getByRole("heading"),
+      });
+      expect(card("web-01")).toHaveFocus();
       await user.keyboard("{Escape}");
       expect(lanes()).toHaveLength(0);
       expect(chart("web-01", "CPU")).toHaveFocus();
+    });
+
+    it("closes on a press on the open card's ground, not on its link", async () => {
+      const user = userEvent.setup();
+      render(<HostCards rows={two} range="24h" />);
+      await user.click(chart("web-01", "CPU"));
+      await user.click(
+        within(card("web-01")).getByRole("link", { name: /web-01/ }),
+      );
+      expect(lanes()).toHaveLength(1);
+
+      await user.click(within(lanes()[0]!).getByRole("heading"));
+      expect(lanes()).toHaveLength(0);
+      expect(chart("web-01", "CPU")).toHaveFocus();
+
+      await user.click(chart("web-01", "CPU"));
+      expect(lanes()).toHaveLength(1);
     });
 
     it("keeps one card open", async () => {

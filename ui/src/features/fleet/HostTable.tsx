@@ -1,11 +1,11 @@
-import { useRef, useState, type KeyboardEvent } from "react";
+import { useRef, useState } from "react";
 import {
   Table,
   UNSORTED,
   type SortCycle,
   type TableProps,
 } from "../../ui/Table";
-import { focusFirst } from "../../ui/charts/Expandable";
+import { closeOnPress, focusFirst } from "../../ui/charts/Expandable";
 import { AlertMute } from "../host/AlertMute";
 import type { Mutes } from "../host/useMutes";
 import { FleetEmptyState } from "./fleetEmptyState";
@@ -107,31 +107,46 @@ export function HostTable({
   // eslint-disable-next-line react-hooks/purity -- ages are shown against the clock at render; a test passes now
   const at = now ?? new Date();
 
+  /** Closes the open host from inside its rows, the focus back on a chart. */
+  const close = (id: string, inside: HTMLElement, options?: FocusOptions) => {
+    const charts = [
+      ...(inside
+        .closest("table")
+        ?.querySelectorAll<HTMLElement>(`[aria-controls="${lanesId(id)}"]`) ??
+        []),
+    ];
+    // The button that opened the host first, if it is still one of its own.
+    focusFirst(
+      [...charts.filter((chart) => chart === opener.current), ...charts],
+      options,
+    );
+    host.toggle(id);
+  };
+  /** The ground of an open host's rows, its findings' and its lanes'. */
+  const groundOf = (row: HostRow) => {
+    const id = String(row.id);
+    return host.open === id
+      ? closeOnPress((ground) => close(id, ground, { preventScroll: true }))
+      : undefined;
+  };
+
   const lanesOf = (row: HostRow) => {
     const id = String(row.id);
     if (host.open !== id) return [];
-    const close = (event: KeyboardEvent<HTMLElement>) => {
-      if (event.key !== "Escape") return;
-      const charts = [
-        ...(event.currentTarget
-          .closest("table")
-          ?.querySelectorAll<HTMLElement>(`[aria-controls="${lanesId(id)}"]`) ??
-          []),
-      ];
-      // The button that opened the host first, if it is still one of its own.
-      focusFirst([
-        ...charts.filter((chart) => chart === opener.current),
-        ...charts,
-      ]);
-      host.toggle(id);
-    };
     return [
       {
         key: "lanes",
         content: (
           // Focusable by a click, so Escape still reaches it after the reader
-          // has pressed inside the lanes; not a Tab stop.
-          <div className="hostlanes" tabIndex={-1} onKeyDown={close}>
+          // has selected text in the lanes; not a Tab stop.
+          <div
+            className="hostlanes"
+            tabIndex={-1}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") close(id, event.currentTarget);
+            }}
+            {...groundOf(row)}
+          >
             <ReadingLanes
               id={lanesId(id)}
               row={row}
@@ -165,7 +180,7 @@ export function HostTable({
             ...(findings?.(row) ?? []).map((finding) => ({
               key: finding.kind,
               content: (
-                <div className="attn-row">
+                <div className="attn-row" {...groundOf(row)}>
                   <FindingLine row={row} finding={finding} now={at} />
                   {finding.mute !== undefined && mutes !== undefined && (
                     <AlertMute

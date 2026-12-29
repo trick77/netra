@@ -8,7 +8,8 @@
 //
 // The chart is the button, for the keyboard and a screen reader. A pointer
 // need not hit it: a PressRow answers a press anywhere on the row when it is
-// clear what will open, by pressing that button.
+// clear what will open, by pressing that button. What it opened closes on a
+// press too, anywhere but on a control of its own (closeOnPress).
 import {
   createContext,
   useCallback,
@@ -114,9 +115,48 @@ export function ExpandRow({
   return <RowContext value={value}>{children}</RowContext>;
 }
 
-/** What keeps its own press inside a row. */
+/** What keeps its own press inside a pressable area. A tabindex of -1 only
+ * lets a figure take the focus, and makes it no control. */
 const INTERACTIVE =
-  "a, button, input, select, textarea, label, summary, [role=button], [tabindex], [contenteditable]";
+  'a, button, input, select, textarea, label, summary, [role=button], [role=tooltip], [tabindex]:not([tabindex="-1"]), [contenteditable]';
+
+/** Whether a click landed on this area's own ground: on no control in it, and
+ * not as the end of a text selection. */
+function pressesGround(event: MouseEvent<HTMLElement>): boolean {
+  const ground = event.currentTarget;
+  const target = event.target as Element;
+  // An open figure's events reach its row too, through the portal, though it
+  // stands outside the row.
+  if (!ground.contains(target)) return false;
+  const control = target.closest(INTERACTIVE);
+  if (control !== null && control !== ground && ground.contains(control))
+    return false;
+  const selection = window.getSelection();
+  return !(
+    selection?.isCollapsed === false &&
+    selection.getRangeAt(0).intersectsNode(ground)
+  );
+}
+
+/** Makes an element the ground of something open: a press on it closes that.
+ * For the pointer only, like PressRow; Escape is the keyboard's way. */
+export function closeOnPress(close: (ground: HTMLElement) => void) {
+  return {
+    "data-press": "open",
+    onClick: (event: MouseEvent<HTMLElement>) => {
+      if (pressesGround(event)) close(event.currentTarget);
+    },
+  };
+}
+
+/** Presses a row's chart button for a pointer that hit the area around it. */
+function pressChart(chart: HTMLElement, charts: readonly HTMLElement[]) {
+  // The focus first, as pressing the button itself would leave it, so that
+  // Escape closes what this opened. A chart too narrow a window hides takes
+  // none; another of the row's stands in for it.
+  focusFirst([chart, ...charts], { preventScroll: true });
+  chart.click();
+}
 
 /**
  * The element an ExpandRow's cells stand in: a table row, or a card whose
@@ -128,37 +168,30 @@ const INTERACTIVE =
  */
 export function PressRow({
   as: Tag = "tr",
+  onClose,
   ...rest
-}: Omit<ComponentProps<"tr">, "ref" | "onClick"> & { as?: "tr" | "article" }) {
+}: Omit<ComponentProps<"tr">, "ref" | "onClick"> & {
+  as?: "tr" | "article";
+  /** Given while the element itself is the opened area, as a card grown
+   * around its lanes is: a press on its ground closes it. */
+  onClose?: () => void;
+}) {
   const charts = useContext(RowContext)?.charts ?? [];
   const press = (event: MouseEvent<HTMLElement>) => {
-    const row = event.currentTarget;
+    // The chart's own button is no ground: its press has already toggled it.
+    if (!pressesGround(event)) return;
     const target = event.target as Element;
-    // The open figure's events arrive here too, through its portal, though
-    // it stands outside the row.
-    if (!row.contains(target)) return;
-    // The chart's own button among them, whose press has already toggled it.
-    const control = target.closest(INTERACTIVE);
-    if (control !== null && control !== row && row.contains(control)) return;
-    const selection = window.getSelection();
-    // A drag that ends in the row has selected text, not pressed it.
-    if (
-      selection?.isCollapsed === false &&
-      selection.getRangeAt(0).intersectsNode(row)
-    )
-      return;
-    const cell = [...row.children].find((child) => child.contains(target));
+    const cell = [...event.currentTarget.children].find((child) =>
+      child.contains(target),
+    );
     const chart =
       charts.length === 1
         ? charts[0]
         : charts.find((button) => cell?.contains(button));
-    if (chart === undefined) return;
-    // The focus first, as pressing the button itself would leave it, so that
-    // Escape closes what this opened. A chart too narrow a window hides takes
-    // none; another of the row's stands in for it.
-    focusFirst([chart, ...charts], { preventScroll: true });
-    chart.click();
+    if (chart !== undefined) pressChart(chart, charts);
   };
+  if (onClose !== undefined)
+    return <Tag {...rest} {...closeOnPress(onClose)} />;
   if (charts.length === 0) return <Tag {...rest} />;
   // data-press: what index.css marks as the target, the row or its cells.
   return (
@@ -189,12 +222,20 @@ export function ExpandSlot(
   const scope = useContext(ScopeContext);
   const row = useContext(RowContext);
   if (scope === null || row === null || scope.open?.row !== row.id) return null;
+  // The padding around the figure. A press inside the figure goes to the
+  // Expandable that drew it, not here: events follow the portal.
+  const ground = closeOnPress(() => {
+    const chart = row.charts.find(
+      (button) => button.getAttribute("aria-expanded") === "true",
+    );
+    if (chart !== undefined) pressChart(chart, row.charts);
+  });
   return props.as === "tr" ? (
     <tr className="rowdetail xp-row">
-      <td colSpan={props.colSpan} ref={row.setSlot} />
+      <td colSpan={props.colSpan} ref={row.setSlot} {...ground} />
     </tr>
   ) : (
-    <div className="xp-block" ref={row.setSlot} />
+    <div className="xp-block" ref={row.setSlot} {...ground} />
   );
 }
 
@@ -309,8 +350,8 @@ export function Expandable(props: ExpandableProps) {
     <Figure
       {...props}
       id={figureId}
-      onEscape={() => {
-        button.current?.focus();
+      onClose={(options) => {
+        button.current?.focus(options);
         toggle();
       }}
     />
@@ -354,9 +395,10 @@ function Figure({
   tickBase,
   hideAxis,
   window: answered = null,
-  onEscape,
+  onClose,
 }: Omit<ExpandableProps, "label" | "className" | "children"> & {
-  onEscape: () => void;
+  /** Closes the figure and hands the focus back to its button. */
+  onClose: (options?: FocusOptions) => void;
 }) {
   const { ref, width } = useMeasuredWidth<HTMLDivElement>(FALLBACK_WIDTH);
   return (
@@ -366,11 +408,14 @@ function Figure({
       role="group"
       aria-label={title}
       // Focusable by a click, so Escape still reaches it after the reader has
-      // pressed inside the figure; not a Tab stop.
+      // selected text in the figure; not a Tab stop.
       tabIndex={-1}
       onKeyDown={(e: KeyboardEvent) => {
-        if (e.key === "Escape") onEscape();
+        if (e.key === "Escape") onClose();
       }}
+      // Without the scroll: the button may stand in a column that is scrolled
+      // out of view, and the table would jump sideways to it.
+      {...closeOnPress(() => onClose({ preventScroll: true }))}
     >
       <div className="xp-head">
         <h4>{title}</h4>

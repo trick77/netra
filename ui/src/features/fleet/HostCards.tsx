@@ -117,8 +117,9 @@ export function HostCards({
                 data-host={id}
                 className={`hcard${open ? " open" : ""}${mark === null ? "" : ` ${mark}`}`}
                 aria-label={row.hostname}
+                onClose={open ? () => toggle(id) : undefined}
                 // Focusable by a click while open, so Escape still reaches it
-                // after the reader has pressed inside the lanes.
+                // after the reader has selected text in the lanes.
                 tabIndex={open ? -1 : undefined}
                 onKeyDown={(event) => {
                   if (open && event.key === "Escape") toggle(id);
