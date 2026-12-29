@@ -73,7 +73,7 @@ export interface FleetContainersProps {
    * specific instruction to go and reconfigure a host.
    */
   filtered?: boolean;
-  /** The clock the Status column reads, so a test can pin it. */
+  /** The page's clock, for the Status column and the group headings. */
   now?: Date;
 }
 
@@ -87,13 +87,25 @@ export function FleetContainers({
   hosts,
   filtered = false,
 }: FleetContainersProps) {
-  // Before the empty-state returns below, because it is a hook. Memoised, and
-  // on the flag alone: BY_STACK is hoisted precisely so Table's partition memo
-  // can hold on its identity, and a fresh object every render would undo
-  // that.
+  // Before the empty-state returns below, because it is a hook. The clock is a
+  // dependency: a heading judged against another one than its rows would say
+  // "host not reporting" over containers that read fine.
   const grouping = useMemo(
-    () => ({ ...BY_STACK, forceExpanded: filtered }),
-    [filtered],
+    () => ({
+      ...BY_STACK,
+      label: (_key: string, group: readonly ContainerRow[]) => (
+        <StackGroup rows={group} now={now} />
+      ),
+      // Folded when there is nothing in it worth opening. Safe only because
+      // the heading is a full row -- the group's own CPU and memory bars over
+      // the same denominators as the rows beneath, and the worst state in it
+      // beside the name. See Table's own note, which this reverses on exactly
+      // that ground.
+      defaultOpen: (_key: string, group: readonly ContainerRow[]) =>
+        containerGroupWorst(group, now) !== null,
+      forceExpanded: filtered,
+    }),
+    [filtered, now],
   );
   // A search that matched nothing says nothing about the fleet, so it gets no
   // explanation of the fleet: with rows filtered away, a note would be read as
@@ -220,11 +232,10 @@ export function FleetContainers({
   );
 }
 
-// Hoisted, not an inline literal: Table memoises the partition on the
-// groupBy identity, so a stable object is what lets that memo hold. (It
-// still misses once a sort is active: Table's sort memo also depends on
-// `columns`, and the call below builds a fresh array every render.) Neither
-// half closes over anything, so there is nothing to capture.
+// The half of the grouping that does not depend on the clock; the component
+// adds the rest. Table memoises the partition on the whole object's identity,
+// which holds only while `now` stands still: on a live page it is taken anew
+// each render, and so is every row's state.
 //
 // Grouped by (host, compose project) -- a STACK, which is what somebody
 // deployed and what fails together. Eighty-four containers are not eighty-four
@@ -261,21 +272,12 @@ const BY_STACK = {
     // to a single grouping level.
     return `${group[0].hostname} ${project === "" ? "￿" : project}`;
   },
-  label: (_key: string, group: readonly ContainerRow[]) => (
-    <StackGroup rows={group} />
-  ),
   // The key is "7\0web", which names nothing -- hence labelText.
   labelText: (_key: string, group: readonly ContainerRow[]) =>
     `${projectName(projectOf(group[0]))} on ${group[0].hostname}`,
   collapsible: true,
   cells: (_key: string, group: readonly ContainerRow[]) =>
     containerGroupCells(group),
-  // Folded when there is nothing in it worth opening. Safe only because the
-  // heading is a full row -- the group's own CPU and memory bars over the same
-  // denominators as the rows beneath, and the worst state in it beside the
-  // name. See Table's own note, which this reverses on exactly that ground.
-  defaultOpen: (_key: string, group: readonly ContainerRow[]) =>
-    containerGroupWorst(group) !== null,
 };
 
 /** The compose project a row belongs to, or "" for a container with none. */
@@ -287,11 +289,17 @@ function projectOf(row: ContainerRow): string {
 const projectName = (key: string) => (key === "" ? "No compose project" : key);
 
 /** A group header naming the stack, the host it runs on, and what is wrong. */
-function StackGroup({ rows }: { rows: readonly ContainerRow[] }) {
+function StackGroup({
+  rows,
+  now,
+}: {
+  rows: readonly ContainerRow[];
+  now: Date;
+}) {
   // Every row in the group shares a host and a project by construction, so
   // the first one is as good as any -- and a group is never empty.
   const { host_id, hostname } = rows[0];
-  const worst = containerGroupWorst(rows);
+  const worst = containerGroupWorst(rows, now);
   return (
     <>
       <span className="proj">{projectName(projectOf(rows[0]))}</span>

@@ -217,21 +217,21 @@ export function Inventory<T>({
 // for the project/service split and is imported and tested as such.
 export { composeIdentity };
 
-// Hoisted for the same reason FleetContainers hoists its own: Table
-// memoises the partition on the groupBy identity, so a stable object is what
-// lets that memo ever hold.
+// Memoised by its caller on `now`, which is undefined while the page is live:
+// Table memoises the partition on the groupBy identity, so a stable object is
+// what lets that memo ever hold.
 //
 // By compose project: on one host, what belongs together is a stack. A
 // container whose key has no slash has no project -- the agent could not read
 // the Docker socket -- and "" puts it in Table's trailing unnamed group
 // rather than in among the named stacks.
-const BY_PROJECT = {
+const byProject = (now?: Date) => ({
   key: (row: ContainerRow) => {
     const { project } = composeIdentity(row.container_key);
     return project === ABSENT ? "" : project;
   },
   label: (key: string, group: readonly ContainerRow[]) => {
-    const worst = containerGroupWorst(group);
+    const worst = containerGroupWorst(group, now);
     return (
       <>
         <span className="proj">{projectName(key)}</span>
@@ -270,8 +270,8 @@ const BY_PROJECT = {
   // a group that IS wrong arrives open, which is why this is a predicate
   // rather than a flag.
   defaultOpen: (_key: string, group: readonly ContainerRow[]) =>
-    containerGroupWorst(group) !== null,
-};
+    containerGroupWorst(group, now) !== null,
+});
 
 const projectName = (key: string) => (key === "" ? "No compose project" : key);
 
@@ -282,6 +282,7 @@ export function Containers({
   range = "24h",
   capabilities,
   onPurged,
+  now,
 }: {
   rows: readonly Container[];
   /**
@@ -322,7 +323,11 @@ export function Containers({
    * next poll.
    */
   onPurged?: () => void;
+  /** The clock the states are judged by while the page's poll fails; absent
+   * is the running one. */
+  now?: Date;
 }) {
+  const grouping = useMemo(() => byProject(now), [now]);
   // Which row is one click from being purged, and which one is in flight.
   // The two-step confirm is the app's existing pattern -- the host admin
   // table's Delete / Confirm delete pair -- rather than a dialog this app
@@ -406,6 +411,7 @@ export function Containers({
     onPurge: (row: ContainerRow) => void onPurge(row),
     purgeConfirming: confirming,
     purgeBusy: purging,
+    now,
     ...(metrics === null ? {} : trendScales(charted)),
   });
 
@@ -451,7 +457,7 @@ export function Containers({
               </>
             )
           }
-          groupBy={BY_PROJECT}
+          groupBy={grouping}
         />
       </div>
     </>

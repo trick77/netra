@@ -1,12 +1,55 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { noteServerDate, resetClockForTest } from "../../lib/clock";
 import {
   deriveState,
   isContainerStateKind,
   stateKindRank,
+  uptimeSeconds,
   FILTERABLE_STATE_KINDS,
 } from "./state";
 
 const NOW = new Date("2026-08-10T14:00:00Z");
+
+// The samples carry the hub's clock, `now` the browser's.
+describe("a browser clock ten minutes fast", () => {
+  const FAST = new Date(NOW.getTime() + 600_000);
+  const fresh = NOW.getTime() - 30_000;
+  const read = (over: object = {}) =>
+    deriveState({
+      lastSampleMs: fresh,
+      memUsed: null,
+      memLimit: null,
+      gap: false,
+      now: FAST,
+      ...over,
+    }).kind;
+  afterEach(resetClockForTest);
+
+  it("does not make a reporting container silent", () => {
+    expect(read()).toBe("silent");
+    noteServerDate(NOW.toUTCString(), FAST.getTime());
+    expect(read()).toBe("reporting");
+    // One that did stop still is.
+    expect(read({ lastSampleMs: NOW.getTime() - 200_000 })).toBe("silent");
+  });
+
+  it("does not make a booting container stuck", () => {
+    noteServerDate(NOW.toUTCString(), FAST.getTime());
+    const booting = { health: "starting", startedAtMs: fresh };
+    expect(read(booting)).toBe("reporting");
+  });
+
+  it("does not add to the uptime", () => {
+    noteServerDate(NOW.toUTCString(), FAST.getTime());
+    expect(
+      uptimeSeconds({
+        startedAt: "2026-08-10T13:56:00Z",
+        lastSeen: new Date(fresh).toISOString(),
+        now: FAST,
+      }),
+    ).toBe(240);
+  });
+});
 
 describe("deriveState", () => {
   it("says no samples rather than reporting zero", () => {

@@ -302,11 +302,12 @@ describe("Overview", () => {
 
   // The CPU figure is the host's current reading (12), not the series' last
   // bucket (77): at 12mo that bucket is yesterday's daily mean.
+  //
+  // Five minutes after the page's clock, which a failed poll has frozen: the
+  // readings are judged by that one, not by the running one.
   it("prints the current CPU, not the series' last bucket", () => {
-    // isReporting reads the wall clock; the fixture host last reported at
-    // 01:00 on its own day.
     vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date("2026-08-10T01:00:30Z"));
+    vi.setSystemTime(new Date("2026-08-10T01:05:30Z"));
     onTestFinished(() => {
       vi.useRealTimers();
     });

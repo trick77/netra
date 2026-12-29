@@ -31,6 +31,7 @@
 // attributes ride in on a sample, so a container that has gone silent has
 // nothing current to quote and the derived branches still own it.
 import type { Severity } from "../../ui/Badge";
+import { clockOffsetMs } from "../../lib/clock";
 import type { HostStatus } from "../../lib/host";
 
 /** A container is silent once it has missed this many seconds of samples.
@@ -115,12 +116,14 @@ export function uptimeSeconds({
   if (!lastSeen) return null;
   const lastSeenMs = Date.parse(lastSeen);
   if (Number.isNaN(lastSeenMs)) return null;
-  if ((now.getTime() - lastSeenMs) / 1000 > SILENT_AFTER_S) return null;
+  // `now` is browser time, the sample's the hub's.
+  const nowMs = now.getTime() + clockOffsetMs();
+  if ((nowMs - lastSeenMs) / 1000 > SILENT_AFTER_S) return null;
 
   // A start time in the future is a clock skewed between the host and the
   // hub, not a container that has been up for negative time. Clamped rather
   // than printed: "up -3 m" reads as a netra bug to whoever sees it.
-  return Math.max(0, Math.round((now.getTime() - startedMs) / 1000));
+  return Math.max(0, Math.round((nowMs - startedMs) / 1000));
 }
 
 /**
@@ -318,7 +321,11 @@ export function deriveState({
   // just stopped, rather than something that is not coming back. The `why`
   // no longer guesses "removed", because the state that means removed is a
   // different one.
-  const ageS = (now.getTime() - lastSampleMs) / 1000;
+  //
+  // `now` is browser time, the sample's the hub's: without the offset a
+  // browser clock a few minutes fast calls every container silent.
+  const nowMs = now.getTime() + clockOffsetMs();
+  const ageS = (nowMs - lastSampleMs) / 1000;
   if (ageS > silentAfterS) {
     return {
       kind: "silent",
@@ -366,7 +373,7 @@ export function deriveState({
     health === "starting" &&
     startedAtMs !== null &&
     startedAtMs !== undefined &&
-    (now.getTime() - startedAtMs) / 1000 > STARTING_STUCK_S
+    (nowMs - startedAtMs) / 1000 > STARTING_STUCK_S
   ) {
     return {
       kind: "starting",

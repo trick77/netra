@@ -71,6 +71,17 @@ describe("orderCards", () => {
       names(orderCards([quiet, ...rows], "cpu", "24h", () => null)).at(-1),
     ).toBe("z");
   });
+
+  it("judges a reading's age on the clock it is given", () => {
+    const now = new Date(Date.now() - 5 * 60_000);
+    const last_seen = new Date(now.getTime() - 10_000).toISOString();
+    const frozen = rows.map((r) => ({ ...r, last_seen }));
+    expect(names(orderCards(frozen, "cpu", "24h", () => null, now))).toEqual([
+      "a",
+      "b",
+      "c",
+    ]);
+  });
 });
 
 describe("HostCards", () => {
@@ -82,6 +93,25 @@ describe("HostCards", () => {
       (k) => k.textContent,
     );
     expect(labels).toEqual(["CPU", "Memory", "Filesystem", "Traffic"]);
+  });
+
+  // A failed poll freezes the page's clock at the last answer.
+  it("keeps the readings while the clock is frozen", () => {
+    const now = new Date(Date.now() - 5 * 60_000);
+    const last_seen = new Date(now.getTime() - 10_000).toISOString();
+    const figures = () =>
+      ["CPU now", "Memory now"].map(
+        (name) => screen.queryAllByLabelText(name, { exact: false }).length > 0,
+      );
+
+    const { rerender } = render(
+      <HostCards rows={[makeRow({ last_seen })]} range="24h" now={now} />,
+    );
+    expect(figures()).toEqual([true, true]);
+
+    // On the live clock the same host is silent and shows none.
+    rerender(<HostCards rows={[makeRow({ last_seen })]} range="24h" />);
+    expect(figures()).toEqual([false, false]);
   });
 
   it("shows the empty state, not an empty grid, with no hosts", () => {

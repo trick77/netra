@@ -229,6 +229,22 @@ describe("FleetContainers", () => {
 
     expect(screen.queryByRole("columnheader", { name: "CPU" })).toBeNull();
   });
+
+  // A failed poll freezes the page's clock; a heading on the running one would
+  // badge every stack three minutes into a hub outage.
+  it("judges a stack's heading by the page's clock", () => {
+    const frozen = new Date(Date.now() - 5 * 60_000);
+    const seen = new Date(frozen.getTime() - 10_000).toISOString();
+    const rows = [makeRow({ last_seen: seen, host_last_seen: seen })];
+
+    const { unmount } = render(<FleetContainers rows={rows} now={frozen} />);
+    expect(groupLabels()).toHaveLength(1);
+    expect(screen.queryByText(/not reporting/)).toBeNull();
+    unmount();
+
+    render(<FleetContainers rows={rows} />);
+    expect(screen.getByText("1 host not reporting")).toBeInTheDocument();
+  });
 });
 
 // A host whose cgroup hierarchy is not mounted contributes NO rows, so nothing

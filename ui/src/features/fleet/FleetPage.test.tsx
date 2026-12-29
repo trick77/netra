@@ -164,8 +164,11 @@ describe("FleetPage entity tabs", () => {
     expect(
       screen.getByPlaceholderText(/filter containers/i),
     ).toBeInTheDocument();
-    // The container list groups by host, and those groups arrive OPEN.
-    expect(screen.getByRole("link", { name: "postgres" })).toBeInTheDocument();
+    // A stack with nothing wrong at the page's clock arrives folded.
+    expect(
+      screen.getByRole("rowheader", { name: /on web-01/ }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "postgres" })).toBeNull();
     expect(screen.queryByRole("columnheader", { name: "Uptime" })).toBeNull();
   });
 
@@ -352,8 +355,12 @@ describe("FleetPage entity tabs", () => {
         entity: "containers",
         attention: "failed-units",
         onAttentionChange: vi.fn(),
+        // Both silent, so both stacks arrive open.
         containers: [
-          makeContainer({ host_last_seen: "2026-08-10T14:00:00Z" }),
+          makeContainer({
+            last_seen: SILENT.last_seen,
+            host_last_seen: SILENT.host_last_seen,
+          }),
           SILENT,
         ],
       });

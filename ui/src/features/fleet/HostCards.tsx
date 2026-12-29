@@ -69,7 +69,7 @@ export function HostCards({
   }
 
   const markFor = marksOf(rows, severity, sporadic, now);
-  const ordered = orderCards(rows, sort, range, markFor);
+  const ordered = orderCards(rows, sort, range, markFor, now);
 
   return (
     <div className="hcards">
@@ -90,10 +90,10 @@ export function HostCards({
                 now={now}
               />
             </header>
-            <CpuCell row={row} range={range} layout="card" />
-            <MemoryCell row={row} range={range} layout="card" />
+            <CpuCell row={row} range={range} layout="card" now={now} />
+            <MemoryCell row={row} range={range} layout="card" now={now} />
             <DiskCell row={row} range={range} layout="card" />
-            <TrafficCell row={row} range={range} layout="card" />
+            <TrafficCell row={row} range={range} layout="card" now={now} />
           </article>
         );
       })}
@@ -106,16 +106,19 @@ export function HostCards({
  * group uses (byAttention): critical, then warning, then the rest in the
  * API's order. Every other choice is that column's own sortValue through
  * Table's own sortRows -- names ascending, readings descending, a host with
- * no reading last -- so "CPU" means the same order in both views.
+ * no reading last -- so "CPU" means the same order in both views. `now` is
+ * the clock the cards are drawn against: on another one, a host whose card
+ * shows a reading could sort as having none.
  */
 export function orderCards(
   rows: readonly HostRow[],
   sort: CardSort,
   range: Range,
   mark: (row: HostRow) => MarkKind | null,
+  now?: Date,
 ): readonly HostRow[] {
   if (sort === "status") return byAttention(rows, mark);
-  return sortRows(rows, hostColumns(range), {
+  return sortRows(rows, hostColumns(range, undefined, undefined, now), {
     key: sort === "name" ? "host" : sort,
     dir: sort === "name" ? "asc" : "desc",
   });

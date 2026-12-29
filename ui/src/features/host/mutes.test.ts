@@ -42,6 +42,7 @@ describe("mute wording", () => {
   it("offers every event type the hub accepts", () => {
     expect(MUTABLE_EVENT_TYPES).toContain("hub");
     expect(MUTABLE_EVENT_TYPES).toContain("disk_error");
+    expect(MUTABLE_EVENT_TYPES).toContain("mdraid");
   });
 });
 
@@ -58,6 +59,22 @@ describe("coveringMute", () => {
     expect(coveringMute([mute({ kind: "load" })], 7, disk)).toBeUndefined();
     expect(coveringMute([mute({ host_id: 8 })], 7, disk)).toBeUndefined();
     expect(coveringMute([mute({ kind: "disk" })], 7, disk)).toBeDefined();
+  });
+
+  it("lets a mute on an array's events cover its condition", () => {
+    const array = { kind: "array", subject: "md0" };
+    const md = (subject: string | null) => [mute({ kind: "mdraid", subject })];
+    expect(coveringMute(md("md0"), 7, array)).toBeDefined();
+    expect(coveringMute(md(null), 7, array)).toBeDefined();
+    expect(coveringMute(md("md1"), 7, array)).toBeUndefined();
+    // Not the other way round, nor for another kind.
+    expect(coveringMute(md(null), 7, disk)).toBeUndefined();
+    expect(
+      coveringMute([mute({ kind: "array" })], 7, {
+        kind: "mdraid",
+        subject: "md0",
+      }),
+    ).toBeUndefined();
   });
 
   it("picks the narrowest mute", () => {

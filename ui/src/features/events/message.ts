@@ -324,19 +324,19 @@ function mdraidCondition(f: Record<string, unknown>): { word: string } {
     return { word: normalizeArrayState(text(f, "state")) };
   }
 
-  // sync_action is idle / resync / recover / check / repair. The first two of
-  // the repair verbs mean the array is actively rebuilding onto a spare, which
-  // is bad but self-healing; idle with members missing means nothing is being
-  // done about it, and that is the one to wake someone for.
+  // Rebuilding onto a spare is bad but self-healing; members missing with
+  // nothing putting them back is the one to wake someone for.
   return {
     word: mdRebuilding(text(f, "sync_action")) ? "rebuilding" : "degraded",
   };
 }
 
-/** Whether md is putting a missing member back. Mirrors rebuildActions in
- * internal/hub/conditions/array.go, which rates the array condition by it. */
+/** Whether md is putting a missing member back. Only "recover" does: a resync,
+ * a repair or a reshape on a degraded array leaves it as degraded. Mirrors
+ * ArrayRebuilding in internal/hub/conditions/array.go, which rates the array
+ * condition by it. */
 export function mdRebuilding(syncAction: string): boolean {
-  return ["recover", "resync", "repair"].includes(syncAction);
+  return syncAction === "recover";
 }
 
 function mdraidMessage(name: string, f: Record<string, unknown>): string {

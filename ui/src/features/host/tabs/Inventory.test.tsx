@@ -196,6 +196,29 @@ describe("Containers", () => {
     expect(screen.getByRole("rowheader", { name: /shop/ })).toBeInTheDocument();
   });
 
+  // While the page's poll fails its clock stands still, and so do the states.
+  it("judges rows and stacks by the page's clock", () => {
+    const frozen = new Date(Date.now() - 5 * 60_000);
+    const seen = new Date(frozen.getTime() - 10_000).toISOString();
+    const props = {
+      rows: containers.map((c) => ({ ...c, last_seen: seen })),
+      host: { ...host, last_seen: seen },
+    };
+
+    const { unmount } = render(<Containers {...props} now={frozen} />);
+    // Nothing wrong, so the stacks arrive folded; a filter opens them.
+    fireEvent.change(screen.getByRole("searchbox"), {
+      target: { value: "shop" },
+    });
+    expect(screen.getByText("reporting")).toBeInTheDocument();
+    expect(screen.queryByText(/offline|not reporting/)).toBeNull();
+    unmount();
+
+    render(<Containers {...props} />);
+    expect(screen.getAllByText("1 host not reporting")).toHaveLength(2);
+    expect(screen.getAllByText("host offline")).toHaveLength(2);
+  });
+
   // A key with no slash is a container the agent could not read compose
   // labels for. It has no project, and "no project" is not a project.
   it("keeps a container with no compose project out of the named groups", () => {

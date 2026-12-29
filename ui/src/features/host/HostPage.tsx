@@ -1149,6 +1149,7 @@ export function HostPage({
             }}
             metrics={data.containerMetrics ?? null}
             range={drawn}
+            now={frozen}
             // A purged container is gone from the inventory, so the page
             // refetches rather than editing a copy of the list it does not own.
             onPurged={refresh}
