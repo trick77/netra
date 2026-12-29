@@ -615,9 +615,11 @@ function NameCell({
         {/* An anchor, not a row click handler: middle-click, copy-link and
             bookmark all have to work. container_key is "project/service", and
             router.ts splits the path on "/" BEFORE decoding it, so the key
-            must stay percent-encoded or the route falls through to notFound. */}
+            must stay percent-encoded or the route falls through to notFound.
+            It covers the cell (.celllink): a press here is for the container,
+            also in a row that opens its one chart from everywhere else. */}
         <a
-          className="host-cell-name"
+          className="host-cell-name celllink"
           href={`/containers/${row.host_id}/${encodeURIComponent(row.container_key)}`}
         >
           {/* The key, not ABSENT, when there is no name: the identity line
@@ -1056,7 +1058,10 @@ export function containerColumns({
       key: "host",
       header: "Host",
       cell: (row) => (
-        <a className="hostname" href={`/hosts/${row.host_id}/overview`}>
+        <a
+          className="hostname celllink"
+          href={`/hosts/${row.host_id}/overview`}
+        >
           {row.hostname}
         </a>
       ),

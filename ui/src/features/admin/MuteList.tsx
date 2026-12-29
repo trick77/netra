@@ -26,6 +26,7 @@ export function MuteList({ version }: { version?: number }) {
         {mutes.map((m) => (
           <li key={m.id}>
             <a
+              className="celllink"
               href={routePath({
                 name: "host",
                 hostId: String(m.host_id),

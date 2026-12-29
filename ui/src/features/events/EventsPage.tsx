@@ -249,7 +249,10 @@ function columns(now: Date): Column<Event>[] {
       // the palette. This one said `/hosts/{id}` and reached the same screen
       // by redirect, so it was the odd link out for no gain.
       cell: (event) => (
-        <a className="evhost" href={`/hosts/${event.host_id}/overview`}>
+        <a
+          className="evhost celllink"
+          href={`/hosts/${event.host_id}/overview`}
+        >
           {event.hostname}
         </a>
       ),
