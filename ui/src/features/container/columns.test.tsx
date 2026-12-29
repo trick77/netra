@@ -101,6 +101,16 @@ describe("a row's chart, expanded", () => {
     vi.unstubAllGlobals();
   });
 
+  it("opens a lone chart from the row, not from the name's link", async () => {
+    renderRows([{ ...web, mem: undefined }], { cpuMax: 100, memMax: 2e8 });
+    const chart = screen.getByRole("button", { name: /^Expand/ });
+    await userEvent.click(screen.getByRole("link", { name: "shop-web-1" }));
+    expect(chart).toHaveAttribute("aria-expanded", "false");
+
+    await userEvent.click(chart.closest("tr")!.lastElementChild!);
+    expect(chart).toHaveAttribute("aria-expanded", "true");
+  });
+
   it("opens under its own row, in no dialog, and fetches nothing", async () => {
     const fetchStub = vi.fn();
     vi.stubGlobal("fetch", fetchStub);
@@ -268,6 +278,21 @@ describe("containerColumns", () => {
     expect(container.querySelector(".host-cell-site")?.textContent).toBe(
       "nginx:1.27",
     );
+  });
+
+  // The link covers the cell; the marks with a tooltip stand beside it, or
+  // they would lose theirs under it.
+  it("links the container once, with the marks outside the link", () => {
+    renderRows(
+      [makeRow({ restarts_window: 3, started_at: "2026-08-10T13:56:00Z" })],
+      { now: new Date("2026-08-10T14:00:00Z") },
+    );
+    const link = screen.getByRole("link");
+    expect(link).toHaveClass("celllink");
+    expect(link).toHaveAccessibleName("shop-web-1");
+    for (const title of [/^3 restarts/, /^Started/]) {
+      expect(link).not.toContainElement(screen.getByTitle(title));
+    }
   });
 
   // No line rather than a dash: a row with nothing under its name says

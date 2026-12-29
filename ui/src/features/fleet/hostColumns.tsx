@@ -388,16 +388,16 @@ export function HostCell({
         <div className="host-cell-top">
           {/* The way into the host page, and an anchor rather than a click
             handler: middle-click, copy-link and bookmark all have to work.
-            Its ::after covers the whole name cell (index.css), so a press
-            anywhere in the cell is a press on the link. The cell only: the
-            rest of the row opens the readings. */}
+            It covers the whole name cell (.celllink), so a press anywhere
+            in the cell is a press on the link. The cell only: the rest of
+            the row opens the readings. */}
           {/* `gone` only when the host is not reporting -- see
             .host-cell-name.gone. The name is the last thing left to mark on a
             row whose figures have all gone absent; every other row's name is
             plain ink, so the colour marks the exception instead of every
             line in the column. */}
           <a
-            className={`host-cell-name${
+            className={`host-cell-name celllink${
               status.severity === "critical"
                 ? " gone"
                 : status.severity === "off"
