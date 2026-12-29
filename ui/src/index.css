@@ -3308,6 +3308,42 @@ svg.spark {
   margin-right: 5px;
   vertical-align: -1px;
 }
+/* A reading in the legend, at the right of a slot as wide as the widest its
+   series has in the window: the crosshair changes the figure, and no entry
+   moves or wraps. The slot's width is that text itself, laid out unseen, so
+   it holds in whatever font is drawn; the 2px are for a near tie that
+   widestLabel() called wrong. */
+.legend > span {
+  white-space: nowrap;
+}
+/* With readings it is a line or two longer: the lines close up, the entries
+   on one stand further apart than a name and its figure. */
+.plotfit .legend {
+  gap: var(--space-1) var(--space-4);
+}
+.legend .slot {
+  display: inline-grid;
+  justify-items: end;
+  margin-left: 2px;
+  font-size: inherit;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+.legend .slot::after {
+  content: attr(data-widest);
+  height: 0;
+  padding-left: 2px;
+  overflow: hidden;
+  visibility: hidden;
+}
+.legend small.slot,
+.legend .slot.none {
+  color: var(--muted);
+}
+.legend small.slot {
+  margin-left: 4px;
+}
 .kv {
   display: grid;
   grid-template-columns: auto 1fr;

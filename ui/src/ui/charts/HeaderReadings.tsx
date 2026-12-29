@@ -1,18 +1,22 @@
 // What a panel says about the bucket under the crosshair, in its header line
 // where the current value otherwise stands.
 //
-// Every series by name, with the swatch carrying its identity and the text in
+// Where the chart has a legend, the time and a stack's total: the legend reads
+// out the rest. Where it has none, every series by name, with the swatch carrying its identity and the text in
 // ink: the hue is a key into the chart, never the reading itself. A bucket
 // with a peak envelope says so beside its mean, and a stack adds its total,
 // which no single band states.
 import { useMemo } from "react";
 import type { ChartSeries } from "./Chart";
-import { labelWidth, widestLabel } from "./plot";
+import { labelWidth } from "./plot";
+import { reading, widestReading } from "./reading";
 import { timeLabel } from "./ticks";
 
 /** Swatch and its margin; the space between two readings. In index.css too. */
 const SWATCH = 14;
 const GAP = 14;
+
+const NONE: ChartSeries[] = [];
 
 export interface HeaderReadingsProps {
   series: ChartSeries[];
@@ -24,6 +28,9 @@ export interface HeaderReadingsProps {
   fmt?: (n: number | null) => string;
   /** Add the bucket's total: a stack's height is a reading of its own. */
   total?: boolean;
+  /** The chart's legend reads the series out; the header is left with the
+   * time and the total, which no legend entry states. */
+  legend?: boolean;
   /** The pixels the header has beside the title. */
   room: number;
   /** Whether the pointer is in this panel: one of the panels sharing a cursor
@@ -64,53 +71,51 @@ export function HeaderReadings({
   span,
   fmt,
   total = false,
+  legend = false,
   room,
   live,
 }: HeaderReadingsProps) {
   const time = timeLabel(new Date(at), span);
+  const named = legend ? NONE : series;
 
   // Fitted to the widest text each series prints anywhere in the window, not
   // to this bucket's: the series named would otherwise change with the
   // pointer.
   const widths = useMemo(() => {
     const widest = (values: readonly (number | null)[]) =>
-      labelWidth(widestLabel(values.map((v) => reading(v, fmt))));
-    return series.map((s) => {
+      labelWidth(widestReading(values, fmt));
+    return named.map((s) => {
       const plain = GAP + SWATCH + labelWidth(`${s.name} `) + widest(s.values);
       return {
         plain,
         peak: s.band ? plain + labelWidth(" peak ") + widest(s.band) : plain,
       };
     });
-  }, [series, fmt]);
+  }, [named, fmt]);
 
   const sum = total ? sumAt(series, index) : null;
   const totalWidth = useMemo(() => {
     if (!total) return 0;
     const buckets = series.reduce((n, s) => Math.max(n, s.values.length), 0);
     const sums = Array.from({ length: buckets }, (_, i) => sumAt(series, i));
-    return (
-      GAP +
-      labelWidth("total ") +
-      labelWidth(widestLabel(sums.map((v) => reading(v, fmt))))
-    );
+    return GAP + labelWidth("total ") + labelWidth(widestReading(sums, fmt));
   }, [series, fmt, total]);
 
   const { shown: fitting, peaks } = fitReadings(
     widths,
     room - labelWidth(time) - totalWidth,
-    GAP + labelWidth(`${series.length} more`),
+    GAP + labelWidth(`${named.length} more`),
   );
   // Beside a long title on a phone there may be room for no series at all. A
   // stack then says its total alone; anything else its first series, without
   // the time, which the axis under the crosshair still tells.
-  const cramped = fitting === 0 && !total;
+  const cramped = fitting === 0 && !total && named.length > 0;
   const shown = cramped ? 1 : fitting;
 
   return (
     <div className="reads" role={live ? "status" : undefined}>
       {!cramped && <span>{time}</span>}
-      {series.slice(0, shown).map((s) => {
+      {named.slice(0, shown).map((s) => {
         const v = s.values[index] ?? null;
         const p = s.band?.[index] ?? null;
         return (
@@ -123,8 +128,8 @@ export function HeaderReadings({
           </span>
         );
       })}
-      {shown > 0 && shown < series.length && (
-        <span className="r">{series.length - shown} more</span>
+      {shown > 0 && shown < named.length && (
+        <span className="r">{named.length - shown} more</span>
       )}
       {sum !== null && (
         <span className="r">
@@ -133,14 +138,6 @@ export function HeaderReadings({
       )}
     </div>
   );
-}
-
-function reading(
-  v: number | null,
-  fmt: ((n: number | null) => string) | undefined,
-): string {
-  if (v === null) return "no reading";
-  return fmt ? fmt(v) : String(v);
 }
 
 function sumAt(series: readonly ChartSeries[], index: number): number | null {
