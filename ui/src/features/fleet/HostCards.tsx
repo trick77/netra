@@ -1,15 +1,22 @@
+import { useRef } from "react";
+import { flushSync } from "react-dom";
 import { FleetEmptyState } from "./fleetEmptyState";
 import { sortRows } from "../../ui/Table";
 import type { MarkKind } from "../../ui/SeverityMark";
+import { SEP } from "../../lib/title";
+import { ReadingLanes } from "../host/tabs/ReadingLanes";
 import {
   byAttention,
   CpuCell,
   DiskCell,
   HostCell,
   MemoryCell,
+  OpenHostContext,
   TrafficCell,
   hostColumns,
+  lanesId,
   marksOf,
+  useOpenHost,
   type FindingsOf,
   type HostRow,
   type Range,
@@ -42,6 +49,10 @@ export interface HostCardsProps {
   now?: Date;
   filtered?: boolean;
   sort?: CardSort;
+  /** The host whose reading lanes are open, and the setter for it. Without
+   * the setter the list keeps its own. */
+  openHost?: string | null;
+  onOpenHost?: (id: string | null) => void;
 }
 
 /**
@@ -53,6 +64,9 @@ export interface HostCardsProps {
  * removed: it was a second rendering kept in step by hand. A card buys the
  * trends the card's whole width, which is where they become readable; the
  * table stays one click away for comparing a column down the fleet.
+ *
+ * One card at a time is open: across the whole grid, with the four readings
+ * as lanes over one time axis in place of its four trends.
  */
 export function HostCards({
   rows,
@@ -63,7 +77,22 @@ export function HostCards({
   now,
   filtered = false,
   sort = "status",
+  openHost,
+  onOpenHost,
 }: HostCardsProps) {
+  const host = useOpenHost(openHost, onOpenHost);
+  const grid = useRef<HTMLDivElement>(null);
+  // Opening and closing each take the pressed button off the page, and the
+  // focus would go with it. The card's first button takes over: Collapse in
+  // an open card, the first chart in a closed one. flushSync, because that
+  // button only exists once the change is drawn.
+  const toggle = (id: string) => {
+    flushSync(() => host.toggle(id));
+    grid.current
+      ?.querySelector<HTMLElement>(`[data-host="${id}"] button`)
+      ?.focus();
+  };
+
   if (rows.length === 0) {
     return <FleetEmptyState filtered={filtered} />;
   }
@@ -72,32 +101,71 @@ export function HostCards({
   const ordered = orderCards(rows, sort, range, markFor, now);
 
   return (
-    <div className="hcards">
-      {ordered.map((row) => {
-        const mark = markFor(row);
-        return (
-          <article
-            key={row.id}
-            className={mark === null ? "hcard" : `hcard ${mark}`}
-            aria-label={row.hostname}
-          >
-            <header className="hcard-head">
-              <HostCell
-                row={row}
-                worst={severity}
-                sporadic={sporadic}
-                findings={findings}
-                now={now}
-              />
-            </header>
-            <CpuCell row={row} range={range} layout="card" now={now} />
-            <MemoryCell row={row} range={range} layout="card" now={now} />
-            <DiskCell row={row} range={range} layout="card" />
-            <TrafficCell row={row} range={range} layout="card" now={now} />
-          </article>
-        );
-      })}
-    </div>
+    <OpenHostContext value={{ open: host.open, toggle }}>
+      <div className="hcards" ref={grid}>
+        {ordered.map((row) => {
+          const mark = markFor(row);
+          const id = String(row.id);
+          const open = host.open === id;
+          return (
+            <article
+              key={row.id}
+              data-host={id}
+              className={`hcard${open ? " open" : ""}${mark === null ? "" : ` ${mark}`}`}
+              aria-label={row.hostname}
+              // Focusable by a click while open, so Escape still reaches it
+              // after the reader has pressed inside the lanes.
+              tabIndex={open ? -1 : undefined}
+              onKeyDown={(event) => {
+                if (open && event.key === "Escape") toggle(id);
+              }}
+            >
+              <header className="hcard-head">
+                <HostCell
+                  row={row}
+                  worst={severity}
+                  sporadic={sporadic}
+                  findings={findings}
+                  now={now}
+                />
+                {open && (
+                  <button
+                    type="button"
+                    className="btn ghost small"
+                    aria-expanded="true"
+                    aria-controls={lanesId(id)}
+                    onClick={() => toggle(id)}
+                  >
+                    Collapse
+                  </button>
+                )}
+              </header>
+              {open ? (
+                <ReadingLanes
+                  id={lanesId(id)}
+                  row={row}
+                  range={range}
+                  now={now}
+                  title={`Readings${SEP}${row.hostname}`}
+                />
+              ) : (
+                <>
+                  <CpuCell row={row} range={range} layout="card" now={now} />
+                  <MemoryCell row={row} range={range} layout="card" now={now} />
+                  <DiskCell row={row} range={range} layout="card" />
+                  <TrafficCell
+                    row={row}
+                    range={range}
+                    layout="card"
+                    now={now}
+                  />
+                </>
+              )}
+            </article>
+          );
+        })}
+      </div>
+    </OpenHostContext>
   );
 }
 

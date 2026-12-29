@@ -63,14 +63,20 @@ export function ReadingLanes({
   range,
   items = [],
   now,
+  title = "Readings now",
+  id,
 }: {
   row: HostRow;
   range: Range;
   items?: readonly EventItem[];
   /** The page's clock; see ReadingProps. */
   now?: Date;
+  /** The heading while no moment is pointed at. */
+  title?: string;
+  /** For the aria-controls of what opened the lanes. */
+  id?: string;
 }) {
-  const id = useId();
+  const cursorId = useId();
   const shared = useSharedCursor();
   const [own, setOwn] = useState<number | null>(null);
   const layer = useRef<HTMLDivElement>(null);
@@ -84,14 +90,8 @@ export function ReadingLanes({
   const cursor = hovered === null ? null : fractionAt(hovered, window);
   const at = cursor === null ? null : hovered;
 
-  const clear = () => (shared === null ? setOwn(null) : shared.clear(id));
+  const clear = () => (shared === null ? setOwn(null) : shared.clear(cursorId));
   const move = (event: PointerEvent) => {
-    // An enlarged chart is this section's child to React though not on the
-    // page, so its moves arrive here -- and no leave ever does.
-    if (!event.currentTarget.contains(event.target as Node)) {
-      clear();
-      return;
-    }
     const box = layer.current?.getBoundingClientRect();
     if (box === undefined || box.width <= 4) return;
     const fraction = (event.clientX - box.left - 2) / (box.width - 4);
@@ -106,7 +106,7 @@ export function ReadingLanes({
     );
     if (moment === null) return;
     if (shared === null) setOwn(moment);
-    else shared.set(moment, id);
+    else shared.set(moment, cursorId);
   };
 
   const from = window === null ? NaN : Date.parse(window.from);
@@ -130,6 +130,7 @@ export function ReadingLanes({
   const lane = { row, range, layout: "lane" as const, at, now };
   return (
     <section
+      id={id}
       className="lanes"
       aria-label="Readings"
       onPointerMove={move}
@@ -138,7 +139,7 @@ export function ReadingLanes({
     >
       <h3 className="lanes-title">
         {at === null || shownIndex === null
-          ? "Readings now"
+          ? title
           : `Readings at ${timeLabel(new Date(at), to - from)}`}
       </h3>
       <CpuCell {...lane} current />
@@ -154,9 +155,8 @@ export function ReadingLanes({
           ),
         )}
       </div>
-      {/* Over the plots, and never in the pointer's way: each trend under it
-          is a button that opens its chart. Hidden from a screen reader, which
-          gets the same events as a list in the Events card. */}
+      {/* Over the plots. Hidden from a screen reader, which gets the same
+          events as a list in the Events card. */}
       <div className="lanes-layer" ref={layer} aria-hidden="true">
         {labelled.map((marker, i) => (
           <div

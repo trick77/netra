@@ -2,7 +2,7 @@
 // Column<HostRow>[] this file produces and owns no idea of its own about
 // "what a host row looks like", so a column added here is a column the fleet
 // shows; there is no second place one could go missing from.
-import type { ReactNode } from "react";
+import { createContext, useContext, useState, type ReactNode } from "react";
 import type { Column } from "../../ui/Table";
 import { UsageBar } from "../../ui/UsageBar";
 import { indexAt } from "../../ui/charts/cursor";
@@ -15,7 +15,6 @@ import { OsIcon } from "../../ui/OsIcon";
 import type { Band } from "../../ui/charts/StackedSparkline";
 import { Sparkline } from "../../ui/charts/Sparkline";
 import { trendColor } from "../../ui/Meter";
-import { DETAIL_WIDTH } from "../../ui/charts/size";
 import {
   Figure,
   TrendReading,
@@ -36,19 +35,10 @@ import {
   isReporting,
   type HostStatus,
 } from "../../lib/host";
-import { RAIL_RANGES, rangeLabel, type Range } from "../../lib/range";
-import { Enlargeable, type DetailData } from "../../ui/charts/Enlargeable";
-import { filesystemBands, memoryBands } from "../../lib/bands";
+import { rangeLabel, type Range } from "../../lib/range";
+import { ChartButton } from "../../ui/charts/Expandable";
 import { reduceToColumns } from "../../lib/metrics";
-import {
-  MAX_PER_CORE,
-  cpuBands,
-  fetchHostFamily,
-  TRAFFIC_IN,
-  TRAFFIC_OUT,
-  trafficDetailSeries,
-  trafficSeries,
-} from "./hostTrends";
+import { TRAFFIC_IN, TRAFFIC_OUT } from "./hostTrends";
 import { lastReported } from "../container/columns";
 
 // The range is only ever a label here: this file never resolves one into a
@@ -75,12 +65,11 @@ export type { Range };
  *
  * `cpu`/`mem`: bytes/percent-per-second bands, already named and coloured
  * (`var(--sN)`) by whatever builds this row -- this file never invents a
- * hue (spec: no hardcoded colour in a .tsx file). Neither stack is drawn in
- * the ROW any more: the cells draw one silhouette each, `reporting` for CPU
- * and `memUsed` for Memory, and the bands are what the ENLARGED view opens
- * on. `mem_total` (bytes, see lib/api.ts's Host type) is the chart's scale
- * ceiling for Memory, not an extra band -- see the Memory column below for
- * why.
+ * hue (spec: no hardcoded colour in a .tsx file). Neither stack is drawn
+ * here: the cells draw one silhouette each, `reporting` for CPU and `memUsed`
+ * for Memory. `mem_total` (bytes, see lib/api.ts's Host type) is the chart's
+ * scale ceiling for Memory, not an extra band -- see the Memory column below
+ * for why.
  */
 export type HostRow = Host & {
   // location/provider/facility are NOT declared here: they ride `Host`,
@@ -89,7 +78,7 @@ export type HostRow = Host & {
   // sites and providers tables client-side -- two extra whole-table fetches
   // to answer a question the agent was already answering on every metadata
   // post and the hub was discarding.
-  /** The window the hub answered, for the enlarged view's time axis. See
+  /** The window the hub answered, for the reading lanes' time axis. See
    * HostTrends.window for why it is the answer rather than the ask. */
   window: { from: string; to: string } | null;
   cpu: Band[];
@@ -111,10 +100,10 @@ export type HostRow = Host & {
   // was down" rendered as "traffic was steady".
   rx: (number | null)[];
   tx: (number | null)[];
-  /** The same pair as the bucket peak, drawn only by the ENLARGED view --
-   * see HostTrends. Empty at the raw tier, where the sample is its own peak,
-   * and optional because a row assembled without it simply opens into a
-   * chart with no envelope rather than failing to compile. */
+  /** The same pair as the bucket peak, the envelope around the mean -- see
+   * HostTrends. Empty at the raw tier, where the sample is its own peak, and
+   * optional because a row assembled without it simply draws no envelope
+   * rather than failing to compile. */
   rxPeak?: (number | null)[];
   txPeak?: (number | null)[];
   // null when the host has reported no filesystems at all. Non-nullable, the
@@ -575,6 +564,65 @@ export interface ReadingProps {
 
 const none = () => null;
 
+export interface OpenHost {
+  /** The id of the host whose reading lanes are open, as a string. */
+  open: string | null;
+  /** Opens this host in place of whichever is open, or closes it. */
+  toggle: (hostId: string) => void;
+}
+
+/** Which host of the fleet list is open. Null where there is no list to open
+ * a host in: the readings are then plain charts. */
+export const OpenHostContext = createContext<OpenHost | null>(null);
+
+/** The open host of a list: the caller's when it passes a setter, the list's
+ * own otherwise. */
+export function useOpenHost(
+  openHost: string | null | undefined,
+  onOpenHost: ((id: string | null) => void) | undefined,
+): OpenHost {
+  const [own, setOwn] = useState<string | null>(null);
+  const open = onOpenHost ? (openHost ?? null) : own;
+  const set = onOpenHost ?? setOwn;
+  return { open, toggle: (id) => set(open === id ? null : id) };
+}
+
+/** The id of a host's open reading lanes, for aria-controls. */
+export function lanesId(hostId: string): string {
+  return `host-lanes-${hostId}`;
+}
+
+/** A host's small chart as the button that opens the host's reading lanes.
+ * Every reading of a host opens the same four, so all of its buttons are
+ * expanded together. A lane is what they open and is no button itself. */
+function OpensHost({
+  row,
+  reading,
+  layout,
+  children,
+}: {
+  row: HostRow;
+  reading: string;
+  layout: ReadingLayout;
+  children: ReactNode;
+}) {
+  const host = useContext(OpenHostContext);
+  if (host === null || layout === "lane") return children;
+  const id = String(row.id);
+  const expanded = host.open === id;
+  return (
+    <ChartButton
+      className="inline"
+      expanded={expanded}
+      controls={expanded ? lanesId(id) : undefined}
+      onToggle={() => host.toggle(id)}
+      label={`Readings for ${row.hostname}: ${reading}`}
+    >
+      {children}
+    </ChartButton>
+  );
+}
+
 /** A series' value at a moment, null in a gap or outside the window. */
 function valueAt(
   row: HostRow,
@@ -593,9 +641,7 @@ function coreCount(threads: number | null): string | undefined {
 // up to 32 bands in four cycling blues, a hairline between each, inside 45px.
 // What a fleet glance reads off this cell is whether the top edge moved, and
 // the stripes buried exactly that under a texture whose hues meant "core
-// index". The per-core stack is still what the ENLARGED view opens on: it has
-// the room, and "which core is pinned" is the question someone opens it to
-// ask.
+// index". Which core is pinned is a question for the host page's CPU cores.
 //
 // Neutral, always: the hub has no rule for a busy CPU. See trendColor().
 
@@ -625,55 +671,8 @@ export function CpuCell({
     : current
       ? row.cpu_total
       : lastReported(row.reporting);
-  // The page keeps the cell's normalisation and its 0-100 ceiling, which is
-  // why the link goes to host-cpu and not to the Graphs tab's "CPU cores":
-  // normalised, the per-core stack tops out at cpu_total, so 100 is a real
-  // ceiling and the axis reads as percent of this host. Unnormalised would
-  // put a 0-3200 axis on a 32-core host and redraw the shape the reader just
-  // clicked. The Graphs tab draws the same cores unnormalised, where the
-  // numbers matter more than cross-host comparability -- a different
-  // question, with its own chart.
-  // The dialog keeps the cell's normalisation and its 0-100 ceiling. That is
-  // not laziness about reusing the fetch: normalised, the per-core stack tops
-  // out at cpu_total, so 100 is a real ceiling and the axis reads as percent
-  // of this host. Refetching unnormalised would put a 0-3200 axis on a
-  // 32-core host and redraw the shape the reader just clicked.
-  const fetchSeries = async (next: Range): Promise<DetailData> => {
-    const [host, cores] = await Promise.all([
-      fetchHostFamily(row.id, "host", next),
-      // The same guard the fan-out uses: a 128-core host would ship 128
-      // series, and cpu_total is the silhouette it falls back to.
-      //
-      // Swallowed to null on failure, unlike the host family beside it: the
-      // per-core read is an enrichment with a documented fallback (cpuBands
-      // draws cpu_total when it gets none), so failing the whole dialog on it
-      // would report "could not load that range" for a range the chart can in
-      // fact draw.
-      row.threads !== null && row.threads <= MAX_PER_CORE
-        ? fetchHostFamily(row.id, "cpu_core", next).catch(() => null)
-        : Promise.resolve(null),
-    ]);
-    // The window of the response the BANDS were gridded against -- cpuBands
-    // says which one that was, because only it knows which branch it took.
-    const cpu = cpuBands(host, cores);
-    return { series: cpu.bands, window: (cpu.from ?? host).window };
-  };
-
   const trend = (width: number, height: number) => (
-    <Enlargeable
-      title={`CPU · ${row.hostname}`}
-      label={`Enlarge CPU for ${row.hostname}`}
-      className="inline"
-      unit="%"
-      series={row.cpu}
-      max={CPU_PERCENT_MAX}
-      stacked
-      fmt={(n) => percent(n)}
-      window={row.window}
-      range={range}
-      ranges={RAIL_RANGES}
-      fetchSeries={fetchSeries}
-    >
+    <OpensHost row={row} reading="CPU" layout={layout}>
       <Sparkline
         values={row.reporting}
         // min={0} as well as the ceiling: Sparkline auto-scales BOTH ends to
@@ -686,7 +685,7 @@ export function CpuCell({
         height={height}
         label={`CPU trend, ${rangeLabel(range)}`}
       />
-    </Enlargeable>
+    </OpensHost>
   );
 
   const shown = at === null ? busy : valueAt(row, row.reporting, at);
@@ -721,9 +720,8 @@ export function CpuCell({
 // row -- five bands, a rule and a severity mark inside 45px was more marks
 // than a cell that exists to be scanned can carry. The headroom stays:
 // without it a nearly-full host draws flush against the border and reads as
-// clipped rather than as full. The ENLARGED chart and the host page's Memory
-// panel still draw the rule, where there is room for it to read as a
-// ceiling.
+// clipped rather than as full. The host page's Memory panel still draws the
+// rule, where there is room for it to read as a ceiling.
 const MEM_HEADROOM = 1.08;
 
 // The row draws mem_used as one neutral silhouette (see trendColor), and NOT
@@ -733,9 +731,8 @@ const MEM_HEADROOM = 1.08;
 // beside a figure saying 30%: the shape and the number disagreed about the
 // same machine, and a reader could not say which to believe. The silhouette
 // is the quantity the figure is a gauge of, so its height and the percentage
-// beside it are one reading. The stack is still what the ENLARGED view opens
-// on, with the bands named -- "which part of memory is growing" is the
-// question someone opens it to ask.
+// beside it are one reading. Which part of memory is growing is a question
+// for the host page's Memory panel, which names the bands.
 
 export function MemoryCell({
   row,
@@ -778,29 +775,9 @@ export function MemoryCell({
   // tier. Same isReporting guard, so a host that stopped talking prints
   // nothing rather than its last percentage.
   const used = isReporting(row, now) ? row.mem_used : null;
-  const fetchSeries = async (next: Range): Promise<DetailData> => {
-    const host = await fetchHostFamily(row.id, "host", next);
-    return { series: memoryBands(host), window: host.window };
-  };
 
   const trend = (width: number, height: number) => (
-    <Enlargeable
-      title={`Memory · ${row.hostname}`}
-      label={`Enlarge Memory for ${row.hostname}`}
-      className="inline"
-      series={row.mem}
-      max={total * MEM_HEADROOM}
-      reference={total}
-      stacked
-      // Binary, like the host page's Memory panel: the bands are read against
-      // the mem_total rule, and a stack labelled decimally under a rule
-      // labelled binarily makes one quantity look like two.
-      fmt={(n) => binaryBytes(n)}
-      window={row.window}
-      range={range}
-      ranges={RAIL_RANGES}
-      fetchSeries={fetchSeries}
-    >
+    <OpensHost row={row} reading="Memory" layout={layout}>
       <Sparkline
         values={row.memUsed ?? []}
         // Scaled from zero to mem_total, with a little headroom so a
@@ -816,11 +793,10 @@ export function MemoryCell({
         // No legend, like every other cell in this row. A previous review
         // argued the five memory bands carry identity a legend should name and
         // turned it back on here; that is not the call. These are sparklines
-        // in a dense list -- the shape is the message. The ENLARGED view
-        // names the bands: it has the room.
+        // in a dense list -- the shape is the message.
         label={`Memory trend, ${rangeLabel(range)}`}
       />
-    </Enlargeable>
+    </OpensHost>
   );
 
   const shown = at === null ? used : valueAt(row, row.memUsed ?? [], at);
@@ -837,9 +813,8 @@ export function MemoryCell({
           />
         )
       }
-      // binaryBytes, like the enlarged chart's own axis: a stack read
-      // against a binary ceiling and labelled decimally underneath makes
-      // one quantity look like two.
+      // binaryBytes, like the host page's Memory panel: labelled decimally
+      // here and binarily there, one quantity would look like two.
       under={used === null ? undefined : `of ${binaryBytes(total)}`}
       trend={trend}
     />
@@ -884,51 +859,9 @@ export function TrafficCell({
     at !== null ? valueAt(row, row.rx, at) : live ? row.net_rx_bytes : null;
   const tx =
     at !== null ? valueAt(row, row.tx, at) : live ? row.net_tx_bytes : null;
-  // A page, not a dialog. This cell's chart -- every interface summed into
-  // one in/out pair -- now has a spec and a slug of its own
-  // (host-traffic, chartSpecs.ts), drawn from the same sumSeries the cell
-  // Ingress and egress, in that order: Overlay's mirrored mode reads its
-  // series in pairs, (0,1) being one interface's in and out. The cell sums
-  // every interface into one pair, so the dialog does too -- the enlarged
-  // view of a cell must be the same chart, larger, not a different one.
-  const fetchSeries = async (next: Range): Promise<DetailData> => {
-    const net = await fetchHostFamily(row.id, "net", next);
-    // Folded to the DIALOG's width, not the cell's: the enlarged view has
-    // six times the pixels and is entitled to six times the detail. Same
-    // reduction, same reading, more of it.
-    return {
-      series: trafficDetailSeries(trafficSeries(net, DETAIL_WIDTH)),
-      window: net.window,
-    };
-  };
-
   const trend = (width: number, height: number) => (
-    <Enlargeable
-      // "in" and "out", not rx and tx: the direction is the point of this
-      // chart, and "rx" is the kernel's word for it rather than the
-      // reader's. The wire and the schema keep rx/tx.
-      title={`Traffic · ${row.hostname}`}
-      label={`Enlarge Traffic for ${row.hostname}`}
-      className="inline"
-      unit="B/s"
-      series={[
-        { name: "in", color: TRAFFIC_IN, values: row.rx },
-        { name: "out", color: TRAFFIC_OUT, values: row.tx },
-      ]}
-      mirrored
-      // What the DIALOG draws on open, before any refetch: the mean as the
-      // line with the peak as the envelope. Without it the dialog shows the
-      // cell's peak series and its stats table prints peak numbers under
-      // Min and Mean headers until somebody touches the range picker.
-      detailSeries={trafficDetailSeries(row)}
-      fmt={bytes}
-      window={row.window}
-      range={range}
-      ranges={RAIL_RANGES}
-      fetchSeries={fetchSeries}
-    >
-      {/* --traffic-in/--traffic-out, two greys, and the enlarged chart
-            names its bands in the same pair. The cell drew the status green
+    <OpensHost row={row} reading="Traffic" layout={layout}>
+      {/* --traffic-in/--traffic-out, two greys. The cell drew the status green
             and amber for a while, which was survivable only while the three
             cells beside it carried severity colour too; with healthy
             readings neutral it was the one saturated mark on a quiet row,
@@ -951,9 +884,7 @@ export function TrafficCell({
         // three minutes reached the mean at a fifth of its height and the
         // pixel fold halved it again. It was invisible here and visible on
         // the 1h chart, which is the one range that reads raw -- reported as
-        // "the sparkline never shows it". The dialog this cell opens into
-        // already drew the envelope, so the cell was also disagreeing with
-        // its own enlarged view.
+        // "the sparkline never shows it".
         upBand={row.rxPeak && reduceToColumns(row.rxPeak, width, "max")}
         downBand={row.txPeak && reduceToColumns(row.txPeak, width, "max")}
         // No weight override: a mirror fills solid at this density and
@@ -968,7 +899,7 @@ export function TrafficCell({
         height={height}
         label={`Traffic trend, ${rangeLabel(range)}`}
       />
-    </Enlargeable>
+    </OpensHost>
   );
 
   if (layout === "lane") {
@@ -1067,20 +998,12 @@ function Rates({ rx, tx }: { rx: number | null; tx: number | null }) {
 // the row's assembler already did the picking -- and it picks by severity
 // before percentage, so this is not always the highest number on the host.
 // See outranks() in hostTrends.ts.
-// The hue the ENLARGED disk chart and its range rail open in: the colour the
-// host page's busiest-filesystem tile already defaults to, so a mount looks
-// the same wherever it is drawn large. The cell itself takes the mount's
-// severity like the two silhouettes beside it (see trendColor) -- the dialog
-// is where a filesystem gets a colour of its own, because there it is a chart
-// someone opened to read rather than a mark scanned down a column.
-const DISK_COLOR = "var(--s6)";
 
-// The cell's axis is fixed at 0-100, like CPU's. It used to be fitted to
+// The trend's axis is fixed at 0-100, like CPU's. It used to be fitted to
 // the window (diskAxis), so five points of growth over a day filled the
 // strip; but the cell drew a segment bar for "how full" then. With the bar
 // gone the trend's height is the only mark that says how full the mount is,
-// and a fitted axis draws a 30% disk and a 95% one at the same height. Slow
-// growth is what the enlarged chart is for: it free-scales and has an axis.
+// and a fitted axis draws a 30% disk and a 95% one at the same height.
 const DISK_PERCENT_MAX = 100;
 
 export function DiskCell({
@@ -1118,98 +1041,32 @@ export function DiskCell({
   const severity = row.fullest.severity ?? "ok";
   const values = series ?? [];
 
-  // The same ONE mount at another range, never the whole host's filesystems:
-  // enlarging has to show more of the shape that was clicked, not a different
-  // chart. The all-mounts view is a real view and it has a home -- the host
-  // page's Filesystem usage panel -- but opening it from here would answer a
-  // question the reader did not ask, the way an unnormalised per-core stack
-  // would in the CPU cell.
-  const fetchSeries = async (next: Range): Promise<DetailData> => {
-    const fs = await fetchHostFamily(row.id, "filesystem", next);
-    const bands = filesystemBands(fs);
-    // By name here, unlike the assembler: at another range this is a fresh
-    // response whose series order is the hub's, so the index that won over
-    // the page's window means nothing against it. A mount that has stopped
-    // reporting in the wider window is simply absent, and the dialog then
-    // draws nothing rather than another disk's line under this one's title.
-    const one = bands.find((band) => band.name === mount);
-    // Recoloured, because filesystemBands colours by POSITION -- FS_COLORS
-    // cycling over the mounts that reported -- and this cell draws one mount
-    // in DISK_COLOR. Taken as it comes, the dialog and its rail would open in
-    // whatever hue this mount happened to be nth of, beside a figure in
-    // another, and picking a range would change the line's colour.
-    return {
-      series: one === undefined ? [] : [{ ...one, color: DISK_COLOR }],
-      window: fs.window,
-    };
-  };
-
   // One silhouette for the mount named underneath, filled, like every other
   // sparkline in the app: on a 0-100 axis the shaded mass IS how full the
   // mount is. A series with no reading at all -- none in the window, or a
   // host off all day, where the gauge still supplies the figure -- draws no
-  // chart rather than an enlargeable box of gaps.
+  // chart rather than a box of gaps.
   const hasReading = values.some((v) => v !== null);
-  const enlargeable = (chart: ReactNode) =>
-    !hasReading ? null : (
-      <Enlargeable
-        title={`Filesystem · ${mount} · ${row.hostname}`}
-        label={`Enlarge filesystem usage for ${mount} on ${row.hostname}`}
-        className="inline"
-        unit="%"
-        series={[{ name: mount, color: DISK_COLOR, values }]}
-        // Not the cell's frozen min/max: those are THIS window's extent, and
-        // the picker can widen the window -- a floor held from the old one
-        // clips every older bucket below it off the bottom of the plot, which
-        // is the half fitted() cannot fix (it raises a ceiling, never lowers
-        // a floor).
-        //
-        // So the dialog free-scales: it has a labelled axis, so a mount
-        // between 41.9 and 42.1 draws its wobble large and says 41.9 and 42.1
-        // beside it, which is the truth at a zoom the reader asked for -- and
-        // the slow growth the cell's fixed axis flattens.
-        autoScale
-        // Filled, because the cell it opens from is: markFor() reads an
-        // absent `filled` as "line", so without this the dialog and its rail
-        // tiles draw a bare stroke where the reader clicked a shaded
-        // silhouette -- the one thing enlarging must never do. Honest for
-        // the same reason Inventory's drive-temperature dialog passes it: the
-        // chart free-scales, so the fill's bottom edge is the window's own
-        // floor rather than an axis decision.
-        filled
-        fmt={(n) => percent(n)}
-        window={row.window}
-        range={range}
-        ranges={RAIL_RANGES}
-        fetchSeries={fetchSeries}
-      >
-        {chart}
-      </Enlargeable>
-    );
   const trend = (width: number, height: number) =>
-    enlargeable(
-      <Sparkline
-        values={values}
-        min={0}
-        max={DISK_PERCENT_MAX}
-        color={trendColor(severity)}
-        width={width}
-        height={height}
-        label={`Filesystem trend for ${mount}, ${rangeLabel(range)}`}
-      />,
+    !hasReading ? null : (
+      <OpensHost row={row} reading="Filesystem" layout={layout}>
+        <Sparkline
+          values={values}
+          min={0}
+          max={DISK_PERCENT_MAX}
+          color={trendColor(severity)}
+          width={width}
+          height={height}
+          label={`Filesystem trend for ${mount}, ${rangeLabel(range)}`}
+        />
+      </OpensHost>
     );
 
   // A row draws the bar instead of the trend. A filesystem's day is a flat
   // line, and the question down a column is how close each one is to where
-  // the hub warns; the bar answers that and opens the same chart.
+  // the hub warns; the bar answers that. It opens the host with or without a
+  // series: what opens is all four readings, not this one's trend.
   if (layout === "cell") {
-    const bar = (
-      <UsageBar
-        pct={pct}
-        severity={severity}
-        warnAt={thresholds?.warnPct ?? null}
-      />
-    );
     return (
       <div className="diskread">
         <div className="diskread-line">
@@ -1221,7 +1078,13 @@ export function DiskCell({
             <span className="dfree">{bytes(free)} left</span>
           )}
         </div>
-        {enlargeable(bar) ?? bar}
+        <OpensHost row={row} reading="Filesystem" layout={layout}>
+          <UsageBar
+            pct={pct}
+            severity={severity}
+            warnAt={thresholds?.warnPct ?? null}
+          />
+        </OpensHost>
       </div>
     );
   }
@@ -1373,9 +1236,8 @@ export function hostColumns(
       // page's Storage tab groups its charts as Filesystems (usage, space,
       // inodes) and Disks (throughput, operations), so "Disk" here named the
       // drive while the cell reports a mount. The attention band directly
-      // above this column says "Filesystem nearly full" and the chart this
-      // cell opens is titled "Filesystem usage", which is also what Observium
-      // calls it. The cell reports the ONE mount worth acting on.
+      // above this column says "Filesystem nearly full", which is also what
+      // Observium calls it. The cell reports the ONE mount worth acting on.
       header: "Fullest filesystem",
       width: DISK_WIDTH,
       cell: (row) => <DiskCell row={row} range={range} />,

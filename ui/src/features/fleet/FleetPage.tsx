@@ -444,6 +444,18 @@ export function FleetPage({
     ? visibleHosts
     : visibleHosts.filter(matchesAttention);
 
+  // The host opened into its reading lanes, held here so it survives the
+  // switch between table and cards. Closed once it is off the list, so a host
+  // that comes back comes back closed.
+  const [openHost, setOpenHost] = useState<string | null>(null);
+  if (
+    openHost !== null &&
+    (entity !== "hosts" ||
+      !attentionHosts.some((row) => String(row.id) === openHost))
+  ) {
+    setOpenHost(null);
+  }
+
   // The container list's own counts line. Computed over containerRows rather
   // than the filtered ones, for the reason the host conditions are: a search
   // is someone looking for one container, and hiding a silent one because its
@@ -872,6 +884,8 @@ export function FleetPage({
           now={now}
           filtered={hostRows.length > 0}
           sort={cardSort}
+          openHost={openHost}
+          onOpenHost={setOpenHost}
         />
       ) : entity === "hosts" ? (
         <HostTable
@@ -883,6 +897,8 @@ export function FleetPage({
           mutes={mutes}
           now={now}
           filtered={hostRows.length > 0}
+          openHost={openHost}
+          onOpenHost={setOpenHost}
         />
       ) : (
         <FleetContainers

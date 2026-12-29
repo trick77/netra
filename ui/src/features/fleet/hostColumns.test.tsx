@@ -5,7 +5,7 @@
 // fullest-mount naming, and the
 // sub-300s uptime severity -- see task-11-brief.md.
 import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { areaPath, linePath } from "../../ui/charts/geometry";
 import {
   READING_SPARK_HEIGHT,
@@ -13,7 +13,17 @@ import {
   READING_SPARK_MIN,
   READING_SPARK_WIDTH,
 } from "../../ui/charts/size";
-import { DiskCell, HostCell, hostColumns, type HostRow } from "./hostColumns";
+import {
+  CpuCell,
+  DiskCell,
+  HostCell,
+  MemoryCell,
+  OpenHostContext,
+  TrafficCell,
+  hostColumns,
+  lanesId,
+  type HostRow,
+} from "./hostColumns";
 import { ABSENT, absolute } from "../../lib/format";
 import { SEVERITY_COLOR, STALE_TREND_COLOR } from "../../ui/Meter";
 
@@ -144,8 +154,8 @@ describe("hostColumns", () => {
     });
 
     // cpu_total's last bucket -- where the silhouette the cell draws ends --
-    // and never the per-core bands, which are the enlarged view's and sum to
-    // something else here on purpose.
+    // and never the per-core bands, which sum to something else here on
+    // purpose.
     it("sorts CPU on where the cpu_total silhouette ends", () => {
       const cpu = hostColumns("1h").find((c) => c.header === "CPU")!;
 
@@ -714,9 +724,8 @@ describe("hostColumns", () => {
       expect(screen.queryByText(/\+\d/)).not.toBeInTheDocument();
     });
 
-    // A row draws a bar, not the flat line a disk's day is -- and the bar
-    // opens the same chart the line did.
-    it("draws a bar in a row, and opens the mount's chart from it", () => {
+    // A row draws a bar, not the flat line a disk's day is.
+    it("draws a bar in a row, not a trend", () => {
       const diskCol = hostColumns("1h").find((c) => c.key === "disk")!;
       const { container } = render(
         <>
@@ -729,19 +738,13 @@ describe("hostColumns", () => {
         </>,
       );
       expect(container.querySelector("svg.spark")).toBeNull();
-      expect(
-        screen
-          .getByRole("button", {
-            name: "Enlarge filesystem usage for /srv on db-02",
-          })
-          .querySelector(".usagebar"),
-      ).not.toBeNull();
+      expect(container.querySelector(".usagebar")).not.toBeNull();
     });
 
     // The line is about the mount the figure beside it names, so it is named
     // after that mount and not after the column: twenty cards of "Filesystem
     // trend" name twenty different charts identically.
-    it("draws a card's trend for the mount it names, and can be enlarged", () => {
+    it("draws a card's trend for the mount it names", () => {
       const { container } = render(
         <DiskCell
           row={makeRow({
@@ -770,11 +773,6 @@ describe("hostColumns", () => {
       // data-area, not a fill selector: a point dot carries the same fill too,
       // so the colour selector would pass on a bare line with a marker on it.
       expect(container.querySelector("path[data-area]")).toBeInTheDocument();
-      expect(
-        screen.getByRole("button", {
-          name: "Enlarge filesystem usage for /var/lib/postgresql on db-02",
-        }),
-      ).toBeInTheDocument();
     });
 
     // A mount with no bucket carrying both used and free has no line to
@@ -867,8 +865,7 @@ describe("hostColumns", () => {
     // The cell draws cpu_total as one silhouette, and never the per-core
     // stack: up to 32 bands in four cycling blues inside 45px was a texture
     // whose hues meant "core index", and it buried the one thing a fleet
-    // glance reads off this cell -- whether the top edge moved. The stack is
-    // what the enlarged view opens on, not what the row draws.
+    // glance reads off this cell -- whether the top edge moved.
     it("draws one silhouette from cpu_total, not the per-core stack", () => {
       const cpuCol = hostColumns("1h").find((c) => c.header === "CPU")!;
       const row = makeRow({
@@ -1065,16 +1062,17 @@ describe("hostColumns", () => {
       // are what say how long ago it was measured.
       expect(container.querySelector(".fig")?.textContent).toBe("87%");
       expect(container.textContent).toContain("/srv/pool");
-      expect(screen.getByRole("button")).toBeInTheDocument();
+      expect(container.querySelector(".usagebar")).toBeInTheDocument();
     });
 
     // The weekend case: off for longer than the 24 h window is wide, so there
     // is no history to draw. The reading survives regardless, because it does
-    // not come from the window.
-    it("draws the reading with no chart to open when the window holds nothing", () => {
+    // not come from the window. The bar opens the host all the same: the other
+    // three readings may have a day to show.
+    it("draws the reading, and opens the host, when the window holds nothing", () => {
       const diskCol = hostColumns("24h").find((c) => c.key === "disk")!;
       const { container } = render(
-        <>
+        <OpenHostContext value={{ open: null, toggle: () => {} }}>
           {diskCol.cell(
             makeRow({
               last_seen: new Date(Date.now() - 3 * 86_400_000).toISOString(),
@@ -1086,11 +1084,83 @@ describe("hostColumns", () => {
               },
             }),
           )}
-        </>,
+        </OpenHostContext>,
       );
 
       expect(container.querySelector(".fig")?.textContent).toBe("87%");
-      expect(container.querySelector(".usagebar")).toBeInTheDocument();
+      expect(
+        screen.getByRole("button").querySelector(".usagebar"),
+      ).toBeInTheDocument();
+    });
+  });
+
+  describe("opening a host", () => {
+    const cells = (layout: "cell" | "card" | "lane") => {
+      const reading = {
+        row: makeRow({
+          id: 7,
+          hostname: "db-02",
+          fullest: { mount: "/srv", pct: 71, series: [66, 68, 71] },
+        }),
+        range: "24h" as const,
+        layout,
+      };
+      return (
+        <>
+          <CpuCell {...reading} />
+          <MemoryCell {...reading} />
+          <DiskCell {...reading} />
+          <TrafficCell {...reading} />
+        </>
+      );
+    };
+
+    it.each(["cell", "card"] as const)(
+      "makes each reading of a %s a button that toggles the host",
+      (layout) => {
+        const toggle = vi.fn();
+        const { rerender } = render(
+          <OpenHostContext value={{ open: null, toggle }}>
+            {cells(layout)}
+          </OpenHostContext>,
+        );
+        const buttons = screen.getAllByRole("button");
+        expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual([
+          "Readings for db-02: CPU",
+          "Readings for db-02: Memory",
+          "Readings for db-02: Filesystem",
+          "Readings for db-02: Traffic",
+        ]);
+        for (const button of buttons) {
+          expect(button).toHaveAttribute("aria-expanded", "false");
+          expect(button).not.toHaveAttribute("aria-controls");
+          fireEvent.click(button);
+        }
+        expect(toggle.mock.calls).toEqual([["7"], ["7"], ["7"], ["7"]]);
+
+        rerender(
+          <OpenHostContext value={{ open: "7", toggle }}>
+            {cells(layout)}
+          </OpenHostContext>,
+        );
+        for (const button of screen.getAllByRole("button")) {
+          expect(button).toHaveAttribute("aria-expanded", "true");
+          expect(button).toHaveAttribute("aria-controls", lanesId("7"));
+        }
+      },
+    );
+
+    it("leaves a lane, and a reading outside any list, a plain chart", () => {
+      const { container, rerender } = render(
+        <OpenHostContext value={{ open: "7", toggle: () => {} }}>
+          {cells("lane")}
+        </OpenHostContext>,
+      );
+      expect(container.querySelectorAll("svg.spark")).toHaveLength(4);
+      expect(screen.queryByRole("button")).toBeNull();
+
+      rerender(cells("card"));
+      expect(container.querySelectorAll("svg.spark")).toHaveLength(4);
       expect(screen.queryByRole("button")).toBeNull();
     });
   });
@@ -1253,8 +1323,7 @@ describe("hostColumns", () => {
       });
       const { container } = render(<>{memCol.cell(row)}</>);
       // No dashed total rule in the row: the silhouette is scaled to
-      // mem_total, so its height already says how full the host is, and the
-      // enlarged chart is where the ceiling gets drawn as a rule.
+      // mem_total, so its height already says how full the host is.
       expect(container.querySelector("line[data-reference]")).toBeNull();
       expect(container.querySelector("path[data-band]")).toBeNull();
       expect(container.querySelectorAll("[data-series]")).toHaveLength(1);
@@ -1317,7 +1386,7 @@ describe("hostColumns", () => {
       );
 
       expect(container.querySelector(".fig")?.textContent).toBe("25%");
-      // binaryBytes, like the enlarged chart's axis: 16 GB is 14.9 GiB.
+      // binaryBytes, like the host page's Memory panel: 16 GB is 14.9 GiB.
       expect(container.textContent).toContain("of 14.9 GiB");
     });
 
