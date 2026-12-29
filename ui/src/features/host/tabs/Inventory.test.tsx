@@ -420,6 +420,11 @@ describe("Containers", () => {
     expect(now).toMatch(/^in /);
     // The two beside it DO headline the stack total, and unlabelled.
     expect(headline("Docker CPU")).toBe("100%");
+    // The headline is one direction; the legend reads out both.
+    const legend = screen
+      .getByRole("region", { name: "Docker Network chart" })
+      .querySelector(".legend");
+    expect(legend).toHaveTextContent(/^in \d.*\/s.*out \d.*\/s/);
   });
 
   // The capability exists only to say that networking produced NOTHING while

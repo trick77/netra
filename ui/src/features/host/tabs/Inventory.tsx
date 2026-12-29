@@ -585,7 +585,7 @@ function DockerOverview({
         series={net}
         mirrored
         stacked
-        legend={false}
+        legend
         height={PANEL_HEIGHT}
         notice={notice}
         window={window}
