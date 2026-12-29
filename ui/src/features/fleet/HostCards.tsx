@@ -13,6 +13,7 @@ import {
   MemoryCell,
   OpenHostContext,
   TrafficCell,
+  focusFirst,
   hostColumns,
   lanesId,
   marksOf,
@@ -83,14 +84,16 @@ export function HostCards({
   const host = useOpenHost(openHost, onOpenHost);
   const grid = useRef<HTMLDivElement>(null);
   // Opening and closing each take the pressed button off the page, and the
-  // focus would go with it. The card's first button takes over: Collapse in
-  // an open card, the first chart in a closed one. flushSync, because that
-  // button only exists once the change is drawn.
+  // focus would go with it. The card's first visible button takes over:
+  // Collapse in an open card, the first chart in a closed one. flushSync,
+  // because that button only exists once the change is drawn.
   const toggle = (id: string) => {
     flushSync(() => host.toggle(id));
-    grid.current
-      ?.querySelector<HTMLElement>(`[data-host="${id}"] button`)
-      ?.focus();
+    focusFirst(
+      grid.current?.querySelectorAll<HTMLElement>(
+        `[data-host="${id}"] button`,
+      ) ?? [],
+    );
   };
 
   if (rows.length === 0) {

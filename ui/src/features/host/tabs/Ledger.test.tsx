@@ -116,6 +116,25 @@ describe("Ledger", () => {
     expect(document.querySelector(".xp-row")).toBeNull();
   });
 
+  it("explains a metric in its expanded figure", async () => {
+    render(
+      <Ledger
+        groups={[group("Kernel", "context-switches")]}
+        sources={{ host: host(["ctxt_per_s"], [[100], [300], [200]]) }}
+      />,
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Expand Context switches" }),
+    );
+    const figure = screen.getByRole("group", { name: "Context switches" });
+    await userEvent.click(
+      within(figure).getByRole("button", { name: "About Context switches" }),
+    );
+    expect(within(figure).getByRole("tooltip")).toHaveTextContent(
+      specForSlug("context-switches")!.about!,
+    );
+  });
+
   it("names a spec's series by their own names under a group of its title", () => {
     render(
       <Ledger

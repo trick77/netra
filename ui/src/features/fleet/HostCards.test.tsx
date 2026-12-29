@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HostCards, orderCards } from "./HostCards";
@@ -122,6 +122,8 @@ describe("HostCards", () => {
       screen.getByRole("button", { name: `Readings for ${host}: ${reading}` });
     const lanes = () => screen.queryAllByRole("region", { name: "Readings" });
 
+    afterEach(() => vi.restoreAllMocks());
+
     // The host's gauge says 42, the series' last bucket 11.
     it("prints the closed card's CPU figure in the lane", async () => {
       const user = userEvent.setup();
@@ -161,6 +163,25 @@ describe("HostCards", () => {
       expect(lanes()).toHaveLength(0);
       expect(card("web-01")).not.toHaveClass("open");
       expect(chart("web-01", "CPU")).toHaveFocus();
+    });
+
+    it("passes over a chart that cannot take the focus", async () => {
+      // The charts are drawn anew on closing, so the CPU one is refused by
+      // name; jsdom would focus it even hidden.
+      const focus = HTMLElement.prototype.focus;
+      vi.spyOn(HTMLElement.prototype, "focus").mockImplementation(function (
+        this: HTMLElement,
+        options,
+      ) {
+        if (this.getAttribute("aria-label") !== "Readings for web-01: CPU")
+          focus.call(this, options);
+      });
+      const user = userEvent.setup();
+      render(<HostCards rows={two} range="24h" />);
+      await user.click(chart("web-01", "Traffic"));
+      await user.click(screen.getByRole("button", { name: "Collapse" }));
+      expect(lanes()).toHaveLength(0);
+      expect(chart("web-01", "Memory")).toHaveFocus();
     });
 
     it("closes on Escape, on the button and inside the lanes", async () => {

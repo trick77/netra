@@ -151,7 +151,10 @@ describe("HostTable", () => {
       makeRow({ id: 2, hostname: "db-01" }),
     ];
 
-    afterEach(() => vi.unstubAllGlobals());
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    });
 
     it("draws its four lanes under its row, from what the page has", async () => {
       const fetched = vi.fn();
@@ -218,6 +221,58 @@ describe("HostTable", () => {
       await user.keyboard("{Escape}");
       expect(lanes()).toHaveLength(0);
       expect(chartsOf("web-01")).toContain(document.activeElement);
+    });
+
+    it("hands the focus back to the chart that opened the host", async () => {
+      const user = userEvent.setup();
+      render(<HostTable rows={two} range="24h" />);
+      await user.click(chart("web-01", "Filesystem"));
+      await user.click(within(lanes()[0]!).getByRole("heading"));
+      await user.keyboard("{Escape}");
+      expect(lanes()).toHaveLength(0);
+      expect(chart("web-01", "Filesystem")).toHaveFocus();
+    });
+
+    it("hands the focus to the first visible chart when the opener is hidden", async () => {
+      // jsdom focuses a hidden element; a browser does not.
+      const focus = HTMLElement.prototype.focus;
+      vi.spyOn(HTMLElement.prototype, "focus").mockImplementation(function (
+        this: HTMLElement,
+        options,
+      ) {
+        if (this.closest("[hidden]") === null) focus.call(this, options);
+      });
+      const user = userEvent.setup();
+      render(<HostTable rows={two} range="24h" />);
+      const [cpu, memory] = [chart("web-01", "CPU"), chart("web-01", "Memory")];
+      const traffic = chart("web-01", "Traffic");
+      const disk = chart("web-01", "Filesystem");
+      await user.click(memory);
+      await user.click(within(lanes()[0]!).getByRole("heading"));
+      for (const trend of [cpu, memory, traffic]) trend.hidden = true;
+      await user.keyboard("{Escape}");
+      expect(lanes()).toHaveLength(0);
+      expect(disk).toHaveFocus();
+    });
+
+    // A host that gets a mark moves to the other table, and its row with it.
+    it("hands the focus to a chart of the new row when the opener is gone", async () => {
+      const user = userEvent.setup();
+      const { rerender } = render(<HostTable rows={two} range="24h" />);
+      const opener = chart("web-01", "Memory");
+      await user.click(opener);
+      rerender(
+        <HostTable
+          rows={two}
+          range="24h"
+          severity={(row) => (row.id === 1 ? "warning" : null)}
+        />,
+      );
+      expect(opener).not.toBeInTheDocument();
+      await user.click(within(lanes()[0]!).getByRole("heading"));
+      await user.keyboard("{Escape}");
+      expect(lanes()).toHaveLength(0);
+      expect(chart("web-01", "CPU")).toHaveFocus();
     });
 
     it("keeps one host open over both tables, under its findings", async () => {

@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from "react";
+import { useRef, useState, type KeyboardEvent } from "react";
 import {
   Table,
   UNSORTED,
@@ -15,6 +15,7 @@ import {
   OpenHostContext,
   hostColumns,
   byAttention,
+  focusFirst,
   lanesId,
   marksOf,
   useOpenHost,
@@ -90,6 +91,10 @@ export function HostTable({
   // One list in two tables: a click on either header orders both.
   const sort = useState<SortCycle>(UNSORTED);
   const host = useOpenHost(openHost, onOpenHost);
+  const opener = useRef<HTMLElement>(null);
+  const onPress = (button: HTMLElement) => {
+    opener.current = button;
+  };
   if (rows.length === 0) {
     // An empty <table> renders as a bare header rail, which reads as a
     // loading glitch rather than as "this hub has no hosts yet".
@@ -107,10 +112,17 @@ export function HostTable({
     if (host.open !== id) return [];
     const close = (event: KeyboardEvent<HTMLElement>) => {
       if (event.key !== "Escape") return;
-      event.currentTarget
-        .closest("table")
-        ?.querySelector<HTMLElement>(`[aria-controls="${lanesId(id)}"]`)
-        ?.focus();
+      const charts = [
+        ...(event.currentTarget
+          .closest("table")
+          ?.querySelectorAll<HTMLElement>(`[aria-controls="${lanesId(id)}"]`) ??
+          []),
+      ];
+      // The button that opened the host first, if it is still one of its own.
+      focusFirst([
+        ...charts.filter((chart) => chart === opener.current),
+        ...charts,
+      ]);
       host.toggle(id);
     };
     return [
@@ -135,7 +147,7 @@ export function HostTable({
   };
 
   return (
-    <OpenHostContext value={host}>
+    <OpenHostContext value={{ ...host, onPress }}>
       {flagged.length > 0 && (
         <Table
           className="hosttable flagged"
