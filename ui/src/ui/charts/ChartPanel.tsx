@@ -51,8 +51,8 @@ export interface ChartPanelProps {
   about?: string;
   /** Printed after every value but the axis's. Give one only when `fmt` does NOT already
    * carry it: percent() and bytes() name their own units, and a panel that
-   * passes both renders "12 % %". A rate is the case that needs it -- bytes()
-   * formats the magnitude, and only "B/s" says it is per second. */
+   * passes both renders "12 % %". A bare count per second is the case that
+   * needs it; a byte rate is byterate(). */
   unit?: string;
   series?: Band[];
   max?: number;
@@ -408,9 +408,8 @@ export function ChartPanel({
   const nowText = format ? format(latest) : (latest?.toString() ?? ABSENT);
   // `unit` is printed whenever it is given, formatter or not. Suppressing it
   // for every formatted panel was an over-correction: it fixed percent()
-  // with unit="%" printing "12 % %" and broke five panels whose formatter
-  // carries a magnitude but not a rate -- the traffic panel showed 1.2 MB
-  // for a 1.2 MB/s link, a rate reading as a total. A formatter that
+  // with unit="%" printing "12 % %" and broke the panels whose formatter
+  // prints a bare number, a rate reading as a total. A formatter that
   // already carries its own unit must simply not be given one; that is the
   // caller's contract, and it is stated on the prop.
   // With more than one series the headline is series[0]'s alone, so it says

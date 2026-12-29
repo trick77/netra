@@ -63,12 +63,11 @@ export function PairRows({
           up: Math.max(...pairs.map(([up]) => bandPeak(up))),
           down: Math.max(...pairs.map(([, down]) => bandPeak(down))),
         };
-        // bytes() already names the magnitude, so a byte rate needs only its
-        // "/s": "52.9 MB/s", not "52.9 MB B/s".
         const fmt = (v: number | null) => {
           const text = spec.fmt ? spec.fmt(v) : v === null ? ABSENT : String(v);
-          if (v === null || spec.unit === undefined) return text;
-          return spec.unit === "B/s" ? `${text}/s` : `${text} ${spec.unit}`;
+          return v === null || spec.unit === undefined
+            ? text
+            : `${text} ${spec.unit}`;
         };
         return (
           <div className="tablewrap" key={spec.slug}>

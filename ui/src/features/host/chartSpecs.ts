@@ -12,13 +12,7 @@ import {
   seriesTimestamps,
   sumSeries,
 } from "../../lib/metrics";
-import {
-  ABSENT,
-  binaryBytes,
-  bytes,
-  byterate,
-  percent,
-} from "../../lib/format";
+import { ABSENT, binaryBytes, byterate, percent } from "../../lib/format";
 import { type Band } from "../../ui/charts/ChartPanel";
 import {
   CPU_STATE_COLORS,
@@ -136,6 +130,8 @@ interface PanelSpec {
    * the title already says it, say nothing.
    */
   about?: string;
+  /** Only beside a `fmt` that prints a bare number: every view writes one
+   * after the other. A byte rate is byterate() and no unit. */
   unit?: string;
   source: Source;
   /** One band per base for a single-series family; one band per base PER
@@ -753,7 +749,6 @@ export const NETWORK: PanelSpec[] = [
     slug: "host-traffic",
     about:
       "One in/out pair per interface, stacked, so the outer edge is the host's total and each band is the link that carried it. An interface that moved nothing across the whole window is left out.",
-    unit: "B/s",
     source: "net",
     bases: [
       { base: "rx_bytes", label: "in" },
@@ -773,7 +768,7 @@ export const NETWORK: PanelSpec[] = [
     // peak in the same bucket -- but the summed edge is the very reading the
     // fleet's traffic cell draws, and a host's traffic chart that disagrees
     // with its cell in the fleet is worse than the bias.
-    fmt: bytes,
+    fmt: byterate,
   },
   /**
    * The same two columns as the panel above, summed: one in and one out band
@@ -821,7 +816,6 @@ export const NETWORK: PanelSpec[] = [
     // interface and would be read as a per-interface fact. Here the reading
     // is already the host's total, which is the case the fleet cell accepts
     // it for.
-    // No unit beside it: "1.2 MB B/s" names the byte twice.
     fmt: byterate,
   },
   // Half of net_samples, stored since the collector was written and drawn
@@ -1182,13 +1176,12 @@ export const STORAGE: PanelSpec[] = [
   {
     title: "Disk throughput",
     slug: "disk-throughput",
-    unit: "B/s",
     source: "diskIo",
     bases: [
       { base: "read_bytes", label: "read" },
       { base: "write_bytes", label: "write" },
     ],
-    fmt: bytes,
+    fmt: byterate,
   },
   {
     // await is how a busy disk is told apart from a failing one (spec §10),

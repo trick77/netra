@@ -128,7 +128,9 @@ describe("PairRows", () => {
       [...figure.querySelectorAll('[data-axis-label="y"]')].map(
         (el) => el.textContent,
       ),
-    ).toContain("2 kB");
+    ).toContain("2 kB/s");
+    // The unit stands on the readings, not a second time beside the title.
+    expect(figure.querySelector(".u")).toBeNull();
 
     await userEvent.click(button);
     expect(button).toHaveAttribute("aria-expanded", "false");
