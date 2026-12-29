@@ -165,7 +165,7 @@ var families = map[string]*family{
 			{name: "device", expr: "d.device"},
 			{name: "attr_id", expr: "s.attr_id::text"},
 		},
-		join:             "JOIN devices d ON d.id = s.device_id AND d.host_id = s.host_id",
+		join:             "JOIN devices d ON d.id = s.device_id AND d.host_id = s.host_id AND d.device IS NOT NULL",
 		dimensionColumns: []string{"device_id", "attr_id"},
 		tiers:            smartTiers,
 	},

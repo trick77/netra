@@ -319,7 +319,7 @@ func (s *Service) Drives(ctx context.Context, hostID int32) ([]Drive, error) {
 	}
 
 	rows, err := s.pool.Query(ctx, driveSelect+`
-		 WHERE d.host_id = $1
+		 WHERE d.host_id = $1 AND d.device IS NOT NULL
 		 ORDER BY d.device, a.attr_id`, hostID)
 	if err != nil {
 		return nil, fmt.Errorf("query drives: %w", err)
@@ -342,6 +342,10 @@ func (s *Service) Drives(ctx context.Context, hostID int32) ([]Drive, error) {
 //
 // The LEFT JOIN LATERAL is the subtle part: it is what makes a drive with no
 // attributes still appear, for the reason spelled out above Drives.
+//
+// Only the drive's last day: an attribute it has stopped reporting is not a
+// current value. Rows from before drives were told apart by serial hold such
+// leftovers, an SSD with the helium level of the disk that had its name.
 const driveSelect = `
 		SELECT d.device, d.model, d.serial, d.size_bytes, d.last_seen,
 		       a.attr_id, a.raw, a.normalized
@@ -351,6 +355,7 @@ const driveSelect = `
 		              s.attr_id, s.raw, s.normalized
 		         FROM smart_attributes s
 		        WHERE s.host_id = d.host_id AND s.device_id = d.id
+		          AND s.ts >= d.last_seen - INTERVAL '1 day'
 		        ORDER BY s.attr_id, s.ts DESC
 		  ) a ON TRUE`
 

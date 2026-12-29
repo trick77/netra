@@ -118,14 +118,9 @@ func contains(haystack []string, needle string) bool {
 	return false
 }
 
-// Two DriveSpecs with the same Device on one profile silently become ONE
-// drive, and the merge is invisible from a browser.
-//
-// devices is unique on (host_id, device) and resolveDeviceIDs skips a name it
-// has already resolved, so the second spec's attributes land under the first
-// spec's device_id. Both id spaces then sit on one row: driveKind sees an
-// NVMe id and calls the whole thing NVMe, the ATA drive disappears from the
-// table, and the result renders exactly like the drive that was intended.
+// Two DriveSpecs with the same Device on one profile silently show as ONE
+// drive, and that is invisible from a browser: only one drive can hold a name,
+// so the second spec takes it from the first, which is then listed nowhere.
 //
 // That is what happened when the NVMe drive was added to the bare-metal
 // profile, which already had an nvme0n1 -- five specs, four rows, and nothing

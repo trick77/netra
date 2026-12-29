@@ -626,3 +626,41 @@ func TestIntegrationScanLeavesADriveWithNoAttributesUnjudged(t *testing.T) {
 		t.Error("a drive with no readings must be unjudged, not clean")
 	}
 }
+
+// A drive that lost its name has no subject to raise a condition under, and an
+// attribute the drive no longer reports says nothing about it now.
+func TestIntegrationScanJudgesOnlyCurrentReadingsOfNamedDrives(t *testing.T) {
+	ctx, s := condCtx(t)
+	host := newHost(ctx, t, s, "cond-drive-renamed")
+	now := time.Now().UTC().Truncate(time.Second)
+	seedHostCurrent(ctx, t, s, host, now)
+
+	seedDrive(ctx, t, s, host, "gone", now, map[int16]int64{conditions.ATACurrentPending: 2})
+	seedDrive(ctx, t, s, host, "sda", now, map[int16]int64{conditions.ATAReallocatedSectors: 0})
+	if _, err := s.Pool().Exec(ctx,
+		`UPDATE devices SET device = NULL WHERE host_id = $1 AND device = 'gone'`, host); err != nil {
+		t.Fatalf("release name: %v", err)
+	}
+	if _, err := s.Pool().Exec(ctx, `
+		INSERT INTO smart_attributes (host_id, ts, device_id, attr_id, raw)
+		SELECT host_id, $2, id, $3, 7 FROM devices WHERE host_id = $1 AND device = 'sda'`,
+		host, now.Add(-48*time.Hour), conditions.ATACurrentPending); err != nil {
+		t.Fatalf("old reading: %v", err)
+	}
+
+	scan, err := s.ScanConditions(ctx, now, nil, hubUp)
+	if err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+	if !scan.Evaluated[conditions.KindDrive] {
+		t.Fatal("the drive kind was not evaluated; its query failed")
+	}
+	if !scan.Seen[conditions.Key{HostID: host, Kind: conditions.KindDrive, Subject: "sda"}] {
+		t.Error("sda was not judged")
+	}
+	for k := range scan.Bad {
+		if k.HostID == host && k.Kind == conditions.KindDrive {
+			t.Errorf("flagged %+v, want nothing", k)
+		}
+	}
+}

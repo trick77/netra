@@ -661,6 +661,7 @@ func (s *Store) scanDrives(ctx context.Context, scan *conditions.Scan) error {
 	//
 	// Filtered to conditions.JudgedAttrIDs because this is JUDGING, not
 	// rendering: read.Drives selects every attribute because it draws a table.
+	// Only the drive's last day, as there.
 	rows, err := s.pool.Query(ctx, `
 		SELECT d.host_id, d.device, d.last_seen, a.attr_id, a.raw, hc.last_seen
 		  FROM devices d
@@ -670,9 +671,10 @@ func (s *Store) scanDrives(ctx context.Context, scan *conditions.Scan) error {
 		         FROM smart_attributes s
 		        WHERE s.host_id = d.host_id AND s.device_id = d.id
 		          AND s.attr_id = ANY($1::smallint[])
+		          AND s.ts >= d.last_seen - INTERVAL '1 day'
 		        ORDER BY s.attr_id, s.ts DESC
 		  ) a ON TRUE
-		 WHERE hc.last_seen IS NOT NULL
+		 WHERE hc.last_seen IS NOT NULL AND d.device IS NOT NULL
 		 ORDER BY d.host_id, d.device`, conditions.JudgedAttrIDs)
 	if err != nil {
 		return fmt.Errorf("query drives: %w", err)
