@@ -41,7 +41,7 @@ import {
   percent,
   relativeMs,
 } from "../../lib/format";
-import { RAIL_RANGES, type Range } from "../../lib/range";
+import type { Range } from "../../lib/range";
 
 // The windows this page OFFERS. The type is lib/range's, so a range chosen
 // anywhere else -- Settings' stored default, a link from the host page --
@@ -239,12 +239,6 @@ export interface ContainerBands {
 /**
  * Every band this page draws, from one container's samples.
  *
- * Hoisted out of the component so an enlarged chart fetching its own wider
- * window rebuilds its bands exactly as the small panel built them -- the
- * split-versus-total fallbacks below are a real decision about what the data
- * says, and a dialog that skipped them would draw a different chart from the
- * one it was opened on.
- *
  * Overlay (below ChartPanel) legends any panel with two or more series
  * itself, so rx/tx and read/write are named without this page drawing a
  * legend of its own -- colour alone never carries series identity.
@@ -331,9 +325,7 @@ export interface ContainerPageProps {
   metrics: MetricsResponse;
   range: Range;
   onRangeChange: (range: Range) => void;
-  /** Loads a family=container response at another range, for an enlarged
-   * chart alone. Without it the dialogs carry no picker -- a page that
-   * cannot refetch has nothing to offer one. */
+  /** Not read here. */
   fetchMetrics?: (range: Range) => Promise<MetricsResponse>;
   /**
    * The host's `container_network` capability, when it reported one.
@@ -371,7 +363,6 @@ export function ContainerPage({
   metrics,
   range,
   onRangeChange,
-  fetchMetrics,
   containerNetwork,
   // eslint-disable-next-line react-hooks/purity -- ages are shown against the clock at render; a test passes now
   now = new Date(),
@@ -496,21 +487,6 @@ export function ContainerPage({
     }
   }
 
-  // One family, one other range, for an enlarged chart alone -- the page
-  // keeps showing what its own picker asked for. Each panel narrows the
-  // response to THIS container and rebuilds its bands through the same
-  // bandsFor the page uses, so a widened dialog draws what the small panel
-  // drew, split bands and fallbacks included.
-  const detail = fetchMetrics
-    ? (pick: (b: ContainerBands) => Band[]) => async (next: Range) => {
-        const answered = await fetchMetrics(next);
-        return {
-          series: pick(bandsFor(read(answered, container.container_key))),
-          window: answered.window ?? null,
-        };
-      }
-    : () => undefined;
-
   return (
     <>
       <div className="hosthead">
@@ -596,9 +572,6 @@ export function ContainerPage({
           fmt={(n) => percent(n)}
           notice={notice}
           window={metrics.window}
-          range={range}
-          ranges={RAIL_RANGES}
-          fetchSeries={detail((b) => b.cpuBands)}
           stacked={cpuBands.length > 1}
           series={cpuBands}
         />
@@ -612,9 +585,6 @@ export function ContainerPage({
           fmt={bytes}
           notice={notice}
           window={metrics.window}
-          range={range}
-          ranges={RAIL_RANGES}
-          fetchSeries={detail((b) => b.memBands)}
           max={memLimit === null ? undefined : memLimit * 1.08}
           reference={memLimit ?? undefined}
           // The limit names itself in the header, beside the reading it is the
@@ -677,9 +647,6 @@ export function ContainerPage({
           fmt={byterate}
           notice={notice}
           window={metrics.window}
-          range={range}
-          ranges={RAIL_RANGES}
-          fetchSeries={detail((b) => b.netBands)}
           mirrored
           // The agent's own explanation, in place of a chart that would
           // otherwise read as "this container moved no traffic". The rule
@@ -695,9 +662,6 @@ export function ContainerPage({
           fmt={byterate}
           notice={notice}
           window={metrics.window}
-          range={range}
-          ranges={RAIL_RANGES}
-          fetchSeries={detail((b) => b.ioBands)}
           series={ioBands}
         />
       </div>

@@ -3,32 +3,24 @@
 // A module of its own because two views draw a spec -- the panel (Graphs)
 // and the ledger row (Ledger) -- and each imports the other's neighbour.
 import type { MetricsResponse } from "../../../lib/api";
-import type { Range } from "../../../lib/range";
-import { peak } from "../../../ui/charts/ChartDetail";
+import { peak } from "../../../ui/charts/scale";
 import type { Band } from "../../../ui/charts/ChartPanel";
 import {
   REFERENCE_HEADROOM,
   bandsFor,
   ceilingOf,
-  familiesFor,
   missingReason,
   noCeilingReason,
   sourcesFor,
-  type Family,
   type PanelSpec,
 } from "../chartSpecs";
 import type { GraphsProps } from "./Graphs";
 
 /**
- * The bands, how to fetch them at another range, the scale and the reason a
- * spec cannot be drawn. Shared by the panel and the ledger row, so a series
- * reads the same in both and opens into the same enlarged chart.
+ * The bands, the scale and the reason a spec cannot be drawn. Shared by the
+ * panel and the ledger row, so a series reads the same in both.
  */
-export function resolveSpec(
-  spec: PanelSpec,
-  sources: GraphsProps,
-  fetchFamily?: (family: Family, range: Range) => Promise<MetricsResponse>,
-) {
+export function resolveSpec(spec: PanelSpec, sources: GraphsProps) {
   const res = sources[spec.source] ?? null;
   // Only the families this spec's bases actually name. Handing bandsFor the
   // whole props object would work and would also let a spec quietly read a
@@ -40,40 +32,10 @@ export function resolveSpec(
     extra[source] = sources[source] ?? null;
   }
 
-  // The pair at BOTH sizes: mean as the line, the bucket's peak as a pale
-  // envelope under it. With the envelope at both sizes the line means one
-  // thing everywhere, and enlarging a chart no longer changes which quantity
-  // the mark is. bandsFor only builds an envelope for the specs that can
-  // carry one, so every other panel is handed exactly what it already had.
+  // The mean as the line, the bucket's peak as a pale envelope under it, so
+  // the line means one thing everywhere. bandsFor only builds an envelope for
+  // the specs that can carry one.
   const series = cachedBands(spec, res, extra);
-
-  // The same bandsFor over a response at another range, for the enlarged
-  // view alone -- so a wider window draws exactly as the small one did,
-  // counters, stacks and all. EVERY family the spec names, not only its own:
-  // a dialog that widened a cross-source panel by fetching one family would
-  // drop the other's bands. The primary is sourcesFor()[0] by construction,
-  // and its window is the one the axis is drawn against.
-  const fetchSeries = fetchFamily
-    ? async (next: Range) => {
-        const wanted = sourcesFor(spec);
-        const answers = await Promise.all(
-          familiesFor(spec).map((family) => fetchFamily(family, next)),
-        );
-        const widened: Partial<Record<PanelSpec["source"], MetricsResponse>> =
-          {};
-        wanted.forEach((source, i) => {
-          widened[source] = answers[i];
-        });
-        const primary = answers[0];
-        return {
-          series: bandsFor(spec, primary, {
-            withPeakBand: true,
-            extra: widened,
-          }),
-          window: primary.window ?? null,
-        };
-      }
-    : undefined;
 
   // A ceiling the DATA carries -- memory's mem_total -- and the dashed rule
   // marking it. Without it a stack scales to its own running total and every
@@ -127,7 +89,6 @@ export function resolveSpec(
   return {
     res,
     series,
-    fetchSeries,
     reference,
     max,
     noCeiling,

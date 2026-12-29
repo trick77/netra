@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type {
@@ -19,6 +19,27 @@ import {
   Packages,
   Units,
 } from "./Inventory";
+import { Chart } from "../../../ui/charts/Chart";
+
+vi.mock("../../../ui/charts/Chart", async (original) => {
+  const actual = await original<typeof import("../../../ui/charts/Chart")>();
+  return { ...actual, Chart: vi.fn(actual.Chart) };
+});
+
+/** What the chart of this name was last drawn from. */
+function drawn(label: string) {
+  const { series, mark, min, max } = vi
+    .mocked(Chart)
+    .mock.calls.map(([props]) => props)
+    .filter((props) => props.label === label)
+    .at(-1)!;
+  return {
+    series: series.map(({ color, values }) => ({ color, values })),
+    mark,
+    min,
+    max,
+  };
+}
 
 const containers: Container[] = [
   {
@@ -880,6 +901,35 @@ describe("Drives", () => {
     ).toBeInTheDocument();
     // The reading is still the drive's own current one, unchanged.
     expect(within(row).getByText("49 °C")).toBeInTheDocument();
+  });
+
+  it("expands the history under its drive, on the line's own scale", async () => {
+    render(<Drives rows={[ata, nvme]} range="24h" metrics={smart} />);
+    const row = screen.getByRole("row", { name: /sdc/ });
+    const button = within(row).getByRole("button", {
+      name: "Expand temperature for sdc",
+    });
+    await userEvent.click(button);
+
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    expect(row.nextElementSibling).toHaveClass("xp-row");
+    expect(row.nextElementSibling).toContainElement(
+      screen.getByRole("group", { name: "Temperature · sdc" }),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const small = within(row).getByRole("img", { name: /temperature trend/ });
+    const figure = drawn("Temperature · sdc");
+    expect(figure).toEqual(drawn(small.getAttribute("aria-label")!));
+    expect(figure).toMatchObject({
+      series: [{ color: "var(--s1)" }],
+      mark: "area",
+      min: 28,
+      max: 30,
+    });
+
+    await userEvent.click(button);
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    expect(document.querySelector(".xp-row")).toBeNull();
   });
 
   // A drive the family answered nothing for still has a reading, and a

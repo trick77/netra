@@ -22,7 +22,6 @@ import { windowNotice } from "../../../lib/metrics";
 import { perCoreBands } from "../../../lib/bands";
 import { ChartPanel } from "../../../ui/charts/ChartPanel";
 import { HeatStrip } from "../../../ui/charts/HeatStrip";
-import { RAIL_RANGES } from "../../../lib/range";
 import {
   AGENT_GROUPS,
   NETWORK_GROUPS,
@@ -50,19 +49,13 @@ export interface GraphsProps {
   collector?: MetricsResponse | null;
   cpuCore?: MetricsResponse | null;
   agent?: MetricsResponse | null;
-  /** The range the page is showing. It seeds each enlarged view's own
-   * picker; it is not written back from one. */
+  /** The range the page is showing. */
   range?: Range;
-  /**
-   * Loads ONE family at another range, for an enlarged chart alone, so a
-   * single dialog can ask for a longer window without dragging every other
-   * chart on the tab along.
-   */
+  /** Not read here. */
   fetchFamily?: (family: Family, range: Range) => Promise<MetricsResponse>;
   /** The window's events, drawn on the lead charts (PanelSpec.lead) only. */
   events?: readonly TimedEvent[];
-  /** Another range's events, for a lead chart's enlarged view once its rail
-   * leaves the page's range. */
+  /** Not read here. */
   fetchEvents?: (range: Range) => Promise<readonly TimedEvent[]>;
   /** The host's thread count, for the specs that rule against it. */
   threads?: number | null;
@@ -71,7 +64,7 @@ export interface GraphsProps {
   arrays?: readonly MdArray[] | null;
   /** Their syncs over the page's window, for the mismatch chart. */
   arraySyncs?: ArraySyncs | null;
-  /** Another range's syncs, for the mismatch chart's enlarged view. */
+  /** Not read here. */
   fetchArraySyncs?: (range: Range) => Promise<ArraySyncs>;
   /** The mount inventory, for the Storage tab's Filesystems table. */
   filesystems?: readonly Filesystem[] | null;
@@ -120,34 +113,22 @@ const LEAD_HEIGHT = 180;
  *
  * Exported, and named for what it takes rather than for what it is: the
  * Overview draws specs beside its readings, and rebuilding one there would
- * give one chart two titles, two `about` strings and two enlarge behaviours.
+ * give one chart two titles and two `about` strings.
  */
 export function SpecPanel({
   spec,
   sources,
-  range,
-  fetchFamily,
   height,
 }: {
   spec: PanelSpec;
   /** Every family the page has fetched. A single-source panel reads one of
    * them; a cross-source panel reads two. */
   sources: GraphsProps;
-  range?: Range;
-  fetchFamily?: (family: Family, range: Range) => Promise<MetricsResponse>;
   /** Taller for a lead chart; ChartPanel's own default otherwise. */
   height?: number;
 }) {
-  const {
-    res,
-    series,
-    fetchSeries,
-    reference,
-    max,
-    noCeiling,
-    unavailable,
-    loading,
-  } = resolveSpec(spec, sources, fetchFamily);
+  const { res, series, reference, max, noCeiling, unavailable, loading } =
+    resolveSpec(spec, sources);
 
   // No legend is built here: Overlay (inside ChartPanel) already renders
   // one as soon as a panel carries two or more bands, which is exactly the
@@ -189,12 +170,7 @@ export function SpecPanel({
       notice={null}
       unavailable={unavailable}
       window={res?.window ?? null}
-      range={range}
-      fetchSeries={fetchSeries}
-      // Only what the host page's own fetcher will serve.
-      ranges={RAIL_RANGES}
       events={spec.lead ? sources.events : undefined}
-      fetchEvents={spec.lead ? sources.fetchEvents : undefined}
       {...(height !== undefined ? { height } : {})}
     />
   );
@@ -207,7 +183,6 @@ function Group({
   group: PanelGroup;
   sources: GraphsProps;
 }) {
-  const { range, fetchFamily } = sources;
   const lead = group.form === "lead";
   return (
     <>
@@ -219,8 +194,6 @@ function Group({
             key={spec.slug}
             spec={spec}
             sources={sources}
-            range={range}
-            fetchFamily={fetchFamily}
             {...(lead ? { height: LEAD_HEIGHT } : {})}
           />
         ))}
@@ -286,22 +259,10 @@ export function PanelGroups({
             {ledgerTitle !== undefined && (
               <h3 className="grouphead">{ledgerTitle}</h3>
             )}
-            <Ledger
-              groups={block}
-              sources={sources}
-              fold={fold}
-              range={sources.range}
-              fetchFamily={sources.fetchFamily}
-            />
+            <Ledger groups={block} sources={sources} fold={fold} />
           </div>
         ) : block.form === "pairs" ? (
-          <PairRows
-            key={block.title}
-            group={block}
-            sources={sources}
-            range={sources.range}
-            fetchFamily={sources.fetchFamily}
-          />
+          <PairRows key={block.title} group={block} sources={sources} />
         ) : block.form === "filesystems" ? (
           <section
             key={block.title}
@@ -314,7 +275,6 @@ export function PanelGroups({
               metrics={sources.filesystem ?? null}
               range={sources.range}
               lastSeen={sources.lastSeen}
-              fetchFamily={sources.fetchFamily}
               thresholds={sources.diskThresholds}
               trend
             />
@@ -325,10 +285,8 @@ export function PanelGroups({
             <MdArrays
               rows={sources.arrays ?? null}
               syncs={sources.arraySyncs ?? null}
-              range={sources.range}
-              fetchSyncs={sources.fetchArraySyncs}
             />
-            <DriveRows group={block} sources={sources} range={sources.range} />
+            <DriveRows group={block} sources={sources} />
           </div>
         ) : (
           <div key={block.title}>

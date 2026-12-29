@@ -531,9 +531,10 @@ describe("the Docker CPU panel", () => {
 
   it("draws the heaviest containers on a host that runs any", () => {
     renderOverview({ containerMetrics: containers(3) });
-    expect(
-      screen.getByRole("region", { name: "Docker CPU chart" }),
-    ).toBeInTheDocument();
+    const panel = screen.getByRole("region", { name: "Docker CPU chart" });
+    // The plot is not a button; the (i) beside the title is the only one.
+    expect(panel.querySelector(".plotfit svg")).not.toBeNull();
+    expect(panel.querySelector(".plotfit button")).toBeNull();
   });
 
   it("draws nothing on a host without containers", () => {

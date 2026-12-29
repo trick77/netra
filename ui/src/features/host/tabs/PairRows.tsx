@@ -4,16 +4,18 @@
 // rows, the interface is its name at the start of the line, and a sixth
 // interface adds a row rather than two more unlabelled layers. One scale for
 // every row, so a quiet link reads as quiet next to a busy one.
-import type { MetricsResponse } from "../../../lib/api";
-import type { Range } from "../../../lib/range";
-import { RAIL_RANGES } from "../../../lib/range";
 import { ABSENT } from "../../../lib/format";
 import { latestValue, peakValue } from "../../../lib/metrics";
 import { Chart } from "../../../ui/charts/Chart";
-import { Enlargeable } from "../../../ui/charts/Enlargeable";
+import {
+  Expandable,
+  ExpandRow,
+  ExpandScope,
+  ExpandSlot,
+} from "../../../ui/charts/Expandable";
 import { useMeasuredWidth } from "../../../ui/charts/useMeasuredWidth";
 import type { Band } from "../../../ui/charts/ChartPanel";
-import type { Family, PanelGroup } from "../chartSpecs";
+import type { PanelGroup } from "../chartSpecs";
 import type { GraphsProps } from "./Graphs";
 import { resolveSpec } from "./resolveSpec";
 
@@ -35,13 +37,9 @@ function pairName(band: Band): string {
 export function PairRows({
   group,
   sources,
-  fetchFamily,
-  range,
 }: {
   group: PanelGroup;
   sources: GraphsProps;
-  fetchFamily?: (family: Family, range: Range) => Promise<MetricsResponse>;
-  range?: Range;
 }) {
   const { ref, width } = useMeasuredWidth<HTMLDivElement>(420);
   return (
@@ -50,7 +48,7 @@ export function PairRows({
         {group.title} <small>one scale for every row</small>
       </h3>
       {group.specs.map((spec) => {
-        const view = resolveSpec(spec, sources, fetchFamily);
+        const view = resolveSpec(spec, sources);
         const pairs: [Band, Band | undefined][] = [];
         for (let i = 0; i < view.series.length; i += 2)
           pairs.push([view.series[i]!, view.series[i + 1]]);
@@ -89,62 +87,54 @@ export function PairRows({
                 </tr>
               </thead>
               <tbody>
-                {pairs.map(([up, down], i) => {
-                  const name = pairName(up);
-                  // The whole spec at another range, narrowed to this pair:
-                  // the enlarged row keeps its range picker.
-                  const fetchSeries = view.fetchSeries
-                    ? async (next: Range) => {
-                        const wide = await view.fetchSeries!(next);
-                        return {
-                          ...wide,
-                          series: wide.series.filter(
-                            (b) => pairName(b) === name,
-                          ),
-                        };
-                      }
-                    : undefined;
-                  return (
-                    <tr key={name}>
-                      <th scope="row">{name}</th>
-                      {/* The latest bucket, a gap included: a link on a host
-                          that stopped reporting has no current rate. */}
-                      <td style={{ textAlign: "right" }}>
-                        {fmt(latestValue(up.values))}
-                      </td>
-                      <td style={{ textAlign: "right" }}>
-                        {fmt(down ? latestValue(down.values) : null)}
-                      </td>
-                      <td>
-                        <div ref={i === 0 ? ref : undefined}>
-                          <Enlargeable
-                            title={`${spec.title}: ${name}`}
-                            unit={spec.unit}
-                            series={down ? [up, down] : [up]}
-                            fmt={spec.fmt}
-                            mirrored
-                            window={view.res?.window ?? null}
-                            range={range}
-                            ranges={RAIL_RANGES}
-                            fetchSeries={fetchSeries}
-                            label={`${name}: open the chart`}
-                          >
-                            <Chart
-                              series={down ? [up, down] : [up]}
-                              width={width}
-                              height={ROW_HEIGHT}
-                              max={Math.max(peak.up, peak.down)}
-                              mark="mirror"
-                              mirrorPeak={peak}
-                              label={`${name} traffic over time`}
-                              gapRule
-                            />
-                          </Enlargeable>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
+                <ExpandScope>
+                  {pairs.map(([up, down], i) => {
+                    const name = pairName(up);
+                    const series = down ? [up, down] : [up];
+                    const max = Math.max(peak.up, peak.down);
+                    return (
+                      <ExpandRow key={name} rowKey={name}>
+                        <tr>
+                          <th scope="row">{name}</th>
+                          {/* The latest bucket, a gap included: a link on a
+                              host that stopped reporting has no current
+                              rate. */}
+                          <td style={{ textAlign: "right" }}>
+                            {fmt(latestValue(up.values))}
+                          </td>
+                          <td style={{ textAlign: "right" }}>
+                            {fmt(down ? latestValue(down.values) : null)}
+                          </td>
+                          <td>
+                            <div ref={i === 0 ? ref : undefined}>
+                              <Expandable
+                                title={`${spec.title}: ${name}`}
+                                unit={spec.unit}
+                                series={series}
+                                max={max}
+                                fmt={spec.fmt}
+                                mirrored
+                                window={view.res?.window ?? null}
+                              >
+                                <Chart
+                                  series={series}
+                                  width={width}
+                                  height={ROW_HEIGHT}
+                                  max={max}
+                                  mark="mirror"
+                                  mirrorPeak={peak}
+                                  label={`${name} traffic over time`}
+                                  gapRule
+                                />
+                              </Expandable>
+                            </div>
+                          </td>
+                        </tr>
+                        <ExpandSlot as="tr" colSpan={4} />
+                      </ExpandRow>
+                    );
+                  })}
+                </ExpandScope>
               </tbody>
             </table>
           </div>

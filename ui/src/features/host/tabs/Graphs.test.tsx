@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { MetricsResponse } from "../../../lib/api";
@@ -606,5 +606,38 @@ describe("event markers", () => {
     expect(events[0]).toMatchObject({ at, severity: "critical" });
     expect(events[0]!.label).toMatch(/nginx/);
     expect(timedEvents(null)).toEqual([]);
+  });
+});
+
+describe("clicking a chart", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("expands a ledger row without asking the hub for anything", async () => {
+    const asked = vi.fn();
+    vi.stubGlobal("fetch", asked);
+    render(
+      <NetworkGraphs
+        hostSnmp={fullHostSnmp}
+        range="1h"
+        fetchFamily={asked}
+        fetchEvents={asked}
+        fetchArraySyncs={asked}
+      />,
+    );
+    const [trend] = screen.getAllByRole("button", { name: /^Expand / });
+    await userEvent.click(trend!);
+
+    expect(trend).toHaveAttribute("aria-expanded", "true");
+    expect(document.querySelector(".xp-row .xp-fig")).not.toBeNull();
+    expect(asked).not.toHaveBeenCalled();
+  });
+
+  it("has no chart card to press", () => {
+    render(<SystemGraphs host={fullHost} />);
+    const cards = document.querySelectorAll("section.smp .plotfit");
+    expect(cards.length).toBeGreaterThan(0);
+    for (const card of cards) expect(card.querySelector("button")).toBeNull();
   });
 });

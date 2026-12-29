@@ -11,14 +11,18 @@
 // specific failure -- a fan's minimum hiding a stall, four drivetemp chips
 // all named "drivetemp temp1", a temperature drawn in the colour the app uses
 // for "look at this" -- and re-deriving any of it is how those come back.
-import { Fragment } from "react";
 import type { MetricsResponse, MetricsSeries } from "../../../lib/api";
 import { carriesColumn, griddedValues } from "../../../lib/metrics";
 import { ABSENT } from "../../../lib/format";
 import { Panel } from "./Panel";
-import { Enlargeable } from "../../../ui/charts/Enlargeable";
+import {
+  Expandable,
+  ExpandRow,
+  ExpandScope,
+  ExpandSlot,
+} from "../../../ui/charts/Expandable";
+import { derived } from "../../../ui/charts/scale";
 import { Sparkline } from "../../../ui/charts/Sparkline";
-import { RAIL_RANGES } from "../../../lib/range";
 import type { Range } from "../../../lib/range";
 
 /**
@@ -82,12 +86,7 @@ function sensorHistory(
  * "drivetemp temp1" -- four identical names for four different disks, and no
  * way to tell which one is the hot one. Empty for every chip that measures no
  * disk, which is every board sensor, so coretemp and the fans read exactly as
- * they always have.
- *
- * Also its identity across two responses -- the enlarged view re-finds its
- * own series by this name after a range change rather than by the index it
- * had, because a sensor that stopped reporting shifts every series after it
- * and the chart would silently become another sensor's. */
+ * they always have. */
 function sensorName(series: MetricsSeries): string {
   return (
     [series.key.chip, series.key.label, series.key.instance]
@@ -222,7 +221,7 @@ const SPREAD_KINDS = new Set(["temperature", "fan"]);
  * has been there all day or has been climbing for an hour -- so every tile
  * carries its history, seventeen cores included.
  *
- * The whole tile is the enlarge button: the reading and the name are as much
+ * The whole tile is the expand button: the reading and the name are as much
  * a part of "show me this sensor" as the chart is, and a 64px hit target
  * inside a 124px tile is a target people miss.
  */
@@ -231,17 +230,14 @@ function SensorTile({
   entry,
   color,
   trend,
-  range,
-  fetchFamily,
 }: {
   res: MetricsResponse | null;
   entry: DrawnSensor;
   color: string;
   trend: string;
-  range?: Range;
-  fetchFamily?: (family: string, range: Range) => Promise<MetricsResponse>;
 }) {
   const { name, tile, kind, history, value } = entry;
+  const series = [{ name, color, values: history }];
   return (
     /* Free-scaled to its own extent, deliberately: these sit in one card but
        a CPU package and an NVMe drive do not share a sensible axis, and a
@@ -249,66 +245,17 @@ function SensorTile({
        here is "is this one moving", not "which is biggest" -- and across kinds
        it is not even arithmetic: 1200 RPM and 12 V on one scale is a flat line
        at the bottom of the card. */
-    <Enlargeable
+    <Expandable
       title={`${name} · ${trend}`}
-      label={`Enlarge ${trend} for ${name}`}
+      label={`Expand ${trend} for ${name}`}
       className="sensor-tile"
-      series={[{ name, color, values: history }]}
-      // The window these readings were gridded against, so the enlarged view
-      // carries a time axis from the moment it is opened rather than only
-      // once a range has been changed.
+      series={series}
       window={res?.window ?? null}
-      // Free-scaled in the dialog too, and re-scaled after a range change:
-      // the small chart above scales to its own extent, and a chart that
-      // snapped to a zero floor on being enlarged would draw a 44-47 degree
-      // package as a flat line.
-      autoScale
-      // Filled, like the Sparkline below it. The sparkline has always drawn
-      // an area and the dialog drew a bare line, so opening a 44-47 degree
-      // package swapped a shaded band for a hairline -- the enlarged view
-      // saying less than the tile it came from. Honest here because the chart
-      // free-scales: the fill's bottom edge is the quietest reading in the
-      // window, not an axis decision.
+      // The tile's own extent: from a zero floor a 44-47 degree package is a
+      // flat line.
+      {...derived(series)}
       filled
       fmt={(n) => formatSensor(kind, n)}
-      range={range}
-      ranges={RAIL_RANGES}
-      fetchSeries={
-        fetchFamily === undefined
-          ? undefined
-          : async (next) => {
-              const answered = await fetchFamily("sensor", next);
-              // Re-found by its own key, never by the index it had in the
-              // previous response: a sensor that stopped reporting shifts
-              // every series after it, and the chart would silently become
-              // another sensor's.
-              //
-              // sensorName, not tileName: the tile drops the chip, so two
-              // chips that both publish "temp1" are one name here. Kind is in
-              // the match for the same reason -- sensorsOfKind() picked these
-              // rows by kind and this search does not, so a fan and a
-              // temperature sharing a chip and a label would match each
-              // other, and a temperature chart reading `temp` off a fan
-              // series draws nothing at all. Two keyless series are both
-              // named ABSENT, which makes the kind the only thing separating
-              // them.
-              const at = answered.series.findIndex(
-                (s) =>
-                  sensorName(s) === name &&
-                  (s.key.kind ?? "temperature") === kind,
-              );
-              const values =
-                at === -1
-                  ? []
-                  : kind === "temperature"
-                    ? griddedValues(answered, at, "temp")
-                    : sensorHistory(answered, at, kind);
-              return {
-                series: [{ name, color, values }],
-                window: answered.window,
-              };
-            }
-      }
     >
       <span className="lab" title={name}>
         {tile}
@@ -321,7 +268,7 @@ function SensorTile({
         color={color}
         label={`${name} ${trend} trend`}
       />
-    </Enlargeable>
+    </Expandable>
   );
 }
 
@@ -410,7 +357,8 @@ function groupSummary(members: DrawnSensor[]): string {
  * what pays for the tile: with it gone from every name, a tile fits in a
  * fifth of the width and the same readings tile into a fraction of the
  * height. Nothing is summarised away and nothing folds -- all seventeen are
- * on the page, each with its own history and its own enlarged view.
+ * on the page, each with its own history and its own figure, which opens
+ * under the tiles of its group.
  *
  * Shared by the temperature, fan and power cards so the three read
  * identically; the kind still decides the unit, the precision and (for fans)
@@ -422,8 +370,6 @@ function SensorList({
   color,
   trend,
   empty,
-  range,
-  fetchFamily,
 }: {
   res: MetricsResponse | null;
   rows: { series: MetricsSeries; index: number }[];
@@ -431,8 +377,6 @@ function SensorList({
   /** The word used in each sparkline's accessible label. */
   trend: string;
   empty: string;
-  range?: Range;
-  fetchFamily?: (family: string, range: Range) => Promise<MetricsResponse>;
 }) {
   if (rows.length === 0) return <p className="note">{empty}</p>;
   return (
@@ -446,28 +390,29 @@ function SensorList({
         const drawn = members.map((row) => drawnSensor(res, row));
         const summary = groupSummary(drawn);
         return (
-          <Fragment key={chip}>
-            {/* A heading even for a chip that produced one reading: it is the
-                other half of the tile's name, and dropping it on the singles
-                would leave "temp1" standing alone with no way to know whose
-                temp1 it is. */}
-            <div className="ghead">
-              <span className="gn">{chip || ABSENT}</span>
-              <span className="rule" />
-              {summary !== "" && <span className="gsum">{summary}</span>}
-            </div>
-            {drawn.map((entry, at) => (
-              <SensorTile
-                key={`${entry.name}-${at}`}
-                res={res}
-                entry={entry}
-                color={color}
-                trend={trend}
-                range={range}
-                fetchFamily={fetchFamily}
-              />
-            ))}
-          </Fragment>
+          <ExpandScope key={chip}>
+            <ExpandRow rowKey={chip}>
+              {/* A heading even for a chip that produced one reading: it is
+                  the other half of the tile's name, and dropping it on the
+                  singles would leave "temp1" standing alone with no way to
+                  know whose temp1 it is. */}
+              <div className="ghead">
+                <span className="gn">{chip || ABSENT}</span>
+                <span className="rule" />
+                {summary !== "" && <span className="gsum">{summary}</span>}
+              </div>
+              {drawn.map((entry, at) => (
+                <SensorTile
+                  key={`${entry.name}-${at}`}
+                  res={res}
+                  entry={entry}
+                  color={color}
+                  trend={trend}
+                />
+              ))}
+              <ExpandSlot as="div" />
+            </ExpandRow>
+          </ExpandScope>
         );
       })}
     </div>
@@ -485,7 +430,9 @@ export interface SensorsProps {
   /** family=sensor for this host: temperatures, fans, voltages, currents and
    * power, one series per chip+label. */
   sensorMetrics: MetricsResponse | null;
+  /** Not read here. */
   range?: Range;
+  /** Not read here. */
   fetchFamily?: (family: string, range: Range) => Promise<MetricsResponse>;
 }
 
@@ -512,7 +459,7 @@ export interface SensorsProps {
  * empty heading: this sits between SystemGraphs and the Limits card, and a
  * "Sensors" heading over nothing would read as a section that failed to load.
  */
-export function Sensors({ sensorMetrics, range, fetchFamily }: SensorsProps) {
+export function Sensors({ sensorMetrics }: SensorsProps) {
   const temperatureSeries = sensorsOfKind(sensorMetrics, ["temperature"]);
   const fanSeries = sensorsOfKind(sensorMetrics, ["fan"]);
   const powerSeries = sensorsOfKind(sensorMetrics, [
@@ -553,8 +500,6 @@ export function Sensors({ sensorMetrics, range, fetchFamily }: SensorsProps) {
             <SensorList
               res={sensorMetrics}
               rows={temperatureSeries}
-              range={range}
-              fetchFamily={fetchFamily}
               color="var(--s1)"
               trend="temperature"
               empty="No temperature readings in this window."
@@ -570,8 +515,6 @@ export function Sensors({ sensorMetrics, range, fetchFamily }: SensorsProps) {
             <SensorList
               res={sensorMetrics}
               rows={fanSeries}
-              range={range}
-              fetchFamily={fetchFamily}
               color="var(--s3)"
               trend="speed"
               empty="No fan readings in this window."
@@ -587,8 +530,6 @@ export function Sensors({ sensorMetrics, range, fetchFamily }: SensorsProps) {
             <SensorList
               res={sensorMetrics}
               rows={powerSeries}
-              range={range}
-              fetchFamily={fetchFamily}
               color="var(--s5)"
               trend="reading"
               empty="No power readings in this window."

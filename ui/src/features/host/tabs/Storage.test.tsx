@@ -1,17 +1,50 @@
 import { describe, expect, it, vi } from "vitest";
-import {
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { MdArray, MdSync, MetricsResponse } from "../../../lib/api";
 import { ABSENT } from "../../../lib/format";
+import { Chart } from "../../../ui/charts/Chart";
+import { trendColor } from "../../../ui/Meter";
 import { STORAGE_GROUPS } from "../chartSpecs";
 import type { DiskThresholds } from "../../fleet/conditions";
 import { DriveRows, FilesystemTable, MdArrays, usedChange } from "./Storage";
+
+vi.mock("../../../ui/charts/Chart", async (original) => {
+  const actual = await original<typeof import("../../../ui/charts/Chart")>();
+  return { ...actual, Chart: vi.fn(actual.Chart) };
+});
+
+/** What the chart of this name was last drawn from. */
+function drawn(label: string) {
+  const { series, mark, min, max } = vi
+    .mocked(Chart)
+    .mock.calls.map(([props]) => props)
+    .filter((props) => props.label === label)
+    .at(-1)!;
+  return {
+    series: series.map(({ color, values }) => ({ color, values })),
+    mark,
+    min,
+    max,
+  };
+}
+
+/** Opens a chart and answers the row its figure stands in. */
+async function expand(button: HTMLElement): Promise<HTMLElement> {
+  await userEvent.click(button);
+  expect(button).toHaveAttribute("aria-expanded", "true");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  const opened = button.closest("tr")!.nextElementSibling as HTMLElement;
+  expect(opened).toHaveClass("xp-row");
+  expect(within(opened).getByRole("group")).toBeInTheDocument();
+  return opened;
+}
+
+async function collapse(button: HTMLElement) {
+  await userEvent.click(button);
+  expect(button).toHaveAttribute("aria-expanded", "false");
+  expect(document.querySelector(".xp-row")).toBeNull();
+}
 
 const t0 = Date.parse("2026-08-10T00:00:00Z");
 const window = { from: "2026-08-10T00:00:00Z", to: "2026-08-10T00:01:00Z" };
@@ -93,6 +126,32 @@ describe("FilesystemTable", () => {
     );
     // Ascending: 500 GB, 900 GB, 8 TB, then the unmeasured one
     expect(firstCells().slice(0, 3)).toEqual(["/", "/media", "/data"]);
+  });
+
+  it("expands a mount's trend on its 0-100 scale, in the cell's colour", async () => {
+    render(
+      <FilesystemTable
+        rows={mounts}
+        metrics={sizes}
+        trend
+        thresholds={{
+          warnPct: 80,
+          critPct: 85,
+          warnFree: 107e9,
+          critFree: 60e9,
+        }}
+      />,
+    );
+    const trend = screen.getByRole("img", { name: "root use over time" });
+    const button = trend.closest("button")!;
+    await expand(button);
+
+    const figure = drawn("Filesystem usage: /");
+    expect(figure).toEqual(drawn("root use over time"));
+    expect(figure).toMatchObject({ mark: "area", min: 0, max: 100 });
+    expect(figure.series[0]!.color).toBe(trendColor("critical"));
+
+    await collapse(button);
   });
 
   // The hub's rule, both halves of it: 96% of a 250 GB root is nearly out of
@@ -319,38 +378,39 @@ describe("DriveRows", () => {
     expect(row).not.toHaveTextContent("Infinity");
   });
 
-  // The enlarged cell keeps its range picker: the spec at another range,
-  // narrowed to this drive and drawn in the same colours.
-  it("widens a drive's cell to that drive alone", async () => {
-    const fetchFamily = vi.fn().mockResolvedValue(diskIo);
-    render(
-      <DriveRows group={group} sources={{ diskIo, fetchFamily }} range="1h" />,
-    );
-    await userEvent.click(
-      screen.getByRole("button", {
-        name: "Disk throughput: sdb: open the chart",
-      }),
-    );
-    const dialog = await screen.findByRole("dialog");
-    // The rail asks for the other ranges of the same family...
-    await waitFor(() =>
-      expect(fetchFamily).toHaveBeenCalledWith("disk_io", "6h"),
-    );
-    // ...and the dialog names this drive's read and write, not sda's
-    await userEvent.click(
-      within(dialog).getByRole("button", { name: /last 6h$/ }),
-    );
-    await waitFor(() =>
-      expect(
-        within(dialog)
-          .getAllByRole("row")
-          .map((r) => r.textContent),
-      ).toEqual([
-        expect.stringMatching(/^Series/),
-        expect.stringMatching(/^read/),
-        expect.stringMatching(/^write/),
-      ]),
-    );
+  it("expands each of a drive's cells as the cell draws it, one at a time", async () => {
+    render(<DriveRows group={group} sources={{ diskIo }} />);
+    const row = screen.getAllByRole("row")[2]!;
+    const [io, util, lat] = within(row).getAllByRole("button");
+
+    let opened = await expand(io!);
+    // This drive's read and write, not sda's.
+    expect(
+      within(opened)
+        .getAllByRole("row")
+        .map((r) => r.textContent),
+    ).toEqual([
+      expect.stringMatching(/^Series/),
+      expect.stringMatching(/^read/),
+      expect.stringMatching(/^write/),
+    ]);
+    const title = () =>
+      within(opened).getByRole("group").getAttribute("aria-label")!;
+    const throughput = drawn(title());
+    expect(throughput.mark).toBe("mirror");
+    expect(throughput.series).toEqual(drawn("sdb throughput over time").series);
+
+    opened = await expand(util!);
+    expect(document.querySelectorAll(".xp-row")).toHaveLength(1);
+    expect(drawn(title())).toEqual(drawn("sdb utilisation over time"));
+    expect(drawn(title())).toMatchObject({ mark: "area", min: 0, max: 100 });
+
+    opened = await expand(lat!);
+    // The column's scale, whichever drive sets it.
+    expect(drawn(title())).toEqual(drawn("sdb latency over time"));
+    expect(drawn(title())).toMatchObject({ mark: "line", min: 0, max: 4 });
+
+    await collapse(lat!);
   });
 });
 
@@ -687,7 +747,7 @@ describe("MdArrays", () => {
     expect(lastSync("md6")).toHaveTextContent(/^checkno report$/);
   });
 
-  it("draws the mismatch count over the range once a check found any", () => {
+  it("draws the mismatch count over the range once a check found any", async () => {
     const window = {
       from: "2026-08-31T12:00:00Z",
       to: "2026-11-29T12:00:00Z",
@@ -695,7 +755,6 @@ describe("MdArrays", () => {
     render(
       <MdArrays
         now={NOW}
-        range="3mo"
         rows={[
           // A new check is under way and has counted 300 so far: the figure
           // stays the last finished check's, where the line ends.
@@ -722,13 +781,23 @@ describe("MdArrays", () => {
       )[6]!;
     // md2: the count, its steps, and +4 over the range.
     expect(mismatches("md2")).toHaveTextContent(/^12\+4$/);
-    expect(
-      within(mismatches("md2")).getByRole("button", {
-        name: "md2 mismatches: open the chart",
-      }),
-    ).toBeInTheDocument();
     // md3 never found one: the digit alone.
     expect(mismatches("md3")).toHaveTextContent(/^0$/);
     expect(within(mismatches("md3")).queryByRole("button")).toBeNull();
+
+    // Opened, the steps on the sparkline's own scale, 8 to 12 and not from 0.
+    const button = within(mismatches("md2")).getByRole("button", {
+      name: "Expand Mismatches: md2",
+    });
+    await expand(button);
+    const figure = drawn("Mismatches: md2");
+    expect(figure).toEqual(drawn("md2 mismatches over time"));
+    expect(figure).toMatchObject({
+      series: [{ color: "var(--st-warn)" }],
+      mark: "area",
+      min: 8,
+      max: 12,
+    });
+    await collapse(button);
   });
 });
