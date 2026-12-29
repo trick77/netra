@@ -1,4 +1,5 @@
 import type { Filesystem, Host } from "./api";
+import { clockOffsetMs } from "./clock";
 import { ABSENT } from "./format";
 
 /**
@@ -133,6 +134,12 @@ export type HostStatus = {
 // The chip reads the host's `sporadic` condition instead -- see hostPill in
 // features/fleet/hostColumns.tsx.
 
+// `now` is browser time, `seen` the hub's: without the offset a browser clock
+// a few minutes off flips every host. NaN for an unreadable timestamp.
+function hubAgeMs(seen: string, now: Date): number {
+  return now.getTime() + clockOffsetMs() - new Date(seen).getTime();
+}
+
 export function hostStatus(
   host: Pick<Host, "last_seen" | "received_at" | "intermittent">,
   now: Date = new Date(),
@@ -148,7 +155,7 @@ export function hostStatus(
     // set up yet, rather than switched off.
     return { severity: "critical", label: "never seen" };
   }
-  const ageMs = now.getTime() - new Date(seen).getTime();
+  const ageMs = hubAgeMs(seen, now);
   if (!Number.isFinite(ageMs) || ageMs > STALE_THRESHOLD_MS) {
     return host.intermittent
       ? { severity: "off", label: "off" }
@@ -181,7 +188,7 @@ export function heardAgoMs(
 ): number | null {
   const seen = host.received_at ?? host.last_seen;
   if (seen === null) return null;
-  const ageMs = now.getTime() - new Date(seen).getTime();
+  const ageMs = hubAgeMs(seen, now);
   return Number.isFinite(ageMs) ? Math.max(0, ageMs) : null;
 }
 
