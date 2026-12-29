@@ -336,7 +336,7 @@ describe("Sensors", () => {
     const figure = drawn("coretemp Core 0 · temperature");
     expect(figure).toEqual(drawn("coretemp Core 0 temperature trend"));
     expect(figure).toMatchObject({
-      series: [{ color: "var(--s1)" }],
+      series: [{ color: "var(--ink-2)" }],
       mark: "area",
       min: 44,
       max: 47,

@@ -58,7 +58,12 @@ import {
 import { derived } from "../../../ui/charts/scale";
 import { useMeasuredWidth } from "../../../ui/charts/useMeasuredWidth";
 import type { Band } from "../../../ui/charts/ChartPanel";
-import { specForSlug, type PanelGroup, type PanelSpec } from "../chartSpecs";
+import {
+  LONE_SERIES,
+  specForSlug,
+  type PanelGroup,
+  type PanelSpec,
+} from "../chartSpecs";
 import type { GraphsProps } from "./Graphs";
 import { bandPeak } from "./PairRows";
 import { resolveSpec } from "./resolveSpec";
@@ -418,7 +423,7 @@ export function DriveRows({
       ...b,
       name: b.name.slice(device.length + 1) || b.name,
       color: own
-        ? "var(--ink-2)"
+        ? LONE_SERIES
         : k === 0
           ? "var(--traffic-in)"
           : "var(--traffic-out)",

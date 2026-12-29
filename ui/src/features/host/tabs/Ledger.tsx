@@ -12,15 +12,13 @@ import { Sparkline } from "../../../ui/charts/Sparkline";
 import { Expandable } from "../../../ui/charts/Expandable";
 import { derived } from "../../../ui/charts/scale";
 import type { Band } from "../../../ui/charts/ChartPanel";
-import type { PanelGroup, PanelSpec } from "../chartSpecs";
+import { LONE_SERIES, type PanelGroup, type PanelSpec } from "../chartSpecs";
 import type { GraphsProps } from "./Graphs";
 import { resolveSpec } from "./resolveSpec";
 
 /** The trend cell's size: a row, not a panel. */
 const TREND_WIDTH = 160;
 const TREND_HEIGHT = 24;
-/** Ink: a ledger row has no legend, so a hue would name nothing. */
-const INK = "var(--ink-2)";
 
 interface SeriesRow {
   kind: "series";
@@ -215,7 +213,9 @@ export function Ledger({ groups, sources, fold = false }: LedgerProps) {
       width: `${TREND_WIDTH + 16}px`,
       cell: (row) => {
         if (row.kind !== "series") return null;
-        const series = [{ name: row.name, color: INK, values: row.values }];
+        const series = [
+          { name: row.name, color: LONE_SERIES, values: row.values },
+        ];
         return (
           <Expandable
             title={row.name}
@@ -233,7 +233,7 @@ export function Ledger({ groups, sources, fold = false }: LedgerProps) {
               values={row.values}
               width={TREND_WIDTH}
               height={TREND_HEIGHT}
-              color={INK}
+              color={LONE_SERIES}
               label={`${row.name} over time`}
             />
           </Expandable>
