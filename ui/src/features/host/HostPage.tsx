@@ -925,11 +925,13 @@ export function HostPage({
             {/* The uptime as a figure, where the Uptime chart's rising
               diagonal used to say the same less directly. The same guard as
               the reboot chip: a host the hub is not hearing from has no
-              current uptime to state, and a recent boot says it in the chip. */}
-            {reporting && host.uptime_s !== null && !recentlyBooted && (
-              <span className="meta">up {duration(host.uptime_s)}</span>
-            )}
+              current uptime to state, and a recent boot says it in the chip.
+              One line with "last seen": the two are durations of the same
+              shape, and the dot is what keeps them apart. */}
             <span className="meta">
+              {reporting && host.uptime_s !== null && !recentlyBooted && (
+                <>up {duration(host.uptime_s)} · </>
+              )}
               last seen <When iso={host.last_seen} now={frozen} never />
             </span>
             {/* One range control for the whole page: every chart on every tab
