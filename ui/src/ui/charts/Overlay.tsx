@@ -11,7 +11,7 @@
 // per series independently would normalise a 2% series and a 200% series
 // to look identical, which is exactly the comparison this component exists
 // to make possible.
-import { Chart, type ChartMarker } from "./Chart";
+import { Chart, type ChartMarker, type ChartProps } from "./Chart";
 import type { Tick, TimeTick } from "./ticks";
 
 export interface OverlaySeries {
@@ -149,6 +149,10 @@ export interface OverlayProps {
   cursor?: number | null;
   onCursorChange?: (index: number | null) => void;
   markers?: readonly ChartMarker[];
+  /** The pinned moment and the press that sets it, forwarded to Chart. */
+  pinned?: number | null;
+  onPress?: ChartProps["onPress"];
+  pressable?: boolean;
 }
 
 export function Overlay({
@@ -175,6 +179,9 @@ export function Overlay({
   cursor,
   onCursorChange,
   markers,
+  pinned,
+  onPress,
+  pressable,
 }: OverlayProps) {
   return (
     <>
@@ -209,6 +216,9 @@ export function Overlay({
         cursor={cursor}
         onCursorChange={onCursorChange}
         markers={markers}
+        pinned={pinned}
+        onPress={onPress}
+        pressable={pressable}
       />
       {/* A legend names series; on a fleet overlay it would name all
           nineteen of them, which is the opposite of "every host

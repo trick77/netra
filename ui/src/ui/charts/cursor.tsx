@@ -19,7 +19,8 @@ import {
 export interface SharedCursor {
   /** The moment under the pointer, epoch ms, or null when nothing is hovered. */
   at: number | null;
-  /** Which chart the pointer is over: the one that shows the readout. */
+  /** Which chart the pointer is over: every chart reads the moment out, this
+   * one alone also names its events and announces them. */
   owner: string | null;
   set: (at: number, owner: string) => void;
   clear: (owner: string) => void;
@@ -96,7 +97,7 @@ function span(window: Window | null): { from: number; to: number } | null {
  * The moment a bucket stands for, spread evenly across the answered window.
  *
  * The same placement the time axis and ChartFigure's cursor column use, so
- * the crosshair, the tick under it and the readout's time cannot disagree.
+ * the crosshair, the tick under it and the time read out cannot disagree.
  */
 export function timeAt(
   index: number,

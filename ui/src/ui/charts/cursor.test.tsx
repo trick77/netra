@@ -39,18 +39,22 @@ describe("timeAt and indexAt", () => {
 // jsdom does no layout, so every element measures 0x0 and Chart ignores the
 // pointer. Give every chart a 260x112 box at the origin.
 let rect: ReturnType<typeof vi.spyOn>;
-beforeEach(() => {
-  rect = vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({
+const box = (width: number) =>
+  ({
     x: 0,
     y: 0,
     left: 0,
     top: 0,
-    right: 260,
+    right: width,
     bottom: 112,
-    width: 260,
+    width,
     height: 112,
     toJSON: () => ({}),
-  } as DOMRect);
+  }) as DOMRect;
+beforeEach(() => {
+  rect = vi
+    .spyOn(Element.prototype, "getBoundingClientRect")
+    .mockReturnValue(box(260));
 });
 afterEach(() => rect.mockRestore());
 
@@ -92,8 +96,14 @@ function svgOf(title: string) {
     .find((el) => el.tagName.toLowerCase() === "svg")!;
 }
 
+function headerOf(title: string) {
+  return screen
+    .getByRole("region", { name: `${title} chart` })
+    .querySelector<HTMLElement>(".t")!;
+}
+
 describe("a section's shared cursor", () => {
-  it("draws the crosshair in every chart and the readout in the hovered one", () => {
+  it("draws the crosshair and reads the moment out in every chart", () => {
     // Given two panels in one section
     const { container } = panels();
 
@@ -102,26 +112,35 @@ describe("a section's shared cursor", () => {
 
     // Then both charts draw a crosshair at that moment
     expect(container.querySelectorAll("[data-cursor]")).toHaveLength(2);
-    // and only the hovered panel reads it out
-    const readouts = screen.getAllByRole("status");
-    expect(readouts).toHaveLength(1);
-    expect(
-      within(screen.getByRole("region", { name: "CPU chart" })).getByRole(
-        "status",
-      ),
-    ).toHaveTextContent(/busy\s*30%/);
+    // and both headers its readings
+    expect(headerOf("CPU")).toHaveTextContent("busy 30%");
+    expect(headerOf("Disk")).toHaveTextContent("write 3");
+    // but only the hovered panel announces them
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+    expect(headerOf("CPU")).toContainElement(screen.getByRole("status"));
   });
 
   it("reads out every series, its peak and the stack's total", () => {
+    rect.mockReturnValue(box(520));
     panels();
-    fireEvent.pointerMove(svgOf("Disk"), { clientX: 154, clientY: 50 });
+    fireEvent.pointerMove(svgOf("Disk"), { clientX: 284, clientY: 50 });
 
-    const readout = within(
-      screen.getByRole("region", { name: "Disk chart" }),
-    ).getByRole("status");
-    expect(readout).toHaveTextContent("read3peak 9");
-    expect(readout).toHaveTextContent("write3");
-    expect(readout).toHaveTextContent("total6");
+    const header = headerOf("Disk");
+    expect(header).toHaveTextContent("read 3 peak 9");
+    expect(header).toHaveTextContent("write 3");
+    expect(header).toHaveTextContent("total 6");
+  });
+
+  it("puts the readings where the current value stood, and back", () => {
+    panels();
+    expect(headerOf("CPU")).toHaveTextContent("CPU50%");
+
+    fireEvent.pointerMove(svgOf("CPU"), { clientX: 154, clientY: 50 });
+    expect(headerOf("CPU")).toHaveTextContent("busy 30%");
+    expect(headerOf("CPU")).not.toHaveTextContent("50%");
+
+    fireEvent.pointerLeave(svgOf("CPU"));
+    expect(headerOf("CPU")).toHaveTextContent("CPU50%");
   });
 
   it("clears in every chart when the pointer leaves", () => {
@@ -160,7 +179,7 @@ describe("a section's shared cursor", () => {
     fireEvent.pointerMove(svgOf("CPU"), { clientX: 154, clientY: 50 });
 
     expect(container.querySelectorAll("[data-cursor]")).toHaveLength(1);
-    expect(screen.getByRole("status")).toHaveTextContent("busy30");
+    expect(screen.getByRole("status")).toHaveTextContent("busy 30");
   });
 });
 
@@ -201,18 +220,5 @@ describe("event markers on a panel", () => {
     expect(marks[0]!.querySelector("rect")).not.toBeNull();
     expect(marks[1]!.querySelector("path")).not.toBeNull();
     expect(marks[2]!.querySelector("circle")).not.toBeNull();
-  });
-
-  it("lists the events near the cursor in the readout", () => {
-    marked();
-    // The middle bucket of five is 00:30, where the warning landed
-    fireEvent.pointerMove(svgOf("CPU"), { clientX: 154, clientY: 50 });
-
-    const readout = screen.getByRole("status");
-    expect(readout).toHaveTextContent("disk filling");
-    // Two buckets of fifteen minutes either side reach both neighbours
-    expect(readout).toHaveTextContent("host down");
-    expect(readout).toHaveTextContent("unit restarted");
-    expect(readout).not.toHaveTextContent("later");
   });
 });

@@ -23,7 +23,7 @@ import { bytes, percent, relative } from "../../../lib/format";
 import { FLAP_THRESHOLD, hostStatus, isReporting } from "../../../lib/host";
 import { Badge, type Severity } from "../../../ui/Badge";
 import { Panel } from "./Panel";
-import { SeverityMark } from "../../../ui/SeverityMark";
+import { EventGlyph } from "../../../ui/EventGlyph";
 import { When } from "../../../ui/When";
 import { EVENT_LIMITS, rangeLabel, type Range } from "../../../lib/range";
 import { NOTIFICATION_EVENT_TYPE } from "../../events/message";
@@ -503,13 +503,6 @@ function EventsCard({
       )}
     </Panel>
   );
-}
-
-/** Severity by shape as well as hue, the same marks the charts draw. */
-function EventGlyph({ severity }: { severity: Event["severity"] }) {
-  if (severity === "info")
-    return <span className="evinfo" role="img" aria-label="info" />;
-  return <SeverityMark kind={severity} />;
 }
 
 export function Overview({

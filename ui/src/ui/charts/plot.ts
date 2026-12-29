@@ -187,6 +187,29 @@ const ADVANCE: Record<string, number> = {
   "\u00b5": 7.37,
   "\u00b0": 5.65,
   C: 8.59,
+  // The rest of the lower case, for the series names a panel's header fits
+  // on one line (HeaderReadings). At the fallback they came out a fifth too
+  // wide, and a name was dropped that had room.
+  a: 6.55,
+  c: 6.62,
+  e: 6.94,
+  f: 4.75,
+  g: 6.61,
+  j: 3.03,
+  l: 3.02,
+  n: 7.16,
+  o: 6.99,
+  p: 7.43,
+  q: 7.43,
+  r: 4.83,
+  t: 4.75,
+  u: 7.09,
+  v: 6.75,
+  w: 9.87,
+  x: 6.84,
+  y: 6.84,
+  z: 6.05,
+  ":": 2.83,
 };
 
 /**
