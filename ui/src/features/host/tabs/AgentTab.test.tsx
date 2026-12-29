@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { HostDetail, MetricsResponse } from "../../../lib/api";
 import { AgentTab, collectorRows } from "./AgentTab";
 
@@ -162,6 +163,41 @@ describe("AgentTab", () => {
     expect(within(table).getByText("failing")).toBeInTheDocument();
     expect(within(table).getByText("failed at times")).toBeInTheDocument();
     expect(within(table).getByText("not permitted")).toBeInTheDocument();
+  });
+
+  it("opens a collector's durations from any cell of its row", async () => {
+    render(<AgentTab host={host} sources={{ collector: raw }} />);
+    const figure = () =>
+      screen.queryByRole("group", { name: "netstat duration" });
+
+    await userEvent.click(screen.getByText("netstat"));
+
+    expect(
+      screen.getByRole("button", { name: "Expand netstat duration" }),
+    ).toHaveAttribute("aria-expanded", "true");
+    const stats = within(figure()!).getAllByRole("cell");
+    // At cursor, latest, min, max, mean, in the table's own milliseconds.
+    expect(stats.map((td) => td.textContent)).toEqual([
+      "–",
+      "20 ms",
+      "10 ms",
+      "30 ms",
+      "20 ms",
+    ]);
+    // The answered window's two ends, under the plot.
+    expect(figure()!.querySelectorAll(".xp-x span")).toHaveLength(2);
+
+    await userEvent.click(within(figure()!).getByText("Latest"));
+    expect(figure()).toBeNull();
+  });
+
+  it("opens nothing from a collector that never ran", async () => {
+    render(<AgentTab host={host} sources={{ collector: raw }} />);
+    const name = screen.getByText("smart");
+    expect(name.closest("tr")).not.toHaveAttribute("data-press");
+
+    await userEvent.click(name);
+    expect(screen.queryByRole("group")).toBeNull();
   });
 
   // An agent too old to report capabilities or collectors is not an agent
