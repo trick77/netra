@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"math/bits"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -50,8 +51,10 @@ func BuildMetadata(cfg config.Config) *netrav1.Metadata {
 	md.Kernel = readKernelRelease(cfg.ProcRoot)
 	md.CpuModel, md.Cores = readCPUInfo(cfg.ProcRoot)
 	md.MemoryTotal = readMemTotal(cfg.ProcRoot)
-	if installed, ok := readMemInstalled(cfg.SysRoot); ok {
-		md.MemoryInstalled = proto.Uint64(installed)
+	if blocks, ok := readMemBlocks(cfg.SysRoot); ok {
+		if installed, ok := installedMemory(blocks, md.MemoryTotal); ok {
+			md.MemoryInstalled = proto.Uint64(installed)
+		}
 	}
 
 	return md
@@ -224,15 +227,48 @@ func readMemTotal(procRoot string) uint64 {
 	return 0
 }
 
-// readMemInstalled returns the physically present memory in bytes: the size of
-// a memory block times the blocks that are online, the sum lsmem prints.
+const (
+	// installedSteps is how finely a sum of memory blocks is trusted: to the
+	// power of two at or below an eighth of it, the step RAM is sold in.
+	installedSteps = 8
+	// maxReservedShare and minReservedSlack bound what kernel and firmware can
+	// plausibly keep: an eighth of the machine, or 512 MiB on a small one.
+	maxReservedShare = 8
+	minReservedSlack = 512 << 20
+)
+
+// installedMemory turns the sum of the online memory blocks into the size to
+// report, or false when the sum does not describe this machine.
+//
+// It cannot be taken as is, for two reasons. A block counts as full even where
+// it straddles the PCI hole or the top of RAM, so a 128 GiB server with 2 GiB
+// blocks sums to 130. And in a container guest (LXC, nspawn) meminfo is the
+// guest's while sysfs is the node's: a 4 GiB guest would report 128 GiB.
+func installedMemory(blocks, memTotal uint64) (uint64, bool) {
+	if memTotal == 0 || blocks < memTotal {
+		return 0, false
+	}
+	installed := blocks
+	step := uint64(1) << (bits.Len64(max(blocks/installedSteps, 1)) - 1)
+	// An odd-sized VM can fall below what it can use; its sum is exact.
+	if rounded := blocks - blocks%step; rounded >= memTotal {
+		installed = rounded
+	}
+	if installed-memTotal > max(installed/maxReservedShare, minReservedSlack) {
+		return 0, false
+	}
+	return installed, true
+}
+
+// readMemBlocks returns the size of a memory block times the blocks that are
+// online, in bytes: the sum lsmem prints.
 //
 // Not derived from MemTotal, which lacks what kernel and firmware reserve and
 // so never reads as the size the machine was sold with. False when the kernel
 // does not say (built without memory hotplug) or says something unreadable.
 // One unreadable block is enough: leaving it out would state a size no machine
 // has.
-func readMemInstalled(sysRoot string) (uint64, bool) {
+func readMemBlocks(sysRoot string) (uint64, bool) {
 	dir := filepath.Join(sysRoot, "devices", "system", "memory")
 
 	raw, err := os.ReadFile(filepath.Join(dir, "block_size_bytes")) //nolint:gosec // reads the host pseudo-filesystem under procRoot/sysRoot, which come from AGENT_PROC_ROOT / AGENT_SYSFS_ROOT at startup, never from request data
@@ -267,8 +303,8 @@ func readMemInstalled(sysRoot string) (uint64, bool) {
 		}
 	}
 
-	installed := blockSize * online
-	return installed, installed > 0
+	blocks := blockSize * online
+	return blocks, blocks > 0
 }
 
 // HashMetadata reduces a metadata block to the 8 bytes sent on every POST.

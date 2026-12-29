@@ -36,6 +36,11 @@ func SetMachineIDPaths(t *testing.T, paths ...string) {
 // Fingerprint exposes the unexported fingerprint() to the external test package.
 func Fingerprint() string { return fingerprint() }
 
+// InstalledMemoryForTest exposes the rule that judges a sysfs memory sum.
+func InstalledMemoryForTest(blocks, memTotal uint64) (uint64, bool) {
+	return installedMemory(blocks, memTotal)
+}
+
 // MaxBatchRowsForTest exposes the per-request row cap so a test can assert the
 // drain respects it without restating the literal, which would then agree with
 // a wrong value as readily as a right one.
