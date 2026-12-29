@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { Table, type Column } from "./Table";
+import { Expandable } from "./charts/Expandable";
 import { ABSENT } from "../lib/format";
 
 interface Row {
@@ -156,6 +157,103 @@ describe("Table", () => {
     render(<Table columns={columns} rows={[]} rowKey={(r) => r.id} />);
     const body = screen.getByRole("table").querySelector("tbody")!;
     expect(body.querySelectorAll("tr")).toHaveLength(0);
+  });
+});
+
+describe("Table with charts that open in place", () => {
+  const charted: Column<Row>[] = [
+    { ...columns[0]!, sortValue: (r) => r.name },
+    {
+      key: "cpu",
+      header: "CPU",
+      sortValue: (r) => r.cpu,
+      cell: (r) => (
+        <Expandable
+          title={`CPU for ${r.name}`}
+          series={[{ name: "cpu", color: "var(--s1)", values: [1, r.cpu] }]}
+        >
+          <i>spark</i>
+        </Expandable>
+      ),
+    },
+  ];
+  const table = (over: Partial<Parameters<typeof Table<Row>>[0]> = {}) => (
+    <Table columns={charted} rows={rows} rowKey={(r) => r.id} {...over} />
+  );
+  const open = (name: string) =>
+    fireEvent.click(
+      screen.getByRole("button", { name: `Expand CPU for ${name}` }),
+    );
+  /** The body's rows: a host by name, or the class of a row under one. */
+  const outline = (container: HTMLElement) =>
+    [...container.querySelectorAll(".tablewrap > table > tbody > tr")].map(
+      (tr) => tr.className || tr.firstElementChild!.textContent,
+    );
+
+  it("opens under the row, after its details, across every column", () => {
+    const { container } = render(
+      table({
+        rowDetails: (r) =>
+          r.id === "h2" ? [{ key: "note", content: "running hot" }] : [],
+      }),
+    );
+    expect(container.querySelector(".xp-row")).toBeNull();
+
+    open("host-b");
+
+    expect(outline(container)).toEqual([
+      "host-a",
+      "host-b",
+      "rowdetail",
+      "rowdetail xp-row",
+      "host-c",
+    ]);
+    const cell = container.querySelector(".xp-row > td")!;
+    expect(cell).toHaveAttribute("colspan", "2");
+    expect(cell).toContainElement(
+      screen.getByRole("group", { name: "CPU for host-b" }),
+    );
+  });
+
+  it("stays under its row through a sort", () => {
+    const { container } = render(table());
+    open("host-a");
+
+    fireEvent.click(screen.getByRole("button", { name: "CPU" }));
+    fireEvent.click(screen.getByRole("button", { name: "CPU" }));
+
+    expect(outline(container)).toEqual([
+      "host-b",
+      "host-c",
+      "host-a",
+      "rowdetail xp-row",
+    ]);
+    expect(
+      screen.getByRole("group", { name: "CPU for host-a" }),
+    ).toBeInTheDocument();
+  });
+
+  it("is closed when its row leaves the list and returns", () => {
+    const { container, rerender } = render(table());
+    open("host-b");
+
+    rerender(table({ rows: rows.filter((r) => r.id !== "h2") }));
+    expect(container.querySelector(".xp-row")).toBeNull();
+    rerender(table());
+
+    expect(outline(container)).toEqual(["host-a", "host-b", "host-c"]);
+  });
+
+  // Without a rowKey the rows are numbered from zero in every group.
+  it("opens one row only when two groups number their rows alike", () => {
+    const { container } = render(
+      table({
+        rowKey: undefined,
+        groupBy: { key: (r) => r.name, label: (key) => key },
+      }),
+    );
+    open("host-b");
+    expect(container.querySelectorAll(".xp-row")).toHaveLength(1);
   });
 });
 

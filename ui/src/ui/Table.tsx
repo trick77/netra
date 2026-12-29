@@ -1,5 +1,4 @@
 import {
-  Fragment,
   useId,
   useMemo,
   useState,
@@ -8,6 +7,7 @@ import {
 } from "react";
 import { NavArrowRight } from "iconoir-react";
 import { ABSENT } from "../lib/format";
+import { ExpandRow, ExpandScope, ExpandSlot } from "./charts/Expandable";
 
 /**
  * A single column definition for Table.
@@ -454,42 +454,43 @@ export function Table<T>({
             ))}
           </tr>
         </thead>
-        {groups === null ? (
-          <tbody>{sorted.map(bodyRow)}</tbody>
-        ) : (
-          groups.map(([key, rowsInGroup]) => {
-            const collapsible = groupBy?.collapsible === true;
-            // The filter WINS over the reader's choice while it is on, and
-            // `closed` is never written while it is on (the toggle below
-            // refuses), so clearing the box restores exactly what they had.
-            const forced = groupBy?.forceExpanded === true;
-            // Open unless something says otherwise: the reader's own choice
-            // first, then the seed, then the default every collapsible group
-            // has always had.
-            const open = !collapsible || forced || (choice.get(key) ?? true);
-            const bodyId = `${tableId}-${key}`;
-            // The heading's own cells, and how far the name is allowed to
-            // span: up to the first column the caller filled. A caller that
-            // fills none keeps the full-width heading every other grouped
-            // table has, which is what makes this backward compatible.
-            const headCells = groupBy?.cells?.(key, rowsInGroup) ?? null;
-            const headSpan =
-              headCells === null
-                ? columns.length
-                : Math.max(
-                    1,
-                    columns.findIndex((col) => col.key in headCells) === -1
-                      ? columns.length
-                      : columns.findIndex((col) => col.key in headCells),
-                  );
-            return (
-              <tbody key={key} id={bodyId}>
-                <tr className="grouprow">
-                  {/* A header for the rows below it, so scope is rowgroup
+        <ExpandScope>
+          {groups === null ? (
+            <tbody>{sorted.map(bodyRow)}</tbody>
+          ) : (
+            groups.map(([key, rowsInGroup]) => {
+              const collapsible = groupBy?.collapsible === true;
+              // The filter WINS over the reader's choice while it is on, and
+              // `closed` is never written while it is on (the toggle below
+              // refuses), so clearing the box restores exactly what they had.
+              const forced = groupBy?.forceExpanded === true;
+              // Open unless something says otherwise: the reader's own choice
+              // first, then the seed, then the default every collapsible group
+              // has always had.
+              const open = !collapsible || forced || (choice.get(key) ?? true);
+              const bodyId = `${tableId}-${key}`;
+              // The heading's own cells, and how far the name is allowed to
+              // span: up to the first column the caller filled. A caller that
+              // fills none keeps the full-width heading every other grouped
+              // table has, which is what makes this backward compatible.
+              const headCells = groupBy?.cells?.(key, rowsInGroup) ?? null;
+              const headSpan =
+                headCells === null
+                  ? columns.length
+                  : Math.max(
+                      1,
+                      columns.findIndex((col) => col.key in headCells) === -1
+                        ? columns.length
+                        : columns.findIndex((col) => col.key in headCells),
+                    );
+              return (
+                <tbody key={key} id={bodyId}>
+                  <tr className="grouprow">
+                    {/* A header for the rows below it, so scope is rowgroup
                       rather than col -- it names the group, not a column. */}
-                  <th scope="rowgroup" colSpan={headSpan}>
-                    <div className="ghead">
-                      {/* The button holds ONLY the chevron; the label sits
+                    <th scope="rowgroup" colSpan={headSpan}>
+                      <div className="ghead">
+                        {/* The button holds ONLY the chevron; the label sits
                           beside it in normal flow. It has to, because a group
                           label is allowed to contain a link -- the fleet's
                           hostname is one -- and an anchor inside a button is
@@ -497,63 +498,67 @@ export function Table<T>({
                           the click target: .gtoggle::before stretches over the
                           cell, and the label's own link is raised above it.
                           See index.css. */}
-                      {collapsible ? (
-                        <button
-                          type="button"
-                          className="gtoggle"
-                          aria-expanded={open}
-                          aria-controls={bodyId}
-                          onClick={() => {
-                            // Nothing while the filter forces every group
-                            // open: the group cannot move, and recording a
-                            // click that changed nothing would hand the
-                            // reader a different list when they clear the
-                            // box -- the one thing forceExpanded promises
-                            // not to do.
-                            if (forced) return;
-                            setChoice((prev) => {
-                              const next = new Map(prev);
-                              next.set(key, !(prev.get(key) ?? true));
-                              return next;
-                            });
-                          }}
-                        >
-                          <NavArrowRight className="chev" aria-hidden="true" />
-                          {/* The button's accessible name. The heading beside
+                        {collapsible ? (
+                          <button
+                            type="button"
+                            className="gtoggle"
+                            aria-expanded={open}
+                            aria-controls={bodyId}
+                            onClick={() => {
+                              // Nothing while the filter forces every group
+                              // open: the group cannot move, and recording a
+                              // click that changed nothing would hand the
+                              // reader a different list when they clear the
+                              // box -- the one thing forceExpanded promises
+                              // not to do.
+                              if (forced) return;
+                              setChoice((prev) => {
+                                const next = new Map(prev);
+                                next.set(key, !(prev.get(key) ?? true));
+                                return next;
+                              });
+                            }}
+                          >
+                            <NavArrowRight
+                              className="chev"
+                              aria-hidden="true"
+                            />
+                            {/* The button's accessible name. The heading beside
                               it is a heading, not a label for this control,
                               and "immich" alone would not say what the button
                               does. */}
-                          <span className="sr-only">
-                            {groupBy?.labelText?.(key, rowsInGroup) ?? key}
-                          </span>
-                        </button>
-                      ) : null}
-                      <span className="glabel">
-                        {groupBy?.label(key, rowsInGroup)}
-                      </span>
-                    </div>
-                  </th>
-                  {/* The columns the heading did not span, each carrying its
+                            <span className="sr-only">
+                              {groupBy?.labelText?.(key, rowsInGroup) ?? key}
+                            </span>
+                          </button>
+                        ) : null}
+                        <span className="glabel">
+                          {groupBy?.label(key, rowsInGroup)}
+                        </span>
+                      </div>
+                    </th>
+                    {/* The columns the heading did not span, each carrying its
                       own width so the group's bars land over the rows' bars.
                       cellStyle, not bare tds: the width lives on the column
                       and all three rows of it -- header, heading, body -- have
                       to agree or the alignment this exists for is lost. */}
-                  {headCells !== null
-                    ? columns.slice(headSpan).map((col) => (
-                        <td key={col.key} style={cellStyle(col)}>
-                          {headCells[col.key] ?? null}
-                        </td>
-                      ))
-                    : null}
-                </tr>
-                {/* Not rendered at all rather than hidden with CSS: a closed
+                    {headCells !== null
+                      ? columns.slice(headSpan).map((col) => (
+                          <td key={col.key} style={cellStyle(col)}>
+                            {headCells[col.key] ?? null}
+                          </td>
+                        ))
+                      : null}
+                  </tr>
+                  {/* Not rendered at all rather than hidden with CSS: a closed
                     group's rows are off the page for a screen reader and for
                     ctrl-F alike, which is what "collapsed" means. */}
-                {open ? rowsInGroup.map(bodyRow) : null}
-              </tbody>
-            );
-          })
-        )}
+                  {open ? rowsInGroup.map(bodyRow) : null}
+                </tbody>
+              );
+            })
+          )}
+        </ExpandScope>
       </table>
     </div>
   );
@@ -565,10 +570,7 @@ export function Table<T>({
     const severity = rowSeverity?.(row) ?? null;
     const key = rowKey ? rowKey(row, index) : index;
     const main = (
-      <tr
-        key={key}
-        className={severity === null ? undefined : `rail rail-${severity}`}
-      >
+      <tr className={severity === null ? undefined : `rail rail-${severity}`}>
         {columns.map((col, i) => (
           // data-label: what a narrow layout without a header row prints
           // over the cell.
@@ -588,16 +590,16 @@ export function Table<T>({
       </tr>
     );
     const details = rowDetails?.(row) ?? [];
-    if (details.length === 0) return main;
     return (
-      <Fragment key={key}>
+      <ExpandRow key={key} rowKey={String(key)}>
         {main}
         {details.map((detail) => (
           <tr key={detail.key} className="rowdetail">
             <td colSpan={columns.length}>{detail.content}</td>
           </tr>
         ))}
-      </Fragment>
+        <ExpandSlot as="tr" colSpan={columns.length} />
+      </ExpandRow>
     );
   }
 }

@@ -4377,6 +4377,69 @@ svg.spark {
 .tablewrap svg.spark {
   max-width: none;
 }
+
+/* ── A chart opened in place (Expandable.tsx) ─────────────────────────
+   The figure under the row, or the group of tiles, it was opened from. A
+   child selector on the cell: the figure holds a table of its own. */
+.rowdetail.xp-row > td,
+.xp-block {
+  padding: var(--space-2) var(--space-4) var(--space-3);
+  background: var(--band);
+}
+/* The list's own first-column gutter and name column stop at its rows. */
+.ctr-list tbody .xp-row > td:first-child {
+  padding-left: var(--space-4);
+}
+tbody tr.xp-row:hover:not(.grouprow) {
+  background: none;
+}
+/* Whole width where the tiles are laid out as a grid. */
+.xp-block {
+  grid-column: 1 / -1;
+  border-radius: var(--radius-ui);
+}
+.xp-fig {
+  min-width: 0;
+  overflow-x: auto;
+}
+.xp-fig:focus {
+  outline: none;
+}
+/* The figure takes the table's width and never gives it one: the drawn chart
+   and its stats would otherwise count as cell content, and opening a row
+   would shift every column of the list. */
+.xp-row .xp-fig {
+  contain: inline-size;
+}
+.tablewrap .xp-fig svg.spark {
+  max-width: 100%;
+}
+.xp-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px var(--space-3);
+  margin-bottom: var(--space-1);
+  font-size: var(--text-label);
+  color: var(--muted);
+}
+.xp-head h4 {
+  margin: 0;
+  font-size: var(--text-label);
+  font-weight: 500;
+  color: var(--ink);
+}
+/* A host opened in place: its reading lanes under its row, or in its card
+   grown to the whole row of the grid. */
+.hostlanes {
+  padding: var(--space-2) var(--space-4) var(--space-3);
+}
+.hostlanes > .lanes {
+  margin-bottom: 0;
+}
+.hcards > .hcard.open {
+  grid-column: 1 / -1;
+}
 /* Axis labels, drawn INSIDE the chart image as SVG text rather than beside
    it as HTML. That is what keeps a label glued to the gridline it names at
    any rendered size: both scale with the viewBox. The HTML gutter this
