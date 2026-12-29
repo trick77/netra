@@ -12,6 +12,7 @@ import {
   ExpandRow,
   ExpandScope,
   ExpandSlot,
+  PressRow,
 } from "../../../ui/charts/Expandable";
 import { useMeasuredWidth } from "../../../ui/charts/useMeasuredWidth";
 import type { Band } from "../../../ui/charts/ChartPanel";
@@ -94,7 +95,7 @@ export function PairRows({
                     const max = Math.max(peak.up, peak.down);
                     return (
                       <ExpandRow key={name} rowKey={name}>
-                        <tr>
+                        <PressRow>
                           <th scope="row">{name}</th>
                           {/* The latest bucket, a gap included: a link on a
                               host that stopped reporting has no current
@@ -130,7 +131,7 @@ export function PairRows({
                               </Expandable>
                             </div>
                           </td>
-                        </tr>
+                        </PressRow>
                         <ExpandSlot as="tr" colSpan={4} />
                       </ExpandRow>
                     );

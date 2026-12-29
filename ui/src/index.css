@@ -4225,6 +4225,39 @@ td > .chartwrap.as-button {
   background: var(--band);
 }
 
+/* The area around a chart that opens it too (PressRow): the row holding one
+   chart, or of several the cell each is in. The row's own hover marks the
+   first; a cell adds its veil over that, so the two targets of one row read
+   apart from the row and from each other. */
+[data-press="row"],
+[data-press="cell"] > :has(.chartwrap.as-button) {
+  cursor: pointer;
+}
+[data-press="cell"] > :has(.chartwrap.as-button):hover {
+  background: var(--band);
+  box-shadow: 0 0 0 var(--press-spread, 0) var(--band);
+}
+/* Open, the target is on its figure's ground, and the button in it adds no
+   second veil. */
+[data-press="row"]:has(.chartwrap[aria-expanded="true"]),
+[data-press="cell"] > :has(.chartwrap[aria-expanded="true"]) {
+  background: var(--band);
+  box-shadow: 0 0 0 var(--press-spread, 0) var(--band);
+}
+[data-press] .chartwrap.as-button[aria-expanded="true"] {
+  background: none;
+}
+/* A card's cells carry no padding: the ground reaches past them into the
+   card's own gaps, or it would end at the first letter. */
+.hcard {
+  --press-spread: 6px;
+}
+@media (max-width: 900px) {
+  .hosttable {
+    --press-spread: 6px;
+  }
+}
+
 /* ── A figure's time axis and statistics (ChartFigure.tsx) ─────────── */
 .xp-x {
   display: flex;

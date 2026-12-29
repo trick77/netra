@@ -2,6 +2,7 @@ import { useRef } from "react";
 import { flushSync } from "react-dom";
 import { FleetEmptyState } from "./fleetEmptyState";
 import { sortRows } from "../../ui/Table";
+import { ExpandRow, focusFirst, PressRow } from "../../ui/charts/Expandable";
 import type { MarkKind } from "../../ui/SeverityMark";
 import { SEP } from "../../lib/title";
 import { ReadingLanes } from "../host/tabs/ReadingLanes";
@@ -13,7 +14,6 @@ import {
   MemoryCell,
   OpenHostContext,
   TrafficCell,
-  focusFirst,
   hostColumns,
   lanesId,
   marksOf,
@@ -111,61 +111,68 @@ export function HostCards({
           const id = String(row.id);
           const open = host.open === id;
           return (
-            <article
-              key={row.id}
-              data-host={id}
-              className={`hcard${open ? " open" : ""}${mark === null ? "" : ` ${mark}`}`}
-              aria-label={row.hostname}
-              // Focusable by a click while open, so Escape still reaches it
-              // after the reader has pressed inside the lanes.
-              tabIndex={open ? -1 : undefined}
-              onKeyDown={(event) => {
-                if (open && event.key === "Escape") toggle(id);
-              }}
-            >
-              <header className="hcard-head">
-                <HostCell
-                  row={row}
-                  worst={severity}
-                  sporadic={sporadic}
-                  findings={findings}
-                  now={now}
-                />
-                {open && (
-                  <button
-                    type="button"
-                    className="btn ghost small"
-                    aria-expanded="true"
-                    aria-controls={lanesId(id)}
-                    onClick={() => toggle(id)}
-                  >
-                    Collapse
-                  </button>
-                )}
-              </header>
-              {open ? (
-                <ReadingLanes
-                  id={lanesId(id)}
-                  row={row}
-                  range={range}
-                  now={now}
-                  title={`Readings${SEP}${row.hostname}`}
-                  live={false}
-                />
-              ) : (
-                <>
-                  <CpuCell row={row} range={range} layout="card" now={now} />
-                  <MemoryCell row={row} range={range} layout="card" now={now} />
-                  <DiskCell row={row} range={range} layout="card" />
-                  <TrafficCell
+            <ExpandRow key={row.id} rowKey={id}>
+              <PressRow
+                as="article"
+                data-host={id}
+                className={`hcard${open ? " open" : ""}${mark === null ? "" : ` ${mark}`}`}
+                aria-label={row.hostname}
+                // Focusable by a click while open, so Escape still reaches it
+                // after the reader has pressed inside the lanes.
+                tabIndex={open ? -1 : undefined}
+                onKeyDown={(event) => {
+                  if (open && event.key === "Escape") toggle(id);
+                }}
+              >
+                <header className="hcard-head">
+                  <HostCell
                     row={row}
-                    range={range}
-                    layout="card"
+                    worst={severity}
+                    sporadic={sporadic}
+                    findings={findings}
                     now={now}
                   />
-                </>
-              )}
-            </article>
+                  {open && (
+                    <button
+                      type="button"
+                      className="btn ghost small"
+                      aria-expanded="true"
+                      aria-controls={lanesId(id)}
+                      onClick={() => toggle(id)}
+                    >
+                      Collapse
+                    </button>
+                  )}
+                </header>
+                {open ? (
+                  <ReadingLanes
+                    id={lanesId(id)}
+                    row={row}
+                    range={range}
+                    now={now}
+                    title={`Readings${SEP}${row.hostname}`}
+                    live={false}
+                  />
+                ) : (
+                  <>
+                    <CpuCell row={row} range={range} layout="card" now={now} />
+                    <MemoryCell
+                      row={row}
+                      range={range}
+                      layout="card"
+                      now={now}
+                    />
+                    <DiskCell row={row} range={range} layout="card" />
+                    <TrafficCell
+                      row={row}
+                      range={range}
+                      layout="card"
+                      now={now}
+                    />
+                  </>
+                )}
+              </PressRow>
+            </ExpandRow>
           );
         })}
       </div>

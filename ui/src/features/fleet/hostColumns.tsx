@@ -581,16 +581,6 @@ export function lanesId(hostId: string): string {
   return `host-lanes-${hostId}`;
 }
 
-/** Focuses the first of these the browser accepts. Which of a host's charts
- * are drawn depends on the window's width, and focus() on one that is not, or
- * that has left the page, does nothing. */
-export function focusFirst(candidates: Iterable<HTMLElement>): void {
-  for (const element of candidates) {
-    element.focus();
-    if (document.activeElement === element) return;
-  }
-}
-
 /** A host's small chart as the button that opens the host's reading lanes.
  * Every reading of a host opens the same four, so all of its buttons are
  * expanded together. A lane is what they open and is no button itself. */

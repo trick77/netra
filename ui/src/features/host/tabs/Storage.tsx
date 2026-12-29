@@ -47,6 +47,7 @@ import {
   ExpandRow,
   ExpandScope,
   ExpandSlot,
+  PressRow,
 } from "../../../ui/charts/Expandable";
 import { derived } from "../../../ui/charts/scale";
 import { useMeasuredWidth } from "../../../ui/charts/useMeasuredWidth";
@@ -258,7 +259,11 @@ export function FilesystemTable({
       align: "right",
       cell: (row) => {
         const text = row.change === null ? ABSENT : signedBytes(row.change);
-        return row.trend.length === 0 ? text : expandable(row, text);
+        // Beside a Trend column the figure is only a figure: a second button
+        // to the one chart would leave the row with two to choose from.
+        return withTrend || row.trend.length === 0
+          ? text
+          : expandable(row, text);
       },
       sortValue: (row) => row.change,
     },
@@ -473,7 +478,7 @@ export function DriveRows({
                   v === null ? ABSENT : `${lat.spec.fmt?.(v) ?? v} ms`;
                 return (
                   <ExpandRow key={device} rowKey={device}>
-                    <tr>
+                    <PressRow>
                       <th scope="row">
                         <span className="drivename">{device}</span>
                         {memberOf.has(device) && (
@@ -555,7 +560,7 @@ export function DriveRows({
                           },
                         )}
                       </td>
-                    </tr>
+                    </PressRow>
                     <ExpandSlot as="tr" colSpan={4} />
                   </ExpandRow>
                 );

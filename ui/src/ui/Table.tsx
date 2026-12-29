@@ -7,7 +7,12 @@ import {
 } from "react";
 import { NavArrowRight } from "iconoir-react";
 import { ABSENT } from "../lib/format";
-import { ExpandRow, ExpandScope, ExpandSlot } from "./charts/Expandable";
+import {
+  ExpandRow,
+  ExpandScope,
+  ExpandSlot,
+  PressRow,
+} from "./charts/Expandable";
 
 /**
  * A single column definition for Table.
@@ -570,7 +575,9 @@ export function Table<T>({
     const severity = rowSeverity?.(row) ?? null;
     const key = rowKey ? rowKey(row, index) : index;
     const main = (
-      <tr className={severity === null ? undefined : `rail rail-${severity}`}>
+      <PressRow
+        className={severity === null ? undefined : `rail rail-${severity}`}
+      >
         {columns.map((col, i) => (
           // data-label: what a narrow layout without a header row prints
           // over the cell.
@@ -587,7 +594,7 @@ export function Table<T>({
             {dimAbsent(col.cell(row))}
           </td>
         ))}
-      </tr>
+      </PressRow>
     );
     const details = rowDetails?.(row) ?? [];
     return (

@@ -7,6 +7,7 @@ import {
   ExpandRow,
   ExpandScope,
   ExpandSlot,
+  PressRow,
 } from "./Expandable";
 
 const answered = {
@@ -244,6 +245,118 @@ describe("Expandable", () => {
     rerender(<Trend title="CPU" />);
     await userEvent.click(button("CPU"));
     expect(within(figure("CPU")!).queryByRole("button")).toBeNull();
+  });
+});
+
+describe("PressRow", () => {
+  /** A table of one row, a cell per chart between a name and a link. */
+  function Pressed({ charts }: { charts: string[] }) {
+    return (
+      <ExpandScope>
+        <table>
+          <tbody>
+            <ExpandRow rowKey="a">
+              <PressRow data-testid="row">
+                <td>eth0</td>
+                {charts.map((title) => (
+                  <td key={title}>
+                    <span>{title} now</span>
+                    <Trend title={title} />
+                  </td>
+                ))}
+                <td>
+                  <a href="#eth0">details</a>
+                  <button type="button">Mute</button>
+                </td>
+              </PressRow>
+              <ExpandSlot as="tr" colSpan={charts.length + 2} />
+            </ExpandRow>
+          </tbody>
+        </table>
+      </ExpandScope>
+    );
+  }
+
+  it("opens the row's one chart from any cell, and closes it again", async () => {
+    render(<Pressed charts={["Rate"]} />);
+
+    await userEvent.click(screen.getByText("eth0"));
+    expect(figure("Rate")).toBeInTheDocument();
+    expect(button("Rate")).toHaveFocus();
+
+    await userEvent.click(screen.getByText("Rate now"));
+    expect(figure("Rate")).toBeNull();
+  });
+
+  it("closes on Escape after a press beside the chart", async () => {
+    render(<Pressed charts={["Rate"]} />);
+    await userEvent.click(screen.getByText("eth0"));
+
+    await userEvent.keyboard("{Escape}");
+
+    expect(figure("Rate")).toBeNull();
+    expect(button("Rate")).toHaveFocus();
+  });
+
+  it("opens the chart of the pressed cell where the row has several", async () => {
+    render(<Pressed charts={["CPU", "Memory"]} />);
+
+    await userEvent.click(screen.getByText("Memory now"));
+    expect(figure("Memory")).toBeInTheDocument();
+
+    // No chart in this cell, and two it could mean.
+    await userEvent.click(screen.getByText("eth0"));
+    expect(figure("Memory")).toBeInTheDocument();
+    expect(figure("CPU")).toBeNull();
+
+    await userEvent.click(screen.getByText("CPU now"));
+    expect(figure("Memory")).toBeNull();
+    expect(figure("CPU")).toBeInTheDocument();
+  });
+
+  it("toggles once for a press on the chart itself", async () => {
+    render(<Pressed charts={["Rate"]} />);
+    await userEvent.click(within(button("Rate")).getByText("spark"));
+    expect(figure("Rate")).toBeInTheDocument();
+    await userEvent.click(within(button("Rate")).getByText("spark"));
+    expect(figure("Rate")).toBeNull();
+  });
+
+  it("leaves a link, a button and the open figure their own press", async () => {
+    render(<Pressed charts={["Rate"]} />);
+    await userEvent.click(screen.getByRole("link", { name: "details" }));
+    await userEvent.click(screen.getByRole("button", { name: "Mute" }));
+    expect(figure("Rate")).toBeNull();
+
+    await userEvent.click(screen.getByText("eth0"));
+    await userEvent.click(within(figure("Rate")!).getByText("Latest"));
+    expect(figure("Rate")).toBeInTheDocument();
+  });
+
+  it("does not take the end of a text selection for a press", () => {
+    render(<Pressed charts={["Rate"]} />);
+    const name = screen.getByText("eth0");
+    window.getSelection()!.selectAllChildren(name);
+    fireEvent.click(name);
+    expect(figure("Rate")).toBeNull();
+
+    window.getSelection()!.removeAllRanges();
+    fireEvent.click(name);
+    expect(figure("Rate")).toBeInTheDocument();
+  });
+
+  it("is no control of its own, and no target without a chart", () => {
+    const { rerender } = render(<Pressed charts={["Rate"]} />);
+    const row = screen.getByTestId("row");
+    expect(row).toHaveAttribute("data-press", "row");
+    expect(row).not.toHaveAttribute("role");
+    expect(row).not.toHaveAttribute("tabindex");
+
+    rerender(<Pressed charts={["CPU", "Memory"]} />);
+    expect(row).toHaveAttribute("data-press", "cell");
+
+    rerender(<Pressed charts={[]} />);
+    expect(screen.getByTestId("row")).not.toHaveAttribute("data-press");
   });
 });
 
