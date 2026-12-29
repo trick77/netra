@@ -123,7 +123,8 @@ message Metadata {
 
   // The physically present memory in bytes, the size the machine was sold
   // with. memory_total is what the kernel can hand out: this minus what
-  // kernel and firmware reserve. Unset when the kernel does not say.
+  // kernel and firmware reserve. Unset when the kernel does not say, or says
+  // something that cannot be this machine.
   optional uint64 memory_installed = 18;
 }
 

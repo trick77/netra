@@ -141,7 +141,9 @@ func TestBuildMetadataReportsTheInstalledMemory(t *testing.T) {
 	}
 	online[3], online[11] = "0\n", "0\n"
 
-	md := client.BuildMetadata(config.Config{SysRoot: memoryFixture(t, "8000000\n", online...)})
+	// 1700 MiB of the 1792 usable.
+	proc := procFixture(t, "", "MemTotal: 1740800 kB\n", "\n")
+	md := client.BuildMetadata(config.Config{ProcRoot: proc, SysRoot: memoryFixture(t, "8000000\n", online...)})
 
 	if md.MemoryInstalled == nil {
 		t.Fatal("memory_installed is unset, want 14 blocks of 128 MiB")
@@ -151,7 +153,7 @@ func TestBuildMetadataReportsTheInstalledMemory(t *testing.T) {
 	}
 
 	// The hash is what makes the hub ask for the block again.
-	without := client.BuildMetadata(config.Config{SysRoot: t.TempDir()})
+	without := client.BuildMetadata(config.Config{ProcRoot: proc, SysRoot: t.TempDir()})
 	if bytes.Equal(client.HashMetadata(md), client.HashMetadata(without)) {
 		t.Error("memory_installed does not move the metadata hash, so the hub would never ask for it")
 	}
@@ -175,6 +177,8 @@ func TestBuildMetadataLeavesInstalledMemoryUnsetWhenUnknown(t *testing.T) {
 		{"no online block", memoryFixture(t, "8000000\n", "0\n", "0\n")},
 		{"no block at all", memoryFixture(t, "8000000\n")},
 		{"a block that does not say", unreadable},
+		// 8 GiB of blocks beside 8000 kB of MemTotal.
+		{"the node's sysfs in a container guest", memoryFixture(t, "80000000\n", "1\n", "1\n", "1\n", "1\n")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			md := client.BuildMetadata(config.Config{
@@ -186,6 +190,44 @@ func TestBuildMetadataLeavesInstalledMemoryUnsetWhenUnknown(t *testing.T) {
 			}
 			if md.GetMemoryTotal() != 8000*1024 {
 				t.Errorf("memory_total = %d, want it untouched", md.GetMemoryTotal())
+			}
+		})
+	}
+}
+
+func TestInstalledMemory(t *testing.T) {
+	const mib, gib = uint64(1) << 20, uint64(1) << 30
+
+	for _, tc := range []struct {
+		name             string
+		blocks, memTotal uint64
+		want             uint64 // 0 is unset
+	}{
+		{"exact sum", 32 * gib, 32051 * mib, 32 * gib},
+		{"partial blocks on a server", 130 * gib, 128_614 * mib, 128 * gib},
+		{"partial block on a desktop", 34 * gib, 32051 * mib, 32 * gib},
+		{"64 GiB with a partial block", 66 * gib, 64_200 * mib, 64 * gib},
+		{"256 GiB with a partial block", 258 * gib, 257_600 * mib, 256 * gib},
+		{"three modules' worth", 48 * gib, 47 * gib, 48 * gib},
+		{"24 GiB", 24 * gib, 23 * gib, 24 * gib},
+		{"12 GiB", 12 * gib, 11_800 * mib, 12 * gib},
+		{"6 GiB", 6 * gib, 5_900 * mib, 6 * gib},
+		{"small VM", 1 * gib, 961 * mib, 1 * gib},
+		{"odd VM that rounding would put below its usable total", 4000 * mib, 3891 * mib, 4000 * mib},
+		{"as much usable as installed", 8 * gib, 8 * gib, 8 * gib},
+		{"container guest on a large node", 128 * gib, 4 * gib, 0},
+		{"small guest on a small node", 2 * gib, 1 * gib, 0},
+		{"gap of an eighth", 32 * gib, 28 * gib, 32 * gib},
+		{"gap past an eighth", 32 * gib, 28*gib - 1, 0},
+		{"gap of 512 MiB on a small machine", 1 * gib, 512 * mib, 1 * gib},
+		{"gap past 512 MiB on a small machine", 1 * gib, 512*mib - 1, 0},
+		{"sum below the usable total", 16 * gib, 31 * gib, 0},
+		{"usable total unknown", 32 * gib, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := client.InstalledMemoryForTest(tc.blocks, tc.memTotal)
+			if ok != (tc.want > 0) || got != tc.want {
+				t.Errorf("installedMemory(%d, %d) = %d, %v, want %d", tc.blocks, tc.memTotal, got, ok, tc.want)
 			}
 		})
 	}

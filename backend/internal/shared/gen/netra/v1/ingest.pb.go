@@ -350,7 +350,8 @@ type Metadata struct {
 	Capabilities map[string]string `protobuf:"bytes,17,rep,name=capabilities,proto3" json:"capabilities,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	// The physically present memory in bytes, the size the machine was sold
 	// with. memory_total is what the kernel can hand out: this minus what
-	// kernel and firmware reserve. Unset when the kernel does not say.
+	// kernel and firmware reserve. Unset when the kernel does not say, or says
+	// something that cannot be this machine.
 	MemoryInstalled *uint64 `protobuf:"varint,18,opt,name=memory_installed,json=memoryInstalled,proto3,oneof" json:"memory_installed,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
