@@ -3295,6 +3295,62 @@ svg.spark {
 .kv dd:last-of-type {
   border-bottom: 0;
 }
+/* The machine's facts across the head of the System tab (MachineStrip.tsx): a
+   label over its value, a hairline between cells.
+   Every cell draws its own left and top line and is pulled 1px over them, so
+   the outermost ones fall under the box's edge and are clipped: whichever
+   cells a wrap puts first in a row, the lines between them are the same. */
+.machine {
+  overflow: hidden;
+  margin-bottom: var(--space-4);
+  background: var(--panel);
+  box-shadow: var(--shadow-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-ui);
+}
+.machine dl {
+  display: flex;
+  margin: 0;
+}
+/* As wide as the fact is long, the rest shared out. A long one wraps in its
+   cell; the short ones do not give, or "31 GiB" would break in two first. */
+.machine dl > div {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: -1px 0 0 -1px;
+  padding: 10px var(--space-4);
+  border: 0 solid var(--border);
+  border-width: 1px 0 0 1px;
+}
+.machine dl > .short {
+  flex-shrink: 0;
+}
+.machine dt {
+  font-size: var(--text-micro);
+  color: var(--muted);
+}
+.machine dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--text-label);
+  font-variant-numeric: tabular-nums;
+}
+/* Three to a row, then two, of one width each so the lines run through; the
+   last row's cells take what is left of theirs. */
+@media (max-width: 1099px) {
+  .machine dl {
+    flex-wrap: wrap;
+  }
+  .machine dl > div {
+    flex: 1 0 30%;
+  }
+}
+@media (max-width: 640px) {
+  .machine dl > div {
+    flex-basis: 40%;
+    padding-inline: var(--space-3);
+  }
+}
 /* Two pairs across, for a card that spans the page instead of half of it --
    the host Overview's System card, whose eight rows are otherwise a long thin
    column down the left of a full-width card. Two, not three: eight divides by
