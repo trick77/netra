@@ -1,9 +1,11 @@
 package notify_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strings"
 	"sync"
@@ -594,6 +596,154 @@ func TestReadsAreIndependent(t *testing.T) {
 	}
 	if len(snd.sent) != 2 {
 		t.Fatalf("the condition waited for the events: %+v", snd.sent)
+	}
+}
+
+// hangingStore never answers the call named in hang; only the context ends it.
+type hangingStore struct {
+	fakeStore
+	hang string
+	// ended gets the context error of each hanging call; full, it drops the
+	// rest.
+	ended chan error
+	// deadlines is the deadline each call was last given.
+	deadlines map[string]time.Time
+}
+
+func newHangingStore(hang string) *hangingStore {
+	return &hangingStore{hang: hang, ended: make(chan error, 2), deadlines: map[string]time.Time{}}
+}
+
+func (h *hangingStore) call(ctx context.Context, name string) error {
+	h.deadlines[name], _ = ctx.Deadline()
+	if name != h.hang {
+		return nil
+	}
+	<-ctx.Done()
+	select {
+	case h.ended <- ctx.Err():
+	default:
+	}
+	return ctx.Err()
+}
+
+func (h *hangingStore) PruneMutes(ctx context.Context, now time.Time) error {
+	if err := h.call(ctx, "prune"); err != nil {
+		return err
+	}
+	return h.fakeStore.PruneMutes(ctx, now)
+}
+
+func (h *hangingStore) PendingConditions(ctx context.Context, now time.Time, repeat time.Duration) ([]notify.Condition, error) {
+	if err := h.call(ctx, "conditions"); err != nil {
+		return nil, err
+	}
+	return h.fakeStore.PendingConditions(ctx, now, repeat)
+}
+
+func (h *hangingStore) CriticalEventsSince(ctx context.Context, now, since time.Time) ([]notify.Event, error) {
+	if err := h.call(ctx, "events"); err != nil {
+		return nil, err
+	}
+	return h.fakeStore.CriticalEventsSince(ctx, now, since)
+}
+
+func (h *hangingStore) MarkNotified(ctx context.Context, items []notify.Condition, now time.Time) error {
+	if err := h.call(ctx, "mark"); err != nil {
+		return err
+	}
+	return h.fakeStore.MarkNotified(ctx, items, now)
+}
+
+func (h *hangingStore) RecordNotification(ctx context.Context, hostID int32, ts time.Time, severity string, n notify.Notification) error {
+	if err := h.call(ctx, "record"); err != nil {
+		return err
+	}
+	return h.fakeStore.RecordNotification(ctx, hostID, ts, severity, n)
+}
+
+// Whichever store call hangs, the pass ends, and the calls after it get a
+// fresh deadline: one shared by the pass would leave a sent message unmarked.
+func TestAHangingStoreCallEndsAlone(t *testing.T) {
+	// In the order a pass makes them.
+	calls := []string{"prune", "conditions", "events", "record", "mark"}
+	for i, hang := range calls {
+		for _, primed := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s primed=%t", hang, primed), func(t *testing.T) {
+				now := t0
+				st := newHangingStore("")
+				st.conds = []notify.Condition{disk(1, 1, notify.Opened)}
+				snd := &fakeSender{}
+				n := notify.New(st, snd, "", 24*time.Hour)
+				n.SetClockForTest(func() time.Time { return now })
+				if primed {
+					if err := n.Prime(context.Background()); err != nil {
+						t.Fatal(err)
+					}
+				}
+				st.hang = hang
+				n.SetStoreTimeoutForTest(time.Millisecond)
+
+				ctx, cancel := context.WithCancel(context.Background())
+				t.Cleanup(cancel)
+				ended := make(chan error, 1)
+				go func() { ended <- n.Once(ctx) }()
+				err := waittest.Recv(t, "the pass ends", ended)
+
+				// Only a failed read fails the pass; a failed write is logged.
+				isRead := hang == "conditions" || hang == "events"
+				if got := errors.Is(err, context.DeadlineExceeded); got != isRead {
+					t.Errorf("Once = %v, want deadline exceeded: %t", err, isRead)
+				}
+				if err := waittest.Recv(t, "the call timed out", st.ended); !errors.Is(err, context.DeadlineExceeded) {
+					t.Errorf("the hanging call ended with %v, want deadline exceeded", err)
+				}
+
+				if hang == "conditions" {
+					// Nothing known to be pending, so nothing sent or written.
+					return
+				}
+				if len(snd.sent) != 1 {
+					t.Errorf("sent %d messages, want 1", len(snd.sent))
+				}
+				for _, later := range calls[i+1:] {
+					if !st.deadlines[later].After(st.deadlines[hang]) {
+						t.Errorf("%s shares the deadline of the hanging %s", later, hang)
+					}
+				}
+			})
+		}
+	}
+}
+
+// A query stuck on a lock costs one pass, not the loop, and leaves a log line.
+func TestRunKeepsTickingAfterAHangingPass(t *testing.T) {
+	var logged bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	st := newHangingStore("conditions")
+	n := notify.New(st, &fakeSender{}, "", 24*time.Hour)
+	n.SetIntervalForTest(time.Millisecond)
+	n.SetStoreTimeoutForTest(time.Millisecond)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	done := make(chan struct{})
+	go func() { n.Run(ctx); close(done) }()
+
+	for _, what := range []string{"the first pass times out", "a later tick asks again"} {
+		if err := waittest.Recv(t, what, st.ended); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("%s: err = %v, want deadline exceeded", what, err)
+		}
+	}
+
+	cancel()
+	// Run has returned, so nothing writes the buffer any more.
+	waittest.Done(t, "Run returns after cancel", done)
+	if !strings.Contains(logged.String(), context.DeadlineExceeded.Error()) {
+		t.Errorf("log = %q, want the timed-out pass", logged.String())
 	}
 }
 

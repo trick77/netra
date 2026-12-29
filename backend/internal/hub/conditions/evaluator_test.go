@@ -1,9 +1,12 @@
 package conditions_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -319,4 +322,54 @@ func TestRunKeepsTickingAfterAFailedPass(t *testing.T) {
 
 	cancel()
 	waittest.Done(t, "Run returns when its context ends", done)
+}
+
+// hangingStore never answers its first query; only the context ends it.
+type hangingStore struct {
+	fakeStore
+	// ended gets the context error of each call; full, it drops the rest.
+	ended chan error
+}
+
+func (h *hangingStore) OpenConditions(ctx context.Context) ([]conditions.Open, error) {
+	<-ctx.Done()
+	select {
+	case h.ended <- ctx.Err():
+	default:
+	}
+	return nil, ctx.Err()
+}
+
+// A query stuck on a lock costs one pass, not the loop, and leaves a log line.
+func TestRunKeepsTickingAfterAHangingPass(t *testing.T) {
+	var logged bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	store := &hangingStore{ended: make(chan error, 2)}
+	e := conditions.New(store, time.Now().Add(-time.Hour))
+	e.SetIntervalForTest(time.Millisecond)
+	e.SetPassTimeoutForTest(time.Millisecond)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	done := make(chan struct{})
+	go func() {
+		e.Run(ctx)
+		close(done)
+	}()
+
+	for _, what := range []string{"the first pass times out", "a later tick asks again"} {
+		if err := waittest.Recv(t, what, store.ended); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("%s: err = %v, want deadline exceeded", what, err)
+		}
+	}
+
+	cancel()
+	// Run has returned, so nothing writes the buffer any more.
+	waittest.Done(t, "Run returns when its context ends", done)
+	if !strings.Contains(logged.String(), context.DeadlineExceeded.Error()) {
+		t.Errorf("log = %q, want the timed-out pass", logged.String())
+	}
 }

@@ -1,12 +1,15 @@
 package dbjobs
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
 	tknotify "github.com/trick77/toolkit/notify"
 )
 
@@ -155,6 +158,55 @@ func TestAFailedReadIsNotAnAllClear(t *testing.T) {
 	r.pass(Interval, 1)
 	r.store.err = nil
 	r.pass(Interval, 1, 1)
+}
+
+// hangingStore never answers; only the context ends its query.
+type hangingStore struct {
+	// ended gets the context error of each call; full, it drops the rest.
+	ended chan error
+}
+
+func (h *hangingStore) OverdueJobs(ctx context.Context, _ time.Time) ([]Job, error) {
+	<-ctx.Done()
+	select {
+	case h.ended <- ctx.Err():
+	default:
+	}
+	return nil, ctx.Err()
+}
+
+// A query stuck on a lock costs one pass, not the loop, and leaves a log line.
+func TestRunKeepsTickingAfterAHangingQuery(t *testing.T) {
+	var logged bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	store := &hangingStore{ended: make(chan error, 2)}
+	w := New(store, nil, time.Hour)
+	w.SetIntervalForTest(time.Millisecond)
+	w.SetStoreTimeoutForTest(time.Millisecond)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	done := make(chan struct{})
+	go func() {
+		w.Run(ctx)
+		close(done)
+	}()
+
+	for _, what := range []string{"the first query times out", "a later tick asks again"} {
+		if err := waittest.Recv(t, what, store.ended); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("%s: err = %v, want deadline exceeded", what, err)
+		}
+	}
+
+	cancel()
+	// Run has returned, so nothing writes the buffer any more.
+	waittest.Done(t, "Run returns when its context ends", done)
+	if !strings.Contains(logged.String(), context.DeadlineExceeded.Error()) {
+		t.Errorf("log = %q, want the timed-out pass", logged.String())
+	}
 }
 
 func TestWithoutChannelsItOnlyLogs(t *testing.T) {

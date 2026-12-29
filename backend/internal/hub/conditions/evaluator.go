@@ -15,6 +15,14 @@ import (
 // ingest. A faster tick would re-read the same rows and decide the same thing.
 const Interval = 60 * time.Second
 
+// passTimeout ends a pass whose query never returns, on a lock say, which
+// would otherwise block the loop for good without a log line.
+//
+// A hang guard, not a performance limit: the moving-average fold can
+// legitimately run for minutes, and a tight bound would cut off every pass and
+// evaluate nothing at all.
+const passTimeout = 5 * time.Minute
+
 // Store is what the evaluator needs from the database.
 //
 // An interface so the loop -- warm-up, ticking, error handling -- is testable
@@ -74,15 +82,19 @@ type Evaluator struct {
 	// same escape hatch the agent's client keeps for its own ticker. Nothing
 	// mutates it after construction.
 	interval time.Duration
+	// passTimeout is always the constant in production, a field for the same
+	// reason as interval.
+	passTimeout time.Duration
 }
 
 // New builds an Evaluator that began running at startedAt.
 func New(store Store, startedAt time.Time) *Evaluator {
 	return &Evaluator{
-		store:     store,
-		now:       time.Now,
-		startedAt: startedAt,
-		interval:  Interval,
+		store:       store,
+		now:         time.Now,
+		startedAt:   startedAt,
+		interval:    Interval,
+		passTimeout: passTimeout,
 	}
 }
 
@@ -91,6 +103,9 @@ func (e *Evaluator) SetClockForTest(now func() time.Time) { e.now = now }
 
 // SetIntervalForTest drives the loop faster than a minute.
 func (e *Evaluator) SetIntervalForTest(d time.Duration) { e.interval = d }
+
+// SetPassTimeoutForTest ends a hanging pass sooner than five minutes.
+func (e *Evaluator) SetPassTimeoutForTest(d time.Duration) { e.passTimeout = d }
 
 // WarmUp is how long after start-up the evaluator declines to judge silence.
 //
@@ -131,7 +146,10 @@ func (e *Evaluator) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if err := e.Once(ctx); err != nil {
+			passCtx, cancel := context.WithTimeout(ctx, e.passTimeout)
+			err := e.Once(passCtx)
+			cancel()
+			if err != nil {
 				// Logged and continued: a pass that failed is one missed
 				// evaluation, and the next is a minute away. Stopping the loop
 				// would mean a transient database error silently ends
