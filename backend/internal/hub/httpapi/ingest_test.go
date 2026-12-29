@@ -163,6 +163,57 @@ func TestIntegrationIngestAsksAgainOnceTheStoredHashIsCleared(t *testing.T) {
 	}
 }
 
+// An agent upgraded before its hub sent memory_installed to a hub that dropped
+// it and stored the hash. The migration that adds the column has to clear that
+// hash, or the size never arrives.
+func TestIntegrationIngestAsksForTheInstalledMemoryAfterTheMigration(t *testing.T) {
+	ctx := context.Background()
+	srv, token, s := newFixture(t)
+	hash := []byte{9, 9, 9, 9, 9, 9, 9, 9}
+
+	// What the old hub kept of the block: everything but the new field.
+	post(t, srv, token, &netrav1.IngestRequest{
+		Seq:          1,
+		MetadataHash: hash,
+		Metadata:     &netrav1.Metadata{Hostname: "h1", MemoryTotal: 33_260_000_000},
+	})
+	var out netrav1.IngestResponse
+	decodeBody(t, post(t, srv, token,
+		&netrav1.IngestRequest{Seq: 2, MetadataHash: hash}), &out)
+	if out.RequestMetadata {
+		t.Fatal("RequestMetadata = true, want false while the hash matches")
+	}
+
+	if _, err := s.Pool().Exec(ctx,
+		`DELETE FROM schema_migrations WHERE name = '0035_host_memory_installed.sql'`); err != nil {
+		t.Fatalf("forget the migration: %v", err)
+	}
+	if err := s.Migrate(ctx); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+
+	decodeBody(t, post(t, srv, token,
+		&netrav1.IngestRequest{Seq: 3, MetadataHash: hash}), &out)
+	if !out.RequestMetadata {
+		t.Fatal("RequestMetadata = false, want true after the migration")
+	}
+
+	post(t, srv, token, &netrav1.IngestRequest{
+		Seq:          4,
+		MetadataHash: hash,
+		Metadata: &netrav1.Metadata{
+			Hostname: "h1", MemoryTotal: 33_260_000_000, MemoryInstalled: proto.Uint64(32 << 30),
+		},
+	})
+	var installed *int64
+	if err := s.Pool().QueryRow(ctx, `SELECT memory_installed FROM hosts`).Scan(&installed); err != nil {
+		t.Fatalf("query: %v", err)
+	}
+	if installed == nil || *installed != 32<<30 {
+		t.Errorf("memory_installed = %v, want %d", installed, int64(32<<30))
+	}
+}
+
 func TestIntegrationIngestRejectsMalformedBody(t *testing.T) {
 	srv, token, s := newFixture(t)
 
