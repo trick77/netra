@@ -66,12 +66,6 @@ describe("the host-traffic spec", () => {
     expect(specForSlug("host-traffic")?.title).toBe("Traffic");
   });
 
-  it("writes the lead chart's readings as rates, the unit named once", () => {
-    const spec = specForSlug("host-traffic-total")!;
-    expect(spec.fmt?.(1_200_000)).toBe("1.2 MB/s");
-    expect(spec.unit).toBeUndefined();
-  });
-
   it("draws one in/out pair per interface, in that order", () => {
     // Given a two-interface response
     const res = net();

@@ -32,7 +32,13 @@ import { Badge, type Severity } from "../../../ui/Badge";
 import { fractionAt } from "../../../ui/charts/cursor";
 import type { ChartMarker } from "../../../ui/charts/Chart";
 import type { Range } from "../../../lib/range";
-import { ABSENT, bytes, percent, relative } from "../../../lib/format";
+import {
+  ABSENT,
+  bytes,
+  byterate,
+  percent,
+  relative,
+} from "../../../lib/format";
 import { griddedValues, latestValue } from "../../../lib/metrics";
 import { fsUsePercent } from "../../../lib/bands";
 import { currentFilesystems } from "../../../lib/host";
@@ -492,7 +498,7 @@ export function DriveRows({
                           {cell(
                             `${io.spec.title}: ${device}`,
                             pair,
-                            `${bytes(latestValue(pair[0]?.values ?? []))}/s · ${bytes(latestValue(pair[1]?.values ?? []))}/s`,
+                            `${byterate(latestValue(pair[0]?.values ?? []))} · ${byterate(latestValue(pair[1]?.values ?? []))}`,
                             <Chart
                               series={pair}
                               width={width}
@@ -509,7 +515,6 @@ export function DriveRows({
                               mirrorPeak: ioPeak,
                               max: Math.max(ioPeak.up, ioPeak.down),
                               fmt: io.spec.fmt,
-                              unit: io.spec.unit,
                             },
                           )}
                         </div>

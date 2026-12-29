@@ -3,6 +3,32 @@ import type { MetricsResponse } from "../../lib/api";
 import { ALL_SPECS, bandsFor, sourcesFor } from "./chartSpecs";
 import { trendColor } from "../../ui/Meter";
 
+// Every view writes the unit after what fmt prints: "1.2 MB B/s".
+describe("a spec's readings", () => {
+  // Below one, a plain figure and one large enough to be scaled
+  const samples = [0, 0.05, 12, 1_234_567];
+
+  it("have a unit only where the formatter prints a bare number", () => {
+    const withUnit = ALL_SPECS.filter((spec) => spec.unit !== undefined);
+    expect(withUnit.length).toBeGreaterThan(10);
+    for (const spec of withUnit)
+      for (const n of samples)
+        expect(spec.fmt?.(n) ?? String(n), spec.slug).toMatch(/^[\d.]+$/);
+  });
+
+  it("write a byte rate as one", () => {
+    for (const slug of [
+      "host-traffic",
+      "host-traffic-total",
+      "disk-throughput",
+    ])
+      expect(
+        ALL_SPECS.find((spec) => spec.slug === slug)?.fmt?.(1_200_000),
+        slug,
+      ).toBe("1.2 MB/s");
+  });
+});
+
 /**
  * An editorial guard, not a rendering one.
  *
