@@ -385,15 +385,21 @@ describe("HostPage", () => {
     render(<HostPage hostId={7} tab="overview" onTabChange={() => {}} />);
 
     const header = await screen.findByRole("banner", { name: "Host summary" });
-    // The .meta lines are the uptime and "last seen", each with its own label.
-    const meta = [...header.querySelectorAll(".meta")];
-    expect(meta.map((m) => m.textContent)).toEqual([
-      expect.stringMatching(/^up /),
-      expect.stringMatching(/^last seen/),
-    ]);
-    expect(meta[1].textContent).not.toContain(ABSENT);
+    const meta = header.querySelector(".meta")!;
+    expect(meta.textContent).toMatch(/^up [^·]+ · last seen [^·]+$/);
+    expect(meta.textContent).not.toContain(ABSENT);
     // The rest of the header is untouched.
     expect(within(header).getByText("online")).toBeInTheDocument();
+  });
+
+  it("draws no dot before last seen when there is no uptime", async () => {
+    vi.mocked(api.getHost).mockResolvedValue({ ...host, uptime_s: null });
+    render(<HostPage hostId={7} tab="overview" onTabChange={() => {}} />);
+
+    const header = await screen.findByRole("banner", { name: "Host summary" });
+    expect(header.querySelector(".meta")!.textContent).toMatch(
+      /^last seen [^·]+$/,
+    );
   });
 
   // A host up for a day is the overwhelmingly common case, and a badge on
