@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import type { HostDetail, MetricsResponse } from "../../lib/api";
 import type { Range } from "../../lib/range";
 import { ABSENT } from "../../lib/format";
+import { LOADING } from "./tabs/resolveSpec";
 
 // The only file in this feature that talks to the network, so the only one
 // that mocks it: the four tab components take plain props and are tested
@@ -20,6 +21,7 @@ vi.mock("../../lib/api", () => ({
   getEvents: vi.fn(),
   getConditions: vi.fn(),
   getDrives: vi.fn(),
+  getInterfaces: vi.fn(),
   getArrays: vi.fn(),
   getArraySyncs: vi.fn(),
   getMutes: vi.fn(),
@@ -95,6 +97,9 @@ beforeEach(() => {
   vi.mocked(api.getUnits).mockResolvedValue([]);
   vi.mocked(api.getEvents).mockResolvedValue([]);
   vi.mocked(api.getDrives).mockResolvedValue([]);
+  vi.mocked(api.getInterfaces).mockResolvedValue([]);
+  vi.mocked(api.getArrays).mockResolvedValue([]);
+  vi.mocked(api.getArraySyncs).mockResolvedValue([]);
   vi.mocked(api.getConditions).mockResolvedValue({ conditions: [], kinds: [] });
 });
 
@@ -246,11 +251,7 @@ describe("HostPage", () => {
     );
     await screen.findByRole("heading", { name: "kessel" });
 
-    await waitFor(() =>
-      expect(
-        screen.queryByText("No data has been read for this family yet."),
-      ).toBeNull(),
-    );
+    await waitFor(() => expect(screen.queryByText(LOADING)).toBeNull());
   });
 
   it("renders every tab as a link to its own URL", async () => {
@@ -565,7 +566,6 @@ describe("HostPage", () => {
       );
       await waitFor(() => expect(api.getMetrics).toHaveBeenCalled());
       await screen.findAllByText(answered);
-      const unread = /No data has been read for this family yet/;
       const fetched = vi.mocked(api.getMetrics).mock.calls.length;
 
       await act(async () => {
@@ -575,7 +575,7 @@ describe("HostPage", () => {
       // No series asked for on this tick, and every panel still has the
       // family it read the first time.
       expect(vi.mocked(api.getMetrics).mock.calls.length).toBe(fetched);
-      expect(screen.queryAllByText(unread)).toHaveLength(0);
+      expect(screen.queryAllByText(LOADING)).toHaveLength(0);
     });
 
     // The bucket argument is about SERIES. What rides along in the same poll
@@ -613,11 +613,12 @@ describe("HostPage", () => {
 
     render(<HostPage hostId={7} tab="overview" onTabChange={() => {}} />);
     expect(
-      await screen.findByText(/could not be loaded: network down/),
+      await screen.findByText("This page could not be loaded"),
     ).toBeInTheDocument();
+    expect(screen.getByText("network down")).toBeInTheDocument();
     const unitsBefore = vi.mocked(api.getUnits).mock.calls.length;
 
-    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
 
     expect(
       await screen.findByRole("heading", { name: "kessel" }),
@@ -690,5 +691,162 @@ describe("HostPage", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  // The badge is judged against the clock, and nothing can refresh the record
+  // it judges: after three minutes a hub outage read as a host outage.
+  it("does not call the host offline while its own poll fails", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      vi.mocked(api.getHost)
+        .mockResolvedValueOnce({
+          ...host,
+          last_seen: new Date().toISOString(),
+        })
+        .mockRejectedValue(new Error("network down"));
+
+      render(<HostPage hostId={7} tab="overview" onTabChange={() => {}} />);
+      const header = await screen.findByRole("banner", {
+        name: "Host summary",
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(10 * 60_000);
+      });
+
+      expect(await screen.findByText(/stopped refreshing/)).toBeInTheDocument();
+      expect(within(header).getByText("online")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("HostPage, when one family fails", () => {
+  const event = {
+    id: "e:1",
+    host_id: 7,
+    hostname: "kessel",
+    ts: "2026-08-10T00:00:00Z",
+    type: "package",
+    subject: "openssl",
+    detail: {},
+    severity: "info" as const,
+  };
+  const pkg = (name: string) =>
+    ({ id: 1, name, version: "1" }) as unknown as api.Pkg;
+
+  function page(tab: "system" | "packages" | "events", range: Range = "1h") {
+    return (
+      <HostPage
+        hostId={7}
+        tab={tab}
+        onTabChange={() => {}}
+        range={range}
+        onRangeChange={() => {}}
+      />
+    );
+  }
+
+  /** The host family's request, and every other one answering. */
+  function failHostMetrics() {
+    vi.mocked(api.getMetrics).mockImplementation((_id, params) =>
+      params.family === "host"
+        ? Promise.reject(new Error("boom"))
+        : Promise.resolve(metrics(params.family)),
+    );
+  }
+
+  const cpu = () => screen.queryByRole("region", { name: "CPU chart" });
+
+  beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }));
+  afterEach(() => vi.useRealTimers());
+
+  it("keeps the drawn panel and says it stopped refreshing", async () => {
+    render(page("system"));
+    await screen.findAllByText(/not stored at the raw resolution/);
+    expect(cpu()).toBeInTheDocument();
+
+    failHostMetrics();
+    await act(async () => {
+      vi.advanceTimersByTime(60_000);
+    });
+
+    expect(
+      await screen.findByText(/stopped refreshing: no answer for host metrics/),
+    ).toBeInTheDocument();
+    expect(cpu()).toBeInTheDocument();
+    expect(screen.queryByText(LOADING)).toBeNull();
+  });
+
+  it("keeps a drawn inventory, and drops the note once it answers", async () => {
+    vi.mocked(api.getPackages).mockResolvedValue([pkg("openssl")]);
+    render(page("packages"));
+    await screen.findByText("openssl");
+
+    vi.mocked(api.getPackages).mockRejectedValue(new Error("boom"));
+    await act(async () => {
+      vi.advanceTimersByTime(60_000);
+    });
+    expect(
+      await screen.findByText(/stopped refreshing: no answer for packages/),
+    ).toBeInTheDocument();
+    expect(screen.getByText("openssl")).toBeInTheDocument();
+
+    vi.mocked(api.getPackages).mockResolvedValue([pkg("curl")]);
+    await act(async () => {
+      vi.advanceTimersByTime(60_000);
+    });
+    expect(await screen.findByText("curl")).toBeInTheDocument();
+    expect(screen.queryByText(/stopped refreshing/)).toBeNull();
+  });
+
+  // "Not collected" and "reported no packages" are claims about the host,
+  // and nobody has answered for it.
+  it("never reads a failed first load as not collected", async () => {
+    failHostMetrics();
+    const { unmount } = render(page("system"));
+    await screen.findByText(/no answer for host metrics/);
+    expect(screen.getAllByText(LOADING).length).toBeGreaterThan(0);
+    expect(
+      screen.queryByText(/No data has been read for this family yet/),
+    ).toBeNull();
+    unmount();
+
+    vi.mocked(api.getPackages).mockRejectedValue(new Error("boom"));
+    render(page("packages"));
+    expect(
+      await screen.findByText("Packages could not be read."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Nothing collected yet")).toBeNull();
+  });
+
+  // At 24h the series skip four ticks in five. A failed one must not sit out
+  // that wait, with the note gone from the first tick that skipped it.
+  it("asks for a failed series again on the next tick", async () => {
+    failHostMetrics();
+    render(page("system", "24h"));
+    await screen.findByText(/no answer for host metrics/);
+
+    vi.mocked(api.getMetrics).mockImplementation((_id, params) =>
+      Promise.resolve(metrics(params.family)),
+    );
+    await act(async () => {
+      vi.advanceTimersByTime(60_000);
+    });
+
+    await waitFor(() => expect(screen.queryByText(LOADING)).toBeNull());
+    expect(screen.queryByText(/stopped refreshing/)).toBeNull();
+  });
+
+  it("keeps the previous range drawn when the new one fails", async () => {
+    vi.mocked(api.getEvents).mockResolvedValue([event]);
+    const { rerender } = render(page("events", "7d"));
+    await screen.findByRole("row", { name: /openssl/ });
+
+    vi.mocked(api.getEvents).mockRejectedValue(new Error("boom"));
+    rerender(page("events", "30d"));
+
+    expect(await screen.findByText(/no answer for events/)).toBeInTheDocument();
+    expect(screen.getByRole("row", { name: /openssl/ })).toBeInTheDocument();
   });
 });

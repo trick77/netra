@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import App from "./App";
 import * as api from "./lib/api";
@@ -670,5 +670,174 @@ describe("the old chart-page URL", () => {
     // Tabs.tsx.
     const network = await screen.findByRole("link", { name: "Network" });
     expect(network).toHaveAttribute("aria-current", "page");
+  });
+});
+
+// usePoll keeps the last data and hands over the error; a page that dropped
+// the error said "No hosts yet" over a hub nobody could reach, and called
+// every host offline three minutes into an outage.
+describe("a failed poll", () => {
+  const down = new ApiError(502, "bad gateway");
+  const container = (key: string): api.Container =>
+    ({
+      id: 1,
+      container_key: key,
+      name: key,
+      image: `img-${key}`,
+      labels: null,
+      agent_id: 1,
+      last_seen: new Date().toISOString(),
+    }) as unknown as api.Container;
+  const series = (key: string) =>
+    ({
+      family: "container",
+      tier: "raw",
+      step_s: 60,
+      window: { from: "2026-08-10T00:00:00Z", to: "2026-08-10T00:01:00Z" },
+      requested_window: {
+        from: "2026-08-10T00:00:00Z",
+        to: "2026-08-10T00:01:00Z",
+      },
+      warnings: [],
+      key_columns: ["container_key"],
+      columns: ["cpu_pct"],
+      series: [
+        { key: { container_key: key }, points: [[1_786_320_000_000, 4]] },
+      ],
+      truncated: false,
+    }) as unknown as api.MetricsResponse;
+
+  const SCREENS = [
+    ["/", "web-01", "No hosts yet"],
+    ["/containers", "web", "Nothing matches"],
+    ["/events", "nginx", "No events"],
+    ["/containers/3/web", "img-web", "No such container"],
+  ] as const;
+
+  /** Fails, or answers, the request each of the four screens stands on. */
+  function hub(up: boolean) {
+    const seen = new Date().toISOString();
+    if (up) {
+      vi.mocked(api.getHosts).mockResolvedValue([{ ...host, last_seen: seen }]);
+      vi.mocked(api.getHost).mockResolvedValue({
+        ...host,
+        last_seen: seen,
+      } as unknown as api.HostDetail);
+    } else {
+      vi.mocked(api.getHosts).mockRejectedValue(down);
+      vi.mocked(api.getHost).mockRejectedValue(down);
+    }
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.mocked(api.getFleetContainers).mockResolvedValue(
+      new Map([[3, [container("web")]]]),
+    );
+    vi.mocked(api.getContainers).mockResolvedValue([container("web")]);
+    vi.mocked(api.getMetrics).mockResolvedValue(series("web"));
+    vi.mocked(api.getEvents).mockResolvedValue([
+      {
+        id: "e:1",
+        host_id: 3,
+        hostname: "web-01",
+        ts: new Date().toISOString(),
+        type: "package",
+        subject: "nginx",
+        detail: { action: "install" },
+        severity: "critical",
+      },
+    ]);
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it.each(SCREENS)(
+    "shows an error with a retry on the first load of %s",
+    async (path, content, empty) => {
+      hub(false);
+      goTo(path);
+      render(<App />);
+
+      expect(await screen.findByText("bad gateway")).toBeInTheDocument();
+      expect(screen.queryByText(empty)).toBeNull();
+
+      hub(true);
+      await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+      expect(
+        (await screen.findAllByText(new RegExp(content))).length,
+      ).toBeGreaterThan(0);
+      expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    },
+  );
+
+  it.each(SCREENS)(
+    "keeps the data of %s, and its clock, on a later failure",
+    async (path, content) => {
+      hub(true);
+      goTo(path);
+      render(<App />);
+      await screen.findAllByText(new RegExp(content));
+      expect(screen.queryByText(/stopped refreshing/)).toBeNull();
+
+      hub(false);
+      // Well past the three minutes that make a host offline.
+      await act(async () => {
+        vi.advanceTimersByTime(10 * 60_000);
+      });
+
+      expect(
+        await screen.findByText(
+          "These readings have stopped refreshing: bad gateway",
+        ),
+      ).toHaveAttribute("role", "alert");
+      expect(screen.getAllByText(new RegExp(content)).length).toBeGreaterThan(
+        0,
+      );
+      // The fleet row says it with a mark, the other pages with a word; the
+      // events page offers "silent" as a filter.
+      const dead = /offline|last reported|silent/i;
+      expect(screen.queryByText(dead, { ignore: "option" })).toBeNull();
+      expect(screen.queryByRole("img", { name: dead })).toBeNull();
+    },
+  );
+
+  // An expired session is the redirect's to answer.
+  it("draws no error for a 401", async () => {
+    vi.mocked(api.getHosts).mockRejectedValue(
+      new ApiError(401, "unauthorized"),
+    );
+    render(<App />);
+
+    await waitFor(() => expect(window.location.pathname).toBe("/login"));
+    expect(screen.queryByText("unauthorized")).toBeNull();
+  });
+
+  it("never shows one container's page under another", async () => {
+    hub(true);
+    vi.mocked(api.getContainers).mockResolvedValue([
+      container("web"),
+      container("db"),
+    ]);
+    goTo("/containers/3/web");
+    render(<App />);
+    await screen.findAllByText(/img-web/);
+
+    // The listing carries both, so only the held metrics could be wrong: the
+    // second container's page must wait for its own.
+    let land: (res: api.MetricsResponse) => void = () => {};
+    vi.mocked(api.getMetrics).mockReturnValue(
+      new Promise((resolve) => {
+        land = resolve;
+      }),
+    );
+    await act(async () => {
+      window.history.pushState(null, "", "/containers/3/db");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(screen.getByText("Loading…")).toBeInTheDocument();
+    expect(screen.queryByText(/img-/)).toBeNull();
+
+    await act(async () => land(series("db")));
+    expect((await screen.findAllByText(/img-db/)).length).toBeGreaterThan(0);
   });
 });
