@@ -12,6 +12,8 @@
 // to look identical, which is exactly the comparison this component exists
 // to make possible.
 import { Chart, type ChartMarker, type ChartProps } from "./Chart";
+import { Legend } from "./Legend";
+import type { Format } from "./reading";
 import type { Tick, TimeTick } from "./ticks";
 
 export interface OverlaySeries {
@@ -107,6 +109,8 @@ export interface OverlayProps {
    * series to 35%, so the whole stack went pale to hide a list.
    */
   legend?: boolean;
+  /** Formats the legend's readings. */
+  fmt?: Format;
   /** A value to mark with a dashed rule -- for memory, the host's total RAM.
    * Without it a stack scaled to a ceiling cannot answer "is this host
    * nearly full", because nothing says what the top of the box means.
@@ -155,6 +159,15 @@ export interface OverlayProps {
   pressable?: boolean;
 }
 
+/** Whether an overlay with these props names its series underneath. */
+export function hasLegend({
+  legend = true,
+  series,
+  highlight,
+}: Pick<OverlayProps, "legend" | "series" | "highlight">): boolean {
+  return legend && series.length >= 2 && highlight === undefined;
+}
+
 export function Overlay({
   series,
   max,
@@ -166,7 +179,8 @@ export function Overlay({
   label = "overlaid metrics chart",
   filled = false,
   stacked = false,
-  legend = true,
+  legend,
+  fmt,
   reference,
   mirrored = false,
   y,
@@ -225,15 +239,8 @@ export function Overlay({
           de-emphasised, only the outlier labelled". `highlight` is exactly
           the caller saying one series carries the identity, so it also says
           the legend has no work to do. */}
-      {legend && series.length >= 2 && highlight === undefined && (
-        <div className="legend">
-          {series.map((s) => (
-            <span key={s.name}>
-              <i style={{ background: s.color }} />
-              {s.name}
-            </span>
-          ))}
-        </div>
+      {hasLegend({ legend, series, highlight }) && (
+        <Legend series={series} index={cursor ?? null} fmt={fmt} />
       )}
     </>
   );

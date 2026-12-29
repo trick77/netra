@@ -96,6 +96,12 @@ function svgOf(title: string) {
     .find((el) => el.tagName.toLowerCase() === "svg")!;
 }
 
+function legendOf(title: string) {
+  return screen
+    .getByRole("region", { name: `${title} chart` })
+    .querySelector<HTMLElement>(".legend")!;
+}
+
 function headerOf(title: string) {
   return screen
     .getByRole("region", { name: `${title} chart` })
@@ -112,23 +118,59 @@ describe("a section's shared cursor", () => {
 
     // Then both charts draw a crosshair at that moment
     expect(container.querySelectorAll("[data-cursor]")).toHaveLength(2);
-    // and both headers its readings
+    // and both read it out, the one with a legend there
     expect(headerOf("CPU")).toHaveTextContent("busy 30%");
-    expect(headerOf("Disk")).toHaveTextContent("write 3");
+    expect(legendOf("Disk")).toHaveTextContent("write 3");
     // but only the hovered panel announces them
     expect(screen.getAllByRole("status")).toHaveLength(1);
     expect(headerOf("CPU")).toContainElement(screen.getByRole("status"));
   });
 
-  it("reads out every series, its peak and the stack's total", () => {
-    rect.mockReturnValue(box(520));
+  it("reads every series and its peak out in the legend, the total above", () => {
     panels();
-    fireEvent.pointerMove(svgOf("Disk"), { clientX: 284, clientY: 50 });
+    // Idle, the latest: what the header's current value is taken from
+    expect(legendOf("Disk")).toHaveTextContent("read 5 peak 9write 1");
 
-    const header = headerOf("Disk");
-    expect(header).toHaveTextContent("read 3 peak 9");
-    expect(header).toHaveTextContent("write 3");
-    expect(header).toHaveTextContent("total 6");
+    fireEvent.pointerMove(svgOf("Disk"), { clientX: 154, clientY: 50 });
+    expect(legendOf("Disk")).toHaveTextContent("read 3 peak 9write 3");
+    expect(headerOf("Disk")).toHaveTextContent(/^Disk\d\d:\d\dtotal 6$/);
+    // The header announces the moment; the legend is no live region
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+    expect(headerOf("Disk")).toContainElement(screen.getByRole("status"));
+
+    fireEvent.pointerLeave(svgOf("Disk"));
+    expect(legendOf("Disk")).toHaveTextContent("read 5 peak 9write 1");
+  });
+
+  it("leaves the header of a legend panel that is no stack the time", () => {
+    render(
+      <ChartPanel
+        title="Latency"
+        series={[
+          line("handshake", "var(--s1)", [1, 2, 3, 4, 5]),
+          line("round trip", "var(--s2)", [6, 7, 8, 9, 10]),
+        ]}
+        window={window1h}
+      />,
+    );
+    fireEvent.pointerMove(svgOf("Latency"), { clientX: 154, clientY: 50 });
+    expect(headerOf("Latency")).toHaveTextContent(/^Latency\d\d:\d\d$/);
+    expect(legendOf("Latency")).toHaveTextContent("handshake 3round trip 8");
+  });
+
+  it("names what fits in the header where many series go without a legend", () => {
+    render(
+      <ChartPanel
+        title="Cores"
+        series={Array.from({ length: 9 }, (_, i) =>
+          line(`core ${i}`, "var(--s1)", [1, 2, 3, 4, 5]),
+        )}
+        legend={false}
+        window={window1h}
+      />,
+    );
+    fireEvent.pointerMove(svgOf("Cores"), { clientX: 154, clientY: 50 });
+    expect(headerOf("Cores")).toHaveTextContent(/core 0 3.*\d more$/);
   });
 
   it("puts the readings where the current value stood, and back", () => {

@@ -249,8 +249,9 @@ describe("ContainerPage", () => {
     renderPage();
 
     const legends = [...document.querySelectorAll(".legend")];
-    expect(legends.map((l) => l.textContent)).toContain("inout");
-    expect(legends.map((l) => l.textContent)).toContain("readwrite");
+    const named = legends.map((l) => l.textContent);
+    expect(named).toContainEqual(expect.stringMatching(/^in .*out /));
+    expect(named).toContainEqual(expect.stringMatching(/^read .*write /));
   });
 
   it("draws no panel as a button", () => {

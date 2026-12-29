@@ -28,7 +28,7 @@ import { extent, mirrorPeaks } from "./geometry";
 import { mirroredTicks, niceTicks, timeTicks } from "./ticks";
 import { labelWidth, widestLabel } from "./plot";
 import type { OverlaySeries } from "./Overlay";
-import { Overlay } from "./Overlay";
+import { hasLegend, Overlay } from "./Overlay";
 import { peak } from "./scale";
 import { useMeasuredWidth } from "./useMeasuredWidth";
 import { InfoTip } from "../InfoTip";
@@ -518,6 +518,7 @@ export function ChartPanel({
             span={span}
             fmt={fmt}
             total={stacked === true && mirrored !== true}
+            legend={hasLegend({ legend, series, highlight })}
             room={headerRoom}
             live={hovered}
           />
@@ -561,6 +562,7 @@ export function ChartPanel({
           highlight={highlight}
           stacked={stacked}
           legend={legend}
+          fmt={fmt}
           reference={reference}
           mirrored={mirrored}
           label={`${title} over time`}
