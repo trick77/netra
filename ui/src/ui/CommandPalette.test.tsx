@@ -20,6 +20,7 @@ function host(id: number, hostname: string): api.Host {
     cpu_total: null,
     mem_used: null,
     mem_total: null,
+    memory_installed: null,
     uptime_s: null,
     net_rx_bytes: null,
     net_tx_bytes: null,

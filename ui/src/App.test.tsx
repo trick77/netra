@@ -31,6 +31,7 @@ const host: api.Host = {
   cpu_total: 4,
   mem_used: 1,
   mem_total: 8,
+  memory_installed: null,
   uptime_s: 900,
   net_rx_bytes: null,
   net_tx_bytes: null,

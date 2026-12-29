@@ -206,6 +206,26 @@ export function isLagging(
 }
 
 /**
+ * The size to STATE for a host's memory: what is installed, which is what the
+ * machine was sold with, rather than the usable total the kernel reports. A
+ * 32 GB machine is not a 31 GB one.
+ *
+ * For printing only. A percentage divides by the usable total: the reserved
+ * part can never be used, so against the installed size a full host would
+ * stop short of 100%.
+ *
+ * The usable total when the installed size is unknown, or below it and so
+ * plainly wrong.
+ */
+export function statedMemory(
+  installed: number | null | undefined,
+  usable: number | null,
+): number | null {
+  if (installed == null) return usable;
+  return usable !== null && installed < usable ? usable : installed;
+}
+
+/**
  * The operating system, as a name rather than as an identifier.
  *
  * os_name is meant to carry the distribution -- every fixture in the repo

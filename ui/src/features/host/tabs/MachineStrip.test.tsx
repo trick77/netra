@@ -14,6 +14,7 @@ const host: HostDetail = {
   cpu_total: 12,
   mem_used: 4_000_000_000,
   mem_total: 8_000_000_000,
+  memory_installed: null,
   uptime_s: 86_400,
   net_rx_bytes: 1.5e6,
   net_tx_bytes: 4e5,
@@ -66,9 +67,18 @@ describe("MachineStrip", () => {
     expect(facts({ os_name: "darwin" })).toContain("System: macOS");
   });
 
-  // ~32 GiB of MemTotal. Decimally this reads "33.3 GB", which is above the
-  // capacity the machine actually has.
-  it("states installed memory in the binary units it was sold in", () => {
+  it("states the installed memory, not what the kernel leaves of it", () => {
+    expect(
+      facts({
+        memory_total: 33_260_000_000,
+        memory_installed: 32 * 1024 ** 3,
+      }),
+    ).toContain("Memory: 32 GiB");
+  });
+
+  // Decimally this reads "33.3 GB", which is above the capacity the machine
+  // actually has.
+  it("states the usable memory of a host that does not report the installed", () => {
     expect(facts({ memory_total: 33_260_000_000 })).toContain("Memory: 31 GiB");
   });
 

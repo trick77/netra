@@ -12,6 +12,7 @@ const host: HostDetail = {
   cpu_total: 12,
   mem_used: 4_000_000_000,
   mem_total: 8_000_000_000,
+  memory_installed: null,
   uptime_s: 86_400,
   net_rx_bytes: 1.5e6,
   net_tx_bytes: 4e5,

@@ -17,6 +17,7 @@ function makeRow(overrides: Partial<HostRow> = {}): HostRow {
     cpu_total: 42,
     mem_used: 4_000_000_000,
     mem_total: 16_000_000_000,
+    memory_installed: null,
     uptime_s: 864_000,
     threads: null,
     reporting: [10, 12, 11],

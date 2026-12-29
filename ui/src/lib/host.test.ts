@@ -6,6 +6,7 @@ import {
   hostStatus,
   isLagging,
   isReporting,
+  statedMemory,
 } from "./host";
 import type { Filesystem } from "./api";
 
@@ -14,6 +15,31 @@ afterEach(resetClockForTest);
 const now = new Date("2026-08-11T12:00:00Z");
 const ago = (seconds: number) =>
   new Date(now.getTime() - seconds * 1000).toISOString();
+
+describe("statedMemory", () => {
+  const usable = 33_260_000_000;
+  const installed = 32 * 1024 ** 3;
+
+  it("states what is installed", () => {
+    expect(statedMemory(installed, usable)).toBe(installed);
+    expect(statedMemory(usable, usable)).toBe(usable);
+  });
+
+  it("states the usable total for an agent that does not know", () => {
+    expect(statedMemory(null, usable)).toBe(usable);
+    expect(statedMemory(undefined, usable)).toBe(usable);
+  });
+
+  // Less installed than usable cannot be: a wrong figure, not a small one.
+  it("does not believe an installed size below the usable total", () => {
+    expect(statedMemory(16 * 1024 ** 3, usable)).toBe(usable);
+  });
+
+  it("states nothing when neither is known", () => {
+    expect(statedMemory(null, null)).toBeNull();
+    expect(statedMemory(installed, null)).toBe(installed);
+  });
+});
 
 describe("hostStatus", () => {
   it("is online inside three scrape intervals", () => {

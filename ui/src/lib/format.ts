@@ -112,14 +112,14 @@ export function bytes(n: number | null): string {
 }
 
 /**
- * Installed memory, in bytes. Binary: 1 KiB = 1024 B.
+ * A host's memory, in bytes. Binary: 1 KiB = 1024 B.
  *
- * Only for RAM, and only because RAM is bought in binary units. /proc/meminfo
- * reports MemTotal in KiB, the agent multiplies it up to real bytes, and the
- * operator compares the result against the "32 GB" on the invoice -- which is
- * 32 GiB. Rendered decimally the same byte count reads 33.3 GB: not wrong,
- * but ~7% above every figure it will be checked against, and above the
- * machine's own capacity besides.
+ * Only for RAM, and only because RAM is bought in binary units: the operator
+ * compares the figure against the "32 GB" on the invoice, which is 32 GiB.
+ * Rendered decimally even the usable part of it reads 33.3 GB: not wrong, but
+ * above every figure it will be checked against, and above the machine's own
+ * capacity besides. Which count to state, installed or usable, is
+ * statedMemory()'s call in lib/host.ts.
  *
  * Disks and links keep bytes(): those really are sold decimally, and this
  * would disagree with their spec sheets in the opposite direction.

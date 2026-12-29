@@ -722,6 +722,22 @@ describe("memDenominator", () => {
     });
   });
 
+  it("states the host's installed size and divides by the usable one", () => {
+    expect(
+      memDenominator(
+        makeRow({
+          mem_limit_bytes: null,
+          host_mem_total: 31 * 1024 ** 3,
+          host_mem_installed: 32 * 1024 ** 3,
+        }),
+      ),
+    ).toEqual({
+      denom: 31 * 1024 ** 3,
+      under: "of 32 GiB host",
+      isHostShare: true,
+    });
+  });
+
   // Neither ceiling known: no bar rather than a bar against an invented one.
   it("has no denominator when neither ceiling is known", () => {
     expect(
@@ -731,6 +747,18 @@ describe("memDenominator", () => {
 });
 
 describe("containerGroupReading", () => {
+  it("states the host's installed size and divides by the usable one", () => {
+    const got = containerGroupReading([
+      makeRow({
+        mem: [15.5 * 1024 ** 3],
+        host_mem_total: 31 * 1024 ** 3,
+        host_mem_installed: 32 * 1024 ** 3,
+      }),
+    ]);
+    expect(got.memPct).toBeCloseTo(50);
+    expect(got.memStated).toBe(32 * 1024 ** 3);
+  });
+
   it("sums the latest reported reading, not the latest bucket", () => {
     const got = containerGroupReading([
       // The newest bucket has not materialised for either; a container does

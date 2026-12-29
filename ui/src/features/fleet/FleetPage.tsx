@@ -318,6 +318,7 @@ export function FleetPage({
           // bar for a reason nothing on screen could explain.
           host_threads: host.threads,
           host_mem_total: host.mem_total,
+          host_mem_installed: host.memory_installed,
         })),
       );
       setFetchedContainers(rows);
