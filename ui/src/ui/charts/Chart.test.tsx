@@ -3,6 +3,7 @@ import { render } from "@testing-library/react";
 import {
   Chart,
   groupMarkers,
+  markerAt,
   type ChartMarker,
   type ChartSeries,
 } from "./Chart";
@@ -99,6 +100,21 @@ describe("groupMarkers", () => {
     const n = groupMarkers(trickle, 1000).length;
     expect(n).toBeGreaterThanOrEqual(7);
     expect(n).toBeLessThanOrEqual(9);
+  });
+
+  it("finds the nearest marker within reach, the whole of it", () => {
+    const groups = groupMarkers(
+      [m(0.1, "info"), m(0.12, "critical"), m(0.13, "info"), m(0.5, "info")],
+      1000,
+    );
+    // On the second glyph, though the first group's last event is nearer
+    // than the reach
+    expect(markerAt(groups, 0.13, 0.024)).toBe(groups[1]);
+    expect(markerAt(groups, 0.105, 0.024)).toBe(groups[0]);
+    expect(groups[0]).toMatchObject({ count: 2, last: 0.12 });
+    // A reach over several markers still answers with one
+    expect(markerAt(groups, 0.4, 0.5)).toBe(groups[2]);
+    expect(markerAt(groups, 0.3, 0.024)).toBeNull();
   });
 
   it("draws a group's size beside its glyph", () => {

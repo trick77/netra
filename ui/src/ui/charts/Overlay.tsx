@@ -155,6 +155,7 @@ export interface OverlayProps {
   markers?: readonly ChartMarker[];
   /** The pinned moment and the press that sets it, forwarded to Chart. */
   pinned?: number | null;
+  onMarkerChange?: ChartProps["onMarkerChange"];
   onPress?: ChartProps["onPress"];
   pressable?: boolean;
 }
@@ -194,6 +195,7 @@ export function Overlay({
   onCursorChange,
   markers,
   pinned,
+  onMarkerChange,
   onPress,
   pressable,
 }: OverlayProps) {
@@ -231,6 +233,7 @@ export function Overlay({
         onCursorChange={onCursorChange}
         markers={markers}
         pinned={pinned}
+        onMarkerChange={onMarkerChange}
         onPress={onPress}
         pressable={pressable}
       />

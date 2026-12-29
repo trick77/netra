@@ -85,6 +85,16 @@ export function fractionAt(at: number, window: Window | null): number | null {
   return (at - s.from) / (s.to - s.from);
 }
 
+/** The moment at a fraction of a window: fractionAt's way back. Whole ms, as
+ * events carry them, so an event's own moment comes back exactly. */
+export function momentAt(
+  fraction: number,
+  window: Window | null,
+): number | null {
+  const s = span(window);
+  return s === null ? null : Math.round(s.from + fraction * (s.to - s.from));
+}
+
 function span(window: Window | null): { from: number; to: number } | null {
   if (window === null) return null;
   const from = Date.parse(window.from);

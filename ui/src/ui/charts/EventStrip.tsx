@@ -1,24 +1,31 @@
 // The events of a lead chart in words, under its plot.
 //
 // One line that is always there, so that pointing at the chart moves nothing:
-// the event nearest the pointer, or a hint. Pinned, it opens in place into
-// the list of every event near the pinned moment, in full.
+// the worst event of the marker the pointer is at, or a hint. Pinned, it opens
+// in place into the list of every event that marker stands for, in full.
 import { EventGlyph } from "../EventGlyph";
 import { SEVERITY_RANK } from "./Chart";
 import type { TimedEvent } from "./cursor";
 import { timeLabel } from "./ticks";
 
-/** The events within `reach` ms of a moment. */
-export function eventsNear(
-  events: readonly TimedEvent[],
-  at: number,
-  reach: number,
-): TimedEvent[] {
-  return events.filter((e) => Math.abs(e.at - at) <= reach);
+/** The first and last moment a marker stands for, epoch ms. */
+export interface Extent {
+  from: number;
+  to: number;
 }
 
-/** The event closest to a moment, the more severe of two equally close. */
-export function nearestEvent(
+/** The events of a marker, from the current answer: held by its extent, a
+ * marker pointed at or pinned cannot keep events a poll has dropped. */
+export function eventsIn(
+  events: readonly TimedEvent[],
+  { from, to }: Extent,
+): TimedEvent[] {
+  return events.filter((e) => e.at >= from && e.at <= to);
+}
+
+/** The worst event, as the marker's glyph is drawn; of several equally bad
+ * the one closest to a moment. */
+export function worstEvent(
   near: readonly TimedEvent[],
   at: number,
 ): TimedEvent | null {
@@ -28,8 +35,9 @@ export function nearestEvent(
       best = e;
       continue;
     }
-    const closer = Math.abs(best.at - at) - Math.abs(e.at - at);
-    if (closer > 0 || (closer === 0 && worse(e, best) > 0)) best = e;
+    const by = worse(e, best);
+    const closer = Math.abs(e.at - at) < Math.abs(best.at - at);
+    if (by > 0 || (by === 0 && closer)) best = e;
   }
   return best;
 }
@@ -38,7 +46,8 @@ const worse = (a: TimedEvent, b: TimedEvent) =>
   SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity];
 
 export interface EventStripProps {
-  /** Where the pointer is in this panel, epoch ms, and the events near it. */
+  /** Where the pointer is in this panel, epoch ms, and the events of the
+   * marker it is at. */
   at: number | null;
   near: readonly TimedEvent[];
   /** The pinned moment and its events, which take the strip over. */
@@ -88,10 +97,10 @@ export function EventStrip({
     );
   }
 
-  const nearest = at === null ? null : nearestEvent(near, at);
+  const worst = at === null ? null : worstEvent(near, at);
   return (
     <div className="evstrip">
-      {nearest === null ? (
+      {worst === null ? (
         <div className="line">
           <span className="cut">
             {marked
@@ -101,9 +110,9 @@ export function EventStrip({
         </div>
       ) : (
         <div className="line">
-          <span>{label(nearest.at)}</span>
-          <EventGlyph severity={nearest.severity} />
-          <span className="cut text">{nearest.label}</span>
+          <span>{label(worst.at)}</span>
+          <EventGlyph severity={worst.severity} />
+          <span className="cut text">{worst.label}</span>
           {near.length > 1 && (
             <span className="count">
               {near.length - 1} more<span> at this point</span>

@@ -16,12 +16,13 @@ import {
 import {
   fractionAt,
   indexAt,
+  momentAt,
   timeAt,
   useSharedCursor,
   type TimedEvent,
 } from "./cursor";
-import type { ChartMarker } from "./Chart";
-import { EventStrip, eventsNear } from "./EventStrip";
+import type { ChartMarker, MarkerGroup } from "./Chart";
+import { EventStrip, eventsIn, type Extent } from "./EventStrip";
 import { HeaderReadings } from "./HeaderReadings";
 import { ABSENT } from "../../lib/format";
 import { extent, mirrorPeaks } from "./geometry";
@@ -154,8 +155,8 @@ export interface ChartPanelProps {
   footer?: ReactNode;
   /**
    * Events in this window, drawn as markers on the chart and put into words
-   * in a strip under it when the cursor is near one; a press pins those near
-   * it. Given to the lead charts of a tab only: on every small trend they
+   * in a strip under it when the pointer is at one; a press pins all that
+   * marker stands for. Given to the lead charts of a tab only: on every small trend they
    * would be noise, and the same event drawn twenty times says nothing more
    * than once. Given at all, empty included, the strip keeps its place.
    */
@@ -254,28 +255,42 @@ export function ChartPanel({
     }
     return out;
   }, [events, answered]);
-  // Within two buckets of the cursor: close enough to be the cause of what
-  // the cursor rests on, which is the question the strip answers.
   const span =
     answered === null ? 0 : Date.parse(answered.to) - Date.parse(answered.from);
-  const reach = buckets <= 1 ? 0 : (2 * span) / (buckets - 1);
-  const near = hovered && at !== null ? eventsNear(events, at, reach) : [];
+  /** What a marker stands for, in time: its place on the axis moves with every
+   * poll, its events do not. */
+  const extentOf = (marker: MarkerGroup | null): Extent | null => {
+    const from = marker && momentAt(marker.fraction, answered);
+    const to = marker && momentAt(marker.last, answered);
+    return from === null || to === null ? null : { from, to };
+  };
 
-  // The moment whose events a press pinned, never the events themselves: the
-  // list is read from the current answer, so a poll cannot leave an old one
-  // standing. It lapses when its moment leaves the window, when none of its
-  // events is left, and when the window changes length: another range is
-  // another chart, on which the same reach is a different set of events. A
-  // poll may move the length by a bucket.
-  const [pin, setPin] = useState<{ at: number; span: number } | null>(null);
+  // The marker the pointer is at. The chart decides which, for the strip, its
+  // count and a press alike; see markerAt.
+  const [pointed, setPointed] = useState<Extent | null>(null);
+  const onMarkerChange = (marker: MarkerGroup | null) => {
+    const next = extentOf(marker);
+    // The same one on most moves, which then render nothing.
+    setPointed((prev) =>
+      prev?.from === next?.from && prev?.to === next?.to ? prev : next,
+    );
+  };
+  const near = hovered && pointed !== null ? eventsIn(events, pointed) : [];
+
+  // The marker a press pinned, never the events themselves: the list is read
+  // from the current answer, so a poll cannot leave an old one standing. It
+  // lapses when its moment leaves the window, when none of its events is
+  // left, and when the window changes length: another range is another chart,
+  // whose markers stand for other events. A poll may move the length by a
+  // bucket.
+  const [pin, setPin] = useState<(Extent & { span: number }) | null>(null);
+  const twoBuckets = buckets <= 1 ? 0 : (2 * span) / (buckets - 1);
   const pinFraction =
-    pin === null || Math.abs(pin.span - span) > reach
+    pin === null || Math.abs(pin.span - span) > twoBuckets
       ? null
-      : fractionAt(pin.at, answered);
+      : fractionAt(pin.from, answered);
   const pinned =
-    pin === null || pinFraction === null
-      ? []
-      : eventsNear(events, pin.at, reach);
+    pin === null || pinFraction === null ? [] : eventsIn(events, pin);
   // Dropped, not just hidden, or it would come back with the old range.
   if (pin !== null && pinned.length === 0) setPin(null);
 
@@ -287,13 +302,12 @@ export function ChartPanel({
     setPin(null);
   };
   // Kept from whatever the panel stands in only when it did something here.
-  const onPress = (index: number, event: MouseEvent) => {
+  const onPress = (marker: MarkerGroup | null, event: MouseEvent) => {
     if (pin !== null) unpin();
     else {
-      const moment = timeAt(index, answered, buckets);
-      if (moment === null || eventsNear(events, moment, reach).length === 0)
-        return;
-      setPin({ at: moment, span });
+      const extent = extentOf(marker);
+      if (extent === null) return;
+      setPin({ ...extent, span });
     }
     event.stopPropagation();
   };
@@ -581,6 +595,9 @@ export function ChartPanel({
           onCursorChange={onCursorChange}
           markers={markers}
           pinned={pinFraction}
+          onMarkerChange={
+            givenEvents === undefined ? undefined : onMarkerChange
+          }
           onPress={givenEvents === undefined ? undefined : onPress}
           pressable={pin !== null || near.length > 0}
         />
@@ -589,7 +606,7 @@ export function ChartPanel({
         <EventStrip
           at={hovered ? at : null}
           near={near}
-          pinnedAt={pin?.at ?? null}
+          pinnedAt={pin?.from ?? null}
           pinned={pinned}
           span={span}
           marked={markers.length > 0}
