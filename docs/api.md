@@ -145,6 +145,7 @@ For 14 minutes after the hub starts no `silent` condition opens; `received_at` s
 | `last_seen` | the time of its newest data, by the host's own clock |
 | `intermittent` | not always on: being off is normal, so it never gets a `silent` or `sporadic` condition |
 | `cpu_total`, `mem_used`, `mem_total`, `uptime_s`, `threads` | CPU in percent, uptime in seconds, logical CPUs |
+| `memory_installed` | the physically present memory in bytes, the size to call the machine by. `mem_total` is what the kernel can use of it: percentages go against that. Null when the agent does not know |
 | `net_rx_bytes`, `net_tx_bytes` | bytes per second, all interfaces |
 | `services_total`, `services_failed`, `failed_units`, `failed_since` | systemd; `failed_units` holds at most three names. Counts are null without systemd |
 | `filesystems` | as in the route below, only those with a reading |

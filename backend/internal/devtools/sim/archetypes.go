@@ -68,7 +68,10 @@ func rpi5() *Profile {
 		CPUModel:    "Cortex-A76",
 		Cores:       4,
 		Threads:     4,
-		MemoryTotal: 8 * gib,
+		MemoryTotal: 8063 * mib,
+
+		MemoryInstalled: 8 * gib,
+
 		HostType:    "sbc",
 		Provider:    "self-hosted",
 		Facility:    "home",
@@ -149,7 +152,10 @@ func nvmeVPS() *Profile {
 		CPUModel:    "AMD EPYC 9354P 32-Core Processor",
 		Cores:       4,
 		Threads:     4,
-		MemoryTotal: 8 * gib,
+		MemoryTotal: 7937 * mib,
+
+		MemoryInstalled: 8 * gib,
+
 		HostType:    "vps",
 		Provider:    "Hetzner",
 		Facility:    "FSN1-DC14",
@@ -254,7 +260,10 @@ func smartBaremetal() *Profile {
 		CPUModel:    "Intel(R) Xeon(R) Silver 4314 CPU @ 2.40GHz",
 		Cores:       16,
 		Threads:     32,
-		MemoryTotal: 128 * gib,
+		MemoryTotal: 128_590 * mib,
+
+		MemoryInstalled: 128 * gib,
+
 		HostType:    "baremetal",
 		Provider:    "Init7",
 		Facility:    "ZRH2",
@@ -427,7 +436,7 @@ func minimalVPS() *Profile {
 		CPUModel:    "Intel Xeon Processor (Skylake, IBRS)",
 		Cores:       1,
 		Threads:     1,
-		MemoryTotal: 1 * gib,
+		MemoryTotal: 961 * mib, // no MemoryInstalled: its kernel does not say
 		HostType:    "vps",
 		Provider:    "Vultr",
 		Facility:    "AMS",
@@ -501,7 +510,10 @@ func homeNAS() *Profile {
 		CPUModel:    "Intel Celeron J4125",
 		Cores:       4,
 		Threads:     4,
-		MemoryTotal: 8 * gib,
+		MemoryTotal: 7806 * mib,
+
+		MemoryInstalled: 8 * gib,
+
 		HostType:    "physical",
 		Provider:    "self-hosted",
 		Facility:    "basement",

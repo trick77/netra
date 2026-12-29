@@ -297,6 +297,47 @@ func TestIntegrationSaveMetadataStoresABlankLocationAsNull(t *testing.T) {
 	}
 }
 
+// A block without the field, from an agent that predates it or was rolled
+// back, stores NULL: the readers then fall back to memory_total, where a kept
+// size could belong to RAM that has since been swapped.
+func TestIntegrationSaveMetadataStoresTheInstalledMemory(t *testing.T) {
+	ctx := context.Background()
+	s := store.OpenTest(t)
+	if err := s.Migrate(ctx); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+	hostID := seedHost(t, s)
+
+	save := func(md *netrav1.Metadata) (total, installed *int64) {
+		t.Helper()
+		if err := s.SaveMetadata(ctx, hostID, []byte("hash"), md); err != nil {
+			t.Fatalf("SaveMetadata: %v", err)
+		}
+		if err := s.Pool().QueryRow(ctx,
+			`SELECT memory_total, memory_installed FROM hosts WHERE id = $1`,
+			hostID).Scan(&total, &installed); err != nil {
+			t.Fatalf("query: %v", err)
+		}
+		return total, installed
+	}
+
+	total, installed := save(&netrav1.Metadata{MemoryTotal: 33_260_000_000, MemoryInstalled: proto.Uint64(32 << 30)})
+	if total == nil || *total != 33_260_000_000 {
+		t.Errorf("memory_total = %v, want 33260000000", total)
+	}
+	if installed == nil || *installed != 32<<30 {
+		t.Errorf("memory_installed = %v, want %d", installed, int64(32<<30))
+	}
+
+	total, installed = save(&netrav1.Metadata{MemoryTotal: 33_260_000_000})
+	if total == nil || *total != 33_260_000_000 {
+		t.Errorf("memory_total = %v after a block without memory_installed, want 33260000000", total)
+	}
+	if installed != nil {
+		t.Errorf("memory_installed = %d after a block without it, want NULL", *installed)
+	}
+}
+
 // Capabilities are the hub's only record of why a metric is NULL.
 func TestIntegrationSaveMetadataStoresCapabilities(t *testing.T) {
 	ctx := context.Background()

@@ -684,6 +684,7 @@ Go types:
 | `provider` | text | yes |  |  |
 | `facility` | text | yes |  |  |
 | `intermittent` | boolean | no | `false` |  |
+| `memory_installed` | bigint | yes |  |  |
 
 Indexes:
 
@@ -1464,6 +1465,7 @@ erDiagram
         text provider
         text facility
         boolean intermittent
+        bigint memory_installed
     }
     md_arrays {
         integer host_id PK, FK

@@ -151,7 +151,11 @@ type HostSummary struct {
 	CPUTotal   *float64   `json:"cpu_total"`
 	MemUsed    *int64     `json:"mem_used"`
 	MemTotal   *int64     `json:"mem_total"`
-	UptimeS    *int64     `json:"uptime_s"`
+	// MemoryInstalled is the size the machine was sold with, for stating it.
+	// mem_total lacks what kernel and firmware reserve; percentages are read
+	// against that one. Null when the agent does not know.
+	MemoryInstalled *int64 `json:"memory_installed"`
+	UptimeS         *int64 `json:"uptime_s"`
 	// NetRxBytes and NetTxBytes are the host's traffic summed over its
 	// interfaces at its last scrape, in bytes per second.
 	//
