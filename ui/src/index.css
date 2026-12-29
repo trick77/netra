@@ -3313,7 +3313,13 @@ svg.spark {
    moves or wraps. The slot's width is that text itself, laid out unseen, so
    it holds in whatever font is drawn; the 2px are for a near tie that
    widestLabel() called wrong. */
+/* An entry wider than its panel breaks inside it -- a container's name can be
+   any length -- and never within a figure. */
 .legend > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.legend .slot {
   white-space: nowrap;
 }
 /* With readings it is a line or two longer: the lines close up, the entries
