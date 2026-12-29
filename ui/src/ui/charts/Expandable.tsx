@@ -5,16 +5,23 @@
 // by the open Expandable itself, through a portal into its row's slot, from
 // the props of its current render -- so a poll or a range change behind it
 // redraws the open figure, and there is no copy of the data to go stale.
+//
+// The chart is the button, for the keyboard and a screen reader. A pointer
+// need not hit it: a PressRow answers a press anywhere on the row when it is
+// clear what will open, by pressing that button.
 import {
   createContext,
   useCallback,
   useContext,
   useEffect,
   useId,
+  useImperativeHandle,
   useMemo,
   useRef,
   useState,
+  type ComponentProps,
   type KeyboardEvent,
+  type MouseEvent,
   type ReactNode,
   type Ref,
 } from "react";
@@ -48,6 +55,10 @@ interface RowValue {
   id: string;
   slot: HTMLElement | null;
   setSlot: (element: HTMLElement | null) => void;
+  /** The chart buttons the row holds, which decide what a press on it means. */
+  charts: readonly HTMLElement[];
+  /** Adds a chart button to the row; the answer takes it out again. */
+  addChart: (button: HTMLElement) => () => void;
 }
 
 const ScopeContext = createContext<ScopeValue | null>(null);
@@ -91,8 +102,84 @@ export function ExpandRow({
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const close = useContext(ScopeContext)?.close;
   useEffect(() => () => close?.(id), [close, id]);
-  const value = useMemo(() => ({ id, slot, setSlot }), [id, slot]);
+  const [charts, setCharts] = useState<readonly HTMLElement[]>([]);
+  const addChart = useCallback((button: HTMLElement) => {
+    setCharts((prev) => [...prev, button]);
+    return () => setCharts((prev) => prev.filter((b) => b !== button));
+  }, []);
+  const value = useMemo(
+    () => ({ id, slot, setSlot, charts, addChart }),
+    [id, slot, charts, addChart],
+  );
   return <RowContext value={value}>{children}</RowContext>;
+}
+
+/** What keeps its own press inside a row. */
+const INTERACTIVE =
+  "a, button, input, select, textarea, label, summary, [role=button], [tabindex], [contenteditable]";
+
+/**
+ * The element an ExpandRow's cells stand in: a table row, or a card whose
+ * children are the cells. With one chart in it a press anywhere opens that
+ * chart; with several, a press in the cell holding one opens that one.
+ *
+ * For the pointer only, so the row takes no role and no tab stop: the chart
+ * in it is the button.
+ */
+export function PressRow({
+  as: Tag = "tr",
+  ...rest
+}: Omit<ComponentProps<"tr">, "ref" | "onClick"> & { as?: "tr" | "article" }) {
+  const charts = useContext(RowContext)?.charts ?? [];
+  const press = (event: MouseEvent<HTMLElement>) => {
+    const row = event.currentTarget;
+    const target = event.target as Element;
+    // The open figure's events arrive here too, through its portal, though
+    // it stands outside the row.
+    if (!row.contains(target)) return;
+    // The chart's own button among them, whose press has already toggled it.
+    const control = target.closest(INTERACTIVE);
+    if (control !== null && control !== row && row.contains(control)) return;
+    const selection = window.getSelection();
+    // A drag that ends in the row has selected text, not pressed it.
+    if (
+      selection?.isCollapsed === false &&
+      selection.getRangeAt(0).intersectsNode(row)
+    )
+      return;
+    const cell = [...row.children].find((child) => child.contains(target));
+    const chart =
+      charts.length === 1
+        ? charts[0]
+        : charts.find((button) => cell?.contains(button));
+    if (chart === undefined) return;
+    // The focus first, as pressing the button itself would leave it, so that
+    // Escape closes what this opened. A chart too narrow a window hides takes
+    // none; another of the row's stands in for it.
+    focusFirst([chart, ...charts], { preventScroll: true });
+    chart.click();
+  };
+  if (charts.length === 0) return <Tag {...rest} />;
+  // data-press: what index.css marks as the target, the row or its cells.
+  return (
+    <Tag
+      {...rest}
+      data-press={charts.length === 1 ? "row" : "cell"}
+      onClick={press}
+    />
+  );
+}
+
+/** Focuses the first of these the browser accepts. focus() on one that is not
+ * drawn at this window's width, or that has left the page, does nothing. */
+export function focusFirst(
+  candidates: Iterable<HTMLElement>,
+  options?: FocusOptions,
+): void {
+  for (const element of candidates) {
+    element.focus(options);
+    if (document.activeElement === element) return;
+  }
 }
 
 /** Where a row's open figure goes. Draws nothing while none is open. */
@@ -132,9 +219,13 @@ export function ChartButton({
   ref,
   children,
 }: ChartButtonProps) {
+  const button = useRef<HTMLButtonElement>(null);
+  useImperativeHandle(ref, () => button.current!);
+  const addChart = useContext(RowContext)?.addChart;
+  useEffect(() => addChart?.(button.current!), [addChart]);
   return (
     <button
-      ref={ref}
+      ref={button}
       type="button"
       className={`chartwrap as-button${className ? ` ${className}` : ""}`}
       aria-expanded={expanded}

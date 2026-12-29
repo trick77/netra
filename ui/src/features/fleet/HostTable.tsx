@@ -5,6 +5,7 @@ import {
   type SortCycle,
   type TableProps,
 } from "../../ui/Table";
+import { focusFirst } from "../../ui/charts/Expandable";
 import { AlertMute } from "../host/AlertMute";
 import type { Mutes } from "../host/useMutes";
 import { FleetEmptyState } from "./fleetEmptyState";
@@ -15,7 +16,6 @@ import {
   OpenHostContext,
   hostColumns,
   byAttention,
-  focusFirst,
   lanesId,
   marksOf,
   useOpenHost,

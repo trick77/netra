@@ -207,6 +207,19 @@ describe("HostTable", () => {
       expect(lanes()).toHaveLength(0);
     });
 
+    it("opens from the cell around a chart, not from the host's name cell", async () => {
+      const user = userEvent.setup();
+      render(<HostTable rows={two} range="24h" />);
+      const nameCell = screen.getByText("web-01").closest("td")!;
+
+      await user.click(nameCell);
+      expect(lanes()).toHaveLength(0);
+
+      await user.click(chart("web-01", "Memory").closest("td")!);
+      expect(openRow()).toBe("web-01");
+      expect(chart("web-01", "Memory")).toHaveFocus();
+    });
+
     it("closes on Escape, on the chart and inside the lanes", async () => {
       const user = userEvent.setup();
       render(<HostTable rows={two} range="24h" />);
