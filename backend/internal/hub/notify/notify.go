@@ -23,7 +23,9 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -97,9 +99,31 @@ type Store interface {
 }
 
 // Sender delivers one message to every configured channel: a
-// *tknotify.Channels. A *tknotify.SendError with Partial set counts as sent.
+// *tknotify.Channels. A *tknotify.SendError with Partial set counts as sent;
+// the channels it names get the message again, see channelQueue.
 type Sender interface {
 	Send(title, body string) error
+}
+
+// message is one rendered message, kept as it first went out.
+type message struct {
+	hostID      int32
+	title, body string
+	// sentAt is when it was first sent; redelivery ends Freshness later.
+	sentAt time.Time
+}
+
+// channelQueue holds what one channel missed while another took it, oldest
+// first. Per channel and not per host: a host's later message (a second
+// condition, the all-clear) must not displace an earlier one.
+//
+// In memory only, so a restart forgets open redeliveries. The conditions
+// table knows one state per condition, not per channel, and keeping that in
+// the database is not worth it for fifteen minutes. The expiry bounds it.
+type channelQueue struct {
+	label   string
+	sender  Sender
+	entries []message
 }
 
 type eventKey struct {
@@ -139,6 +163,9 @@ type Notifier struct {
 	// is not recorded again: one row per outage, not one a minute, plus one
 	// for each alert that joins the message while it lasts.
 	failing map[int32]map[Alert]bool
+	// queues are the redeliveries owed, by channel label. Empty unless
+	// RedeliverThrough was called: then a partial failure is final.
+	queues map[string]*channelQueue
 }
 
 // New builds a Notifier. hubURL may be empty; messages then carry no link.
@@ -154,6 +181,15 @@ func New(store Store, sender Sender, hubURL string, repeat time.Duration) *Notif
 		seen:         map[int32]time.Time{},
 		lastSent:     map[eventKey]time.Time{},
 		failing:      map[int32]map[Alert]bool{},
+	}
+}
+
+// RedeliverThrough sets the sender for each single channel, by the label a
+// *tknotify.SendError names it with. Call it before Run.
+func (n *Notifier) RedeliverThrough(senders map[string]Sender) {
+	n.queues = make(map[string]*channelQueue, len(senders))
+	for label, s := range senders {
+		n.queues[label] = &channelQueue{label: label, sender: s}
 	}
 }
 
@@ -235,6 +271,8 @@ type hostBatch struct {
 	done []Condition
 	// sent is set once the message went out (or there was none to send).
 	sent bool
+	// msg is the message as it went out, for the channels that missed it.
+	msg message
 	// outcome is the message's Delivered, Partial or Failed; empty when
 	// there was no message. failed names the channels it failed on.
 	outcome string
@@ -249,6 +287,10 @@ type hostBatch struct {
 // a host going silent, nor a failing conditions query a disk error. Each
 // failure is returned, joined, after whatever the other half could send.
 func (n *Notifier) Once(ctx context.Context) error {
+	// Before anything new, so a channel that is back gets a message ahead of
+	// its all-clear.
+	n.redeliver(ctx)
+
 	now := n.now()
 
 	storeCtx, cancel := n.storeCtx(ctx)
@@ -278,6 +320,7 @@ func (n *Notifier) Once(ctx context.Context) error {
 
 	batches := n.batch(conds, events, now)
 	n.send(batches, now)
+	n.enqueue(batches)
 	n.endOutages(batches)
 	for _, b := range batches {
 		n.record(ctx, b, now)
@@ -348,6 +391,7 @@ func (n *Notifier) send(batches []*hostBatch, now time.Time) {
 		title, body := Render(b.hostname, b.hostID, b.conditions, b.lines, n.hubURL, now)
 		wg.Add(1)
 		slots <- struct{}{}
+		b.msg = message{hostID: b.hostID, title: title, body: body, sentAt: n.now()}
 		go func() {
 			defer wg.Done()
 			defer func() { <-slots }()
@@ -370,6 +414,66 @@ func (n *Notifier) send(batches []*hostBatch, now time.Time) {
 		}()
 	}
 	wg.Wait()
+}
+
+// enqueue owes each partly delivered message to the channels that missed it.
+// A message no channel took is not queued: it stays pending as a whole.
+func (n *Notifier) enqueue(batches []*hostBatch) {
+	for _, b := range batches {
+		if b.outcome != Partial {
+			continue
+		}
+		for _, label := range b.failed {
+			if q := n.queues[label]; q != nil {
+				q.entries = append(q.entries, b.msg)
+			}
+		}
+	}
+}
+
+// redeliver works off every channel's queue, several channels at a time. Each
+// send is bounded by its sender (tknotify.SendTimeout), as in send.
+func (n *Notifier) redeliver(ctx context.Context) {
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, parallelSends)
+	for _, q := range n.queues {
+		if len(q.entries) == 0 {
+			continue
+		}
+		slots <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-slots }()
+			n.drain(ctx, q)
+		})
+	}
+	wg.Wait()
+}
+
+// drain sends one channel's queue in order. It stops at the first failure:
+// trying the later ones would let them overtake, and cost a timeout each.
+func (n *Notifier) drain(ctx context.Context, q *channelQueue) {
+	for len(q.entries) > 0 && ctx.Err() == nil {
+		m := q.entries[0]
+		if n.now().Sub(m.sentAt) >= Freshness {
+			slog.Error("redelivery given up", "area", "notify", "channel", q.label, "host_id", m.hostID, "title", m.title)
+		} else if err := q.sender.Send(m.title, m.body); err != nil {
+			slog.Warn("redelivery failed", "area", "notify", "channel", q.label, "host_id", m.hostID,
+				logging.Err(withoutLabel(err)))
+			return
+		}
+		q.entries = slices.Delete(q.entries, 0, 1)
+	}
+}
+
+// withoutLabel drops the channel name from a single-channel sender's error.
+// Alone in its set every channel is "channel 1", which in a log line would
+// blame the wrong one.
+func withoutLabel(err error) error {
+	var sendErr *tknotify.SendError
+	if !errors.As(err, &sendErr) || len(sendErr.Failed) != 1 {
+		return err
+	}
+	return errors.New(strings.TrimPrefix(sendErr.Error(), sendErr.Failed[0]+": "))
 }
 
 // record writes down what a sent batch covered, and logs the message.

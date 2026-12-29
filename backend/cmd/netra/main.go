@@ -161,6 +161,18 @@ func run() error {
 		testChannels = channels
 		jobSender = channels
 		notifier := notify.New(s, channels, cfg.HubURL, cfg.Notify.Repeat)
+		// One sender per channel, under the full set's label: that is the name
+		// a partial failure reports.
+		perChannel := make(map[string]notify.Sender, len(cfg.Notify.URLs))
+		for i, label := range channels.Labels() {
+			u := cfg.Notify.URLs[i]
+			single, err := tknotify.NewChannels([]string{u})
+			if err != nil {
+				return notify.URLError([]string{u}, err)
+			}
+			perChannel[label] = single
+		}
+		notifier.RedeliverThrough(perChannel)
 		// Before the listener, so events an agent replays after this restart
 		// are not mistaken for ones the previous process announced. A failure
 		// is retried by the notifier's own tick.
