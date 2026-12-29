@@ -181,11 +181,15 @@ Indexes:
 
 ## devices
 
+Go types:
+
+- `store.knownDevice` (internal/hub/store): knownDevice is a drive the hub has stored. Device is "" for one whose name another drive has taken.
+
 | Column | Type | Null | Default | PK |
 | --- | --- | --- | --- | --- |
 | `id` | integer | no | `identity always` | 1 |
 | `host_id` | integer | no |  |  |
-| `device` | text | no |  |  |
+| `device` | text | yes |  |  |
 | `model` | text | yes |  |  |
 | `serial` | text | yes |  |  |
 | `first_seen` | timestamp with time zone | no | `now()` |  |

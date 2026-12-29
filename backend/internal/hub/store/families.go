@@ -570,7 +570,7 @@ func (s *Store) InsertSensorSamples(ctx context.Context, hostID int32, rows []*n
 // exists.
 //
 // last_seen is stamped from the SAMPLE's own ts rather than from now(), for
-// the reason resolveDeviceIDs states at length: the agent's ring buffer hands
+// the same reason as a drive's (storeDevice): the agent's ring buffer hands
 // over hours-old scrapes after a hub outage, and now() would date every one of
 // them to the moment they landed -- reporting a container as seen "just now"
 // on samples taken overnight, which is the exact opposite of the staleness cue
@@ -1044,78 +1044,7 @@ func (s *Store) upsertFilesystemCurrent(ctx context.Context, hostID int32, rows 
 	return err
 }
 
-// resolveDeviceIDs upserts the drives named in rows and returns device -> id.
-func (s *Store) resolveDeviceIDs(ctx context.Context, hostID int32, rows []*netrav1.SmartAttribute) (map[string]int32, error) {
-	out := make(map[string]int32)
-	if len(rows) == 0 {
-		return out, nil
-	}
-
-	// The NEWEST row per device, not the first one seen.
-	//
-	// last_seen is stamped from the reading's own ts rather than from now(),
-	// so it survives a replay honestly: the agent's ring buffer hands over
-	// hours-old scrapes after a hub outage, and now() would date every one of
-	// them to the moment they happened to land -- reporting a drive as read
-	// "just now" on readings taken overnight, which is the exact opposite of
-	// the staleness cue the Drives table reads this column for.
-	//
-	// A batch can span several scrapes, so the newest wins; model and serial
-	// come from that same row rather than from whichever arrived first.
-	newest := make(map[string]*netrav1.SmartAttribute, len(rows))
-	order := make([]string, 0, len(rows))
-	for _, r := range rows {
-		name := r.GetDevice()
-		if name == "" {
-			continue
-		}
-		if prev, ok := newest[name]; !ok {
-			newest[name] = r
-			order = append(order, name)
-		} else if r.GetTsMs() > prev.GetTsMs() {
-			newest[name] = r
-		}
-	}
-
-	// Iterated in first-seen order rather than over the map, so a failure
-	// reports the same device twice in a row. See resolveContainerIDs on why
-	// the skip is keyed on attempts rather than on successful resolutions.
-	for _, name := range order {
-		r := newest[name]
-
-		// GREATEST, so an out-of-order replay cannot walk last_seen backwards
-		// and hand the prune a drive that looks stale while its newest reading
-		// is current.
-		//
-		// COALESCE on size_bytes: a row without one (an agent predating the
-		// field, a smartctl that could not size the drive) must not null out
-		// a capacity the hub already knows.
-		var size *int64
-		if r.SizeBytes != nil {
-			v := int64(r.GetSizeBytes()) //nolint:gosec // a drive capacity in bytes reported by the agent; bigint is the storage bound and no real device approaches 2^63
-			size = &v
-		}
-		id, ok, err := s.resolveOne(ctx, "device", name, `
-			INSERT INTO devices (host_id, device, model, serial, last_seen, size_bytes)
-			VALUES ($1, $2, $3, $4, $5, $6)
-			ON CONFLICT (host_id, device) DO UPDATE
-			   SET model = EXCLUDED.model, serial = EXCLUDED.serial,
-			       last_seen = GREATEST(devices.last_seen, EXCLUDED.last_seen),
-			       size_bytes = COALESCE(EXCLUDED.size_bytes, devices.size_bytes)
-			RETURNING id`,
-			hostID, name, r.GetModel(), r.GetSerial(), tsOf(r.GetTsMs()), size)
-		if err != nil {
-			return nil, err
-		}
-		if !ok {
-			continue
-		}
-		out[name] = id
-	}
-	return out, nil
-}
-
-// InsertSmartAttributes resolves device names to ids and writes the rows.
+// InsertSmartAttributes resolves the drives to ids and writes the rows.
 func (s *Store) InsertSmartAttributes(ctx context.Context, hostID int32, rows []*netrav1.SmartAttribute) (int64, error) {
 	if len(rows) == 0 {
 		return 0, nil
@@ -1133,7 +1062,7 @@ func (s *Store) InsertSmartAttributes(ctx context.Context, hostID int32, rows []
 
 	batch := &pgx.Batch{}
 	for _, r := range rows {
-		id, ok := ids[r.GetDevice()]
+		id, ok := ids[deviceKeyOf(r)]
 		if !ok {
 			continue
 		}

@@ -1794,6 +1794,49 @@ func TestIntegrationDrivesFoldTheNewestReadingPerAttribute(t *testing.T) {
 	}
 }
 
+// Left out: a drive whose name another one has taken, and an attribute the
+// drive no longer reports.
+func TestIntegrationDrivesListWhatIsCurrent(t *testing.T) {
+	ctx := context.Background()
+	svc, pool := newService(t)
+	id := seedHost(t, pool, "renamed")
+	now := time.Now().UTC().Truncate(time.Hour)
+
+	exec(t, pool, `
+		INSERT INTO devices (host_id, device, serial, last_seen)
+		VALUES ($1, NULL, 'A', $2), ($1, 'sda', 'B', $2)`, id, now)
+	exec(t, pool, `
+		INSERT INTO smart_attributes (host_id, ts, device_id, attr_id, raw)
+		SELECT $1, v.ts, d.id, v.attr_id, 1
+		  FROM devices d,
+		       (VALUES ($2::timestamptz, 9::smallint),
+		               ($2::timestamptz - interval '1 hour', 9::smallint),
+		               ($2::timestamptz - interval '3 days', 22::smallint)) AS v(ts, attr_id)
+		 WHERE d.host_id = $1`, id, now)
+
+	got, err := svc.Drives(ctx, id)
+	if err != nil {
+		t.Fatalf("Drives: %v", err)
+	}
+	if len(got) != 1 || got[0].Device != "sda" {
+		t.Fatalf("drives = %+v, want sda alone", got)
+	}
+	if len(got[0].Attributes) != 1 || got[0].Attributes[0].ID != 9 {
+		t.Errorf("attributes = %+v, want 9 alone", got[0].Attributes)
+	}
+
+	res, err := svc.Metrics(ctx, read.MetricsQuery{
+		HostID: id, Family: "smart", From: now.Add(-3 * time.Hour), To: now.Add(time.Minute),
+		Columns: []string{"raw"},
+	}, now.Add(time.Minute))
+	if err != nil {
+		t.Fatalf("Metrics: %v", err)
+	}
+	if len(res.Series) != 1 {
+		t.Errorf("got %d series, want sda's alone", len(res.Series))
+	}
+}
+
 // A drive the hub has an id for but no attributes from is a real state: its
 // readings aged out under smart_attributes' retention while the devices row
 // is still inside the prune's longer horizon. It must still appear -- the UI

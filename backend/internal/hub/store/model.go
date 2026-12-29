@@ -19,3 +19,15 @@ type containerState struct {
 	// Image as stored, so a recreate can name what was replaced.
 	Image *string
 }
+
+// knownDevice is a drive the hub has stored. Device is "" for one whose name
+// another drive has taken.
+//
+// Table: devices
+type knownDevice struct {
+	ID       int32
+	Device   string
+	Model    string
+	Serial   string
+	LastSeen time.Time
+}

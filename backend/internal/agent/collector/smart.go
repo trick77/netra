@@ -257,6 +257,10 @@ type Smart struct {
 type smartPass struct {
 	cut                      bool
 	next, unreadable, silent int
+	// ts dates every reading of the pass, whichever scrape took it: two names
+	// with one serial and one ts are how the hub knows two disks from one that
+	// was renamed.
+	ts int64
 }
 
 // failureBackoff is the wait after a failed --scan, doubling per consecutive
@@ -574,6 +578,9 @@ func (s *Smart) Collect(ctx context.Context) (*Result, error) {
 		s.cut = smartPass{}
 	}
 	resumed := s.cut.cut
+	if resumed {
+		ts = s.cut.ts
+	}
 	unreadable := s.cut.unreadable
 	// silent counts devices that answered and parsed and still carried no
 	// attribute this collector stores.
@@ -614,7 +621,7 @@ func (s *Smart) Collect(ctx context.Context) (*Result, error) {
 					unreadable++
 					next++
 				}
-				s.cut = smartPass{cut: true, next: next, unreadable: unreadable, silent: silent}
+				s.cut = smartPass{cut: true, next: next, unreadable: unreadable, silent: silent, ts: ts}
 				return &Result{Smart: rows}, nil //nolint:nilerr // the scrape deadline is not a SMART failure; the unstamped run is retried next scrape
 			}
 			// One unreadable drive must not cost the others their reading.

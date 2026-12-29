@@ -1096,13 +1096,24 @@ func TestSmartResumesACutPassInsteadOfRestartingIt(t *testing.T) {
 	testee := collector.NewSmart(time.Hour, run, "")
 	testee.SetClockForTest(func() time.Time { return time.Date(2026, 8, 9, 12, 0, 0, 0, time.UTC) })
 
+	stamps := map[int64]bool{}
 	for range 4 {
 		var ctx context.Context
 		ctx, cancel = context.WithCancel(context.Background())
-		if _, err := testee.Collect(ctx); err != nil {
+		res, err := testee.Collect(ctx)
+		if err != nil {
 			t.Fatalf("Collect: %v", err)
 		}
 		cancel()
+		for _, r := range res.Smart {
+			stamps[r.GetTsMs()] = true
+		}
+		// The collector dates readings by the wall clock: far enough on that a
+		// scrape dating its own would show.
+		time.Sleep(2 * time.Millisecond)
+	}
+	if len(stamps) != 1 {
+		t.Errorf("the pass is dated %d ways, want one ts for all its readings", len(stamps))
 	}
 
 	for _, d := range []string{"/dev/sda", "/dev/sdb", "/dev/sdc"} {
