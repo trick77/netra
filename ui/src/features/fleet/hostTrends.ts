@@ -11,7 +11,6 @@ import {
   griddedValues,
   latestValue,
   peakBase,
-  reduceToColumns,
   sumSeries,
 } from "../../lib/metrics";
 import {
@@ -36,9 +35,8 @@ import { diskState, type DiskThresholds } from "./conditions";
 import type { DiskSeverity } from "./conditions";
 
 /**
- * The fleet's traffic pair, in the list and in the chart a cell enlarges
- * to: two greys, not the host page's status-hue pair. See --traffic-in in
- * index.css for why.
+ * The fleet's traffic pair: two greys, not the host page's status-hue pair.
+ * See --traffic-in in index.css for why.
  */
 export const TRAFFIC_IN = "var(--traffic-in)";
 export const TRAFFIC_OUT = "var(--traffic-out)";
@@ -74,7 +72,7 @@ export const TRAFFIC_OUT = "var(--traffic-out)";
  */
 export interface HostTrends {
   /**
-   * The window the hub actually answered, for the enlarged view's time axis.
+   * The window the hub actually answered, for the reading lanes' time axis.
    *
    * Not recomputed from the range at render time: the hub clamps a window it
    * cannot serve in full (retention, materialisation lag), so the range the
@@ -112,8 +110,7 @@ export interface HostTrends {
    * NOT the top edge of `mem` above. That stack partitions mem_total into
    * everything that is not free -- used, shared, ARC, buffers, cached -- so
    * on a host doing nothing but serving files it stands at 97% while the
-   * figure beside it says 30%. The stack is still assembled: the enlarged
-   * view draws it, where "which part of memory is growing" is the question.
+   * figure beside it says 30%.
    *
    * From the `host` family, so it costs no extra request.
    */
@@ -121,13 +118,8 @@ export interface HostTrends {
   rx: (number | null)[];
   tx: (number | null)[];
   /**
-   * The same pair read as the bucket peak, for the ENLARGED view alone.
-   *
-   * The cell draws the mean, as Observium does. A dialog has the room for
-   * both, so it draws the mean as its line with the peak as an envelope
-   * behind it -- and it must have that pair the moment it OPENS, not only
-   * after a range change, or the enlarged view is a bare line where the cell
-   * it came from had a band.
+   * The same pair read as the bucket peak: the envelope TrafficCell draws
+   * behind the mean.
    *
    * Empty at the raw tier, where the sample is its own peak.
    */
@@ -412,7 +404,7 @@ async function orNull<T>(p: Promise<T>): Promise<T | null> {
  * Those hosts fall back to cpu_total, which the host family carries anyway,
  * so the row costs nothing extra and still shows a true silhouette.
  */
-export const MAX_PER_CORE = 32;
+const MAX_PER_CORE = 32;
 
 /**
  * One family at one range, for a chart enlarged out of a fleet row.
@@ -445,9 +437,7 @@ export function fetchHostFamily(
  * The CPU silhouette: per-core when the host was small enough to ask for it,
  * cpu_total otherwise.
  *
- * Shared with the enlarged view rather than inlined in the fan-out, so the
- * dialog a reader opens off a CPU cell draws the same bands the cell does.
- * Normalised, like the cell: see the comment at the call site below.
+ * Normalised: see the comment at the call site below.
  */
 export function cpuBands(
   host: MetricsResponse | null,
@@ -468,7 +458,7 @@ export function cpuBands(
 
 /**
  * A host's traffic pair, summed over its interfaces and read at the bucket's
- * MEAN, folded to the width of the chart that will draw it.
+ * MEAN, at the tier's own resolution. The chart folds it to its pixel columns.
  *
  * Both halves of that are what RRDtool does, and the reason it looks like
  * every traffic graph an operator has already read.
@@ -489,26 +479,15 @@ export function cpuBands(
  * buckets and the cell is 150 px, so without it every pixel column carries
  * about 1.9 buckets and the polyline zigzags between neighbours inside a
  * single pixel. Folded, each column is one reading.
- *
- * `columns` is the pixel width of the chart. Omitted, nothing is folded: the
- * caller is drawing at the data's own resolution or does not know its width
- * yet.
- *
- * Shared with the enlarged view so it cannot disagree with the cell it was
- * opened from -- the dialog folds to its own, wider, width.
  */
-export function trafficSeries(
-  net: MetricsResponse | null | undefined,
-  columns?: number,
-): {
-  /** What a chart DRAWS: the bucket mean, folded to the pixel column with the
-   * same function. Observium's `DEF ... AVERAGE`. */
+export function trafficSeries(net: MetricsResponse | null | undefined): {
+  /** What a chart DRAWS: the bucket mean, to be folded with the same
+   * function. Observium's `DEF ... AVERAGE`. */
   rx: (number | null)[];
   tx: (number | null)[];
   /**
-   * The bucket PEAK, folded with the peak -- the envelope an enlarged view
-   * has the room to draw behind the mean, and which the rolled-up tiers
-   * materialise max(rx_bytes) for.
+   * The bucket PEAK, to be folded with the peak -- the envelope drawn behind
+   * the mean, and which the rolled-up tiers materialise max(rx_bytes) for.
    *
    * Summing per-interface peaks is a known bias and it is accepted only here:
    * two links can burst in different seconds of one bucket and this adds them
@@ -522,16 +501,14 @@ export function trafficSeries(
   rxPeak: (number | null)[];
   txPeak: (number | null)[];
 } {
-  const fold = (vals: (number | null)[], combine: "mean" | "max") =>
-    columns === undefined ? vals : reduceToColumns(vals, columns, combine);
   const rxPeakColumn = peakBase(net, "rx_bytes");
   const txPeakColumn = peakBase(net, "tx_bytes");
   const rolledUp = rxPeakColumn !== "rx_bytes" || txPeakColumn !== "tx_bytes";
   return {
-    rx: fold(sumSeries(net, "rx_bytes"), "mean"),
-    tx: fold(sumSeries(net, "tx_bytes"), "mean"),
-    rxPeak: rolledUp ? fold(sumSeries(net, rxPeakColumn), "max") : [],
-    txPeak: rolledUp ? fold(sumSeries(net, txPeakColumn), "max") : [],
+    rx: sumSeries(net, "rx_bytes"),
+    tx: sumSeries(net, "tx_bytes"),
+    rxPeak: rolledUp ? sumSeries(net, rxPeakColumn) : [],
+    txPeak: rolledUp ? sumSeries(net, txPeakColumn) : [],
   };
 }
 
@@ -544,7 +521,7 @@ export function trafficSeries(
  * costs something to drop it, and the cost is worth writing down rather than
  * rediscovering: a banded pair is scaled to its BAND (mirrorHalves in
  * Chart.tsx, so the envelope cannot overflow the mean it contains), so an
- * envelope on a 24 h dialog also lifts the ceiling -- measured on a real host,
+ * envelope on a 24 h chart also lifts the ceiling -- measured on a real host,
  * an axis running to 65 MB over a reading that topped out at 20.5 MB.
  *
  * The envelope is drawn wherever the answering tier materialised a max column
@@ -552,45 +529,6 @@ export function trafficSeries(
  * the pair collapses to one series, which is honest: the sample is its own
  * peak there.
  */
-
-/**
- * The in/out pair an ENLARGED traffic view draws: the mean as the line, the
- * bucket peak as the envelope over it wherever the tier has one.
- *
- * One function rather than a copy in each dialog: two hand-built copies of
- * the same pair is exactly how a cell and its dialog came to disagree before.
- *
- * The envelope's outer edge is the silhouette the cell drew, so enlarging
- * does not change the shape -- and the stats table under the chart reads the
- * LINE, so its Mean is a mean. At the raw tier there is no separate peak and
- * the pair collapses to one series, which is honest: the sample is its own
- * peak there.
- */
-export function trafficDetailSeries(t: {
-  rx: (number | null)[];
-  tx: (number | null)[];
-  rxPeak?: (number | null)[];
-  txPeak?: (number | null)[];
-}): {
-  name: string;
-  color: string;
-  values: (number | null)[];
-  band?: (number | null)[];
-}[] {
-  const pair = (
-    name: string,
-    color: string,
-    mean: (number | null)[],
-    peak: (number | null)[],
-  ) =>
-    peak.length === 0
-      ? { name, color, values: mean }
-      : { name, color, values: mean, band: peak };
-  return [
-    pair("in", TRAFFIC_IN, t.rx, t.rxPeak ?? []),
-    pair("out", TRAFFIC_OUT, t.tx, t.txPeak ?? []),
-  ];
-}
 
 /**
  * What this page actually draws, per family, as BASE column names.

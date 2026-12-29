@@ -4,7 +4,6 @@ import {
   fetchFleetTrends,
   fullestFilesystem,
   hostTrendsFrom,
-  trafficDetailSeries,
   trafficSeries,
   type HostTrends,
 } from "./hostTrends";
@@ -680,25 +679,8 @@ describe("trafficSeries", () => {
     // peak as well compounds into a ceiling several times the real one, and
     // everything under it drops below a pixel.
     expect(t.rx).toEqual([11, 22, 33]);
-    // The peak is still read, for the envelope an enlarged view can draw.
+    // The peak is still read, for the envelope behind the mean.
     expect(t.rxPeak).toEqual([105, 206, 307]);
-  });
-
-  it("folds each pixel column with the same function it read", () => {
-    // Given three buckets folded into two columns
-    const t = trafficSeries(rolledUp(), 2);
-
-    // Then the drawn series averages within a column, as rrdtool's reduce
-    // does with an AVERAGE RRA. The groups are rrd_reduce_data()'s: an
-    // INTEGER factor of ceil(3 / 2) = 2, then consecutive pairs -- so the
-    // first column is the mean of 11 and 22 and the second is 33 alone, and
-    // the result is one column SHORTER than asked for. Proportional
-    // boundaries would split one/two instead and let an isolated burst land
-    // in a column of its own, which is why they drew spikes too tall.
-    expect(t.rx).toEqual([16.5, 33]);
-    // And the envelope keeps taking the loudest, so a band behind a line is
-    // still the peak it claims to be.
-    expect(t.rxPeak).toEqual([206, 307]);
   });
 
   it("has no separate peak at the raw tier", () => {
@@ -708,67 +690,6 @@ describe("trafficSeries", () => {
     const t = trafficSeries(raw());
     expect(t.rx).toEqual([10, 20, 30]);
     expect(t.rxPeak).toEqual([]);
-  });
-
-  it("builds the pair from a row, so the dialog has it on OPEN", () => {
-    // The cell hands its Enlargeable a detailSeries built from the row it
-    // already holds. Without that the dialog draws a bare line until somebody
-    // touches the range picker.
-    const [rx] = trafficDetailSeries({
-      rx: [11, 22],
-      tx: [1, 2],
-      rxPeak: [105, 206],
-      txPeak: [2, 4],
-    });
-    expect(rx?.values).toEqual([11, 22]);
-    expect(rx?.band).toEqual([105, 206]);
-
-    // A row without the peak pair -- assembled before it existed, or answered
-    // by the raw tier -- opens into a chart with no envelope rather than one
-    // with a wrong axis.
-    const [bare] = trafficDetailSeries({ rx: [11, 22], tx: [1, 2] });
-    expect(bare?.values).toEqual([11, 22]);
-    expect(bare?.band).toBeUndefined();
-  });
-
-  // The window no longer decides. The envelope was gated at 48 hours, the
-  // reference's own threshold (Observium's common.inc.php:167,
-  // `if ($to - $from <= 172800) { $graph_max = 0; }`), and the gate is gone:
-  // a chart draws the max wherever its tier materialised one. What that
-  // costs is the ceiling -- a banded pair is scaled to its BAND, so a 24h
-  // dialog's axis now runs to the peak rather than to the reading.
-  it("draws the envelope on every window the tier has one for", () => {
-    const t = {
-      rx: [11, 22],
-      tx: [1, 2],
-      rxPeak: [105, 206],
-      txPeak: [2, 4],
-    };
-
-    // The LINE is the reading either way -- the stats table under the chart
-    // reads it, so its Mean stays a mean -- and the band is the peak beside
-    // it, on a 24h window as much as on a week.
-    const [inSeries, outSeries] = trafficDetailSeries(t);
-    expect(inSeries?.values).toEqual([11, 22]);
-    expect(inSeries?.band).toEqual([105, 206]);
-    expect(outSeries?.values).toEqual([1, 2]);
-    expect(outSeries?.band).toEqual([2, 4]);
-  });
-
-  it("hands the enlarged view a mean line under a peak envelope", () => {
-    // The stats table under an enlarged chart prints Latest/Min/Max/Mean off
-    // the LINE, so the line has to be the mean or the dialog states a mean
-    // that is not one -- and the host page's Traffic dialog, same host and
-    // same header, would print a different number.
-    const [rx, tx] = trafficDetailSeries(trafficSeries(rolledUp(), 3));
-    expect(rx?.values).toEqual([11, 22, 33]);
-    expect(rx?.band).toEqual([105, 206, 307]);
-    expect(tx?.values).toEqual([2, 4, 6]);
-
-    // At the raw tier there is one series and no envelope.
-    const [rawRx] = trafficDetailSeries(trafficSeries(raw(), 3));
-    expect(rawRx?.values).toEqual([10, 20, 30]);
-    expect(rawRx?.band).toBeUndefined();
   });
 });
 

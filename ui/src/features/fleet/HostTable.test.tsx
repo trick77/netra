@@ -1,7 +1,7 @@
 // HostTable renders ONE column definition (hostColumns, Task 11) and may not
 // invent a cell, drop one, or reorder them: the whole point of the shared
 // definition is that adding a column there is what puts it on the page.
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HostTable } from "./HostTable";
@@ -135,15 +135,154 @@ describe("HostTable", () => {
     expect(names()).toEqual(["a-bad", "b-bad", "a-ok", "b-ok"]);
   });
 
-  // The dialog leaves the table, so no rule for the table's rows reaches its
-  // text or its stats.
-  it("opens an enlarged chart outside the table", async () => {
-    const user = userEvent.setup();
-    const { container } = render(<HostTable rows={[makeRow()]} range="24h" />);
-    await user.click(
-      screen.getByRole("button", { name: "Enlarge CPU for web-01" }),
-    );
-    expect(container).not.toContainElement(screen.getByRole("dialog"));
+  describe("opening a host", () => {
+    const chart = (host: string, reading: string) =>
+      screen.getByRole("button", { name: `Readings for ${host}: ${reading}` });
+    const chartsOf = (host: string) =>
+      screen.getAllByRole("button", {
+        name: new RegExp(`^Readings for ${host}: `),
+      });
+    const lanes = () => screen.queryAllByRole("region", { name: "Readings" });
+    /** The hostname of the row the open lanes stand under. */
+    const openRow = () =>
+      lanes()[0]!
+        .closest("tr")!
+        .previousElementSibling!.querySelector(".host-cell-name")?.textContent;
+
+    const two = [
+      makeRow({ id: 1, hostname: "web-01" }),
+      makeRow({ id: 2, hostname: "db-01" }),
+    ];
+
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("draws its four lanes under its row, from what the page has", async () => {
+      const fetched = vi.fn();
+      vi.stubGlobal("fetch", fetched);
+      const user = userEvent.setup();
+      render(<HostTable rows={two} range="24h" />);
+      expect(lanes()).toHaveLength(0);
+
+      await user.click(chart("web-01", "CPU"));
+
+      expect(lanes()).toHaveLength(1);
+      expect(openRow()).toBe("web-01");
+      expect(lanes()[0]!.parentElement).toHaveClass("hostlanes");
+      expect(lanes()[0]!.querySelectorAll(".lane")).toHaveLength(4);
+      expect(within(lanes()[0]!).queryByRole("button")).toBeNull();
+      expect(within(lanes()[0]!).getByRole("heading")).toHaveTextContent(
+        /Readings.*web-01/,
+      );
+      expect(chartsOf("web-01")).toHaveLength(4);
+      for (const button of chartsOf("web-01")) {
+        expect(button).toHaveAttribute("aria-expanded", "true");
+        expect(button).toHaveAttribute("aria-controls", lanes()[0]!.id);
+      }
+      for (const button of chartsOf("db-01")) {
+        expect(button).toHaveAttribute("aria-expanded", "false");
+      }
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(fetched).not.toHaveBeenCalled();
+    });
+
+    it("closes from any of the host's four charts", async () => {
+      const user = userEvent.setup();
+      render(<HostTable rows={two} range="24h" />);
+      await user.click(chart("web-01", "CPU"));
+      await user.click(chart("web-01", "Traffic"));
+      expect(lanes()).toHaveLength(0);
+    });
+
+    it("closes on Escape, on the chart and inside the lanes", async () => {
+      const user = userEvent.setup();
+      render(<HostTable rows={two} range="24h" />);
+      await user.click(chart("web-01", "Memory"));
+      await user.keyboard("{Escape}");
+      expect(lanes()).toHaveLength(0);
+      expect(chart("web-01", "Memory")).toHaveFocus();
+
+      await user.click(chart("web-01", "Memory"));
+      await user.click(within(lanes()[0]!).getByRole("heading"));
+      expect(chart("web-01", "Memory")).not.toHaveFocus();
+      await user.keyboard("{Escape}");
+      expect(lanes()).toHaveLength(0);
+      expect(chartsOf("web-01")).toContain(document.activeElement);
+    });
+
+    it("keeps one host open over both tables, under its findings", async () => {
+      const user = userEvent.setup();
+      const { container } = render(
+        <HostTable
+          rows={two}
+          range="24h"
+          severity={(row) => (row.id === 2 ? "warning" : null)}
+          findings={(row) =>
+            row.id !== 2
+              ? []
+              : [
+                  {
+                    hostId: "2",
+                    hostname: "db-01",
+                    severity: "warning",
+                    since: "2026-08-10T13:00:00Z",
+                    evidence: null,
+                    tab: "storage",
+                    kind: "disk",
+                    label: "Filesystem nearly full",
+                    what: "/var is 91% full",
+                  },
+                ]
+          }
+        />,
+      );
+      await user.click(chart("db-01", "CPU"));
+      const details = [...container.querySelectorAll("tr.rowdetail")];
+      expect(details).toHaveLength(2);
+      expect(details[0]).toHaveTextContent("/var is 91% full");
+      expect(details[1]).toContainElement(lanes()[0]!);
+
+      await user.click(chart("web-01", "CPU"));
+      expect(lanes()).toHaveLength(1);
+      expect(openRow()).toBe("web-01");
+      expect(chart("db-01", "CPU")).toHaveAttribute("aria-expanded", "false");
+    });
+
+    it("redraws the open lanes from the next poll's rows", async () => {
+      const user = userEvent.setup();
+      const { rerender } = render(<HostTable rows={two} range="24h" />);
+      await user.click(chart("web-01", "CPU"));
+      const cpu = () => lanes()[0]!.querySelector(".lane")!;
+      const line = () => cpu().querySelector("path[data-area]")!;
+      expect(cpu()).toHaveTextContent("42%");
+      const before = line().getAttribute("d");
+
+      rerender(
+        <HostTable
+          rows={[{ ...two[0]!, cpu_total: 77, reporting: [12, 11, 77] }]}
+          range="24h"
+        />,
+      );
+      expect(cpu()).toHaveTextContent("77%");
+      expect(line().getAttribute("d")).not.toBe(before);
+    });
+
+    it("leaves the open host to a caller that holds it", async () => {
+      const user = userEvent.setup();
+      const onOpenHost = vi.fn();
+      render(
+        <HostTable
+          rows={two}
+          range="24h"
+          openHost="2"
+          onOpenHost={onOpenHost}
+        />,
+      );
+      expect(openRow()).toBe("db-01");
+      await user.click(chart("web-01", "CPU"));
+      await user.click(chart("db-01", "CPU"));
+      expect(onOpenHost.mock.calls).toEqual([["1"], [null]]);
+      expect(openRow()).toBe("db-01");
+    });
   });
 
   // Each finding is a row of its own under the host it belongs to, and says

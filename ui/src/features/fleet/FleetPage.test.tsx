@@ -433,6 +433,63 @@ describe("FleetPage toolbar", () => {
   });
 });
 
+describe("FleetPage, an open host", () => {
+  const rows = [makeRow(), makeRow({ id: 2, hostname: "db-01" })];
+  const cpu = (host: string) =>
+    screen.getByRole("button", { name: `Readings for ${host}: CPU` });
+  const lanes = () => screen.queryByRole("region", { name: "Readings" });
+
+  it("stays open across Table and Cards", async () => {
+    const user = userEvent.setup();
+    renderPage({ rows });
+    await user.click(cpu("web-01"));
+    expect(lanes()).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Cards" }));
+    expect(screen.getByRole("article", { name: "web-01" })).toContainElement(
+      lanes(),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Table" }));
+    expect(cpu("web-01")).toHaveAttribute("aria-expanded", "true");
+    expect(lanes()).toBeInTheDocument();
+  });
+
+  it("comes back closed after a filter took it off the list", async () => {
+    const user = userEvent.setup();
+    renderPage({ rows });
+    await user.click(cpu("web-01"));
+
+    // Still listed: a filter that keeps the host keeps it open.
+    const filter = screen.getByPlaceholderText(/filter hosts/i);
+    await user.type(filter, "web");
+    expect(lanes()).toBeInTheDocument();
+
+    await user.clear(filter);
+    await user.type(filter, "db");
+    expect(lanes()).toBeNull();
+    await user.clear(filter);
+    expect(cpu("web-01")).toHaveAttribute("aria-expanded", "false");
+    expect(lanes()).toBeNull();
+  });
+
+  it("comes back closed after a poll without it", async () => {
+    const user = userEvent.setup();
+    const page = (shown: HostRow[]) => (
+      <FleetPage now={NOW} rows={shown} containers={[]} />
+    );
+    const { rerender } = render(page(rows));
+    await user.click(cpu("web-01"));
+    rerender(page([...rows]));
+    expect(lanes()).toBeInTheDocument();
+
+    rerender(page([rows[1]!]));
+    rerender(page(rows));
+    expect(cpu("web-01")).toHaveAttribute("aria-expanded", "false");
+    expect(lanes()).toBeNull();
+  });
+});
+
 describe("FleetPage header", () => {
   // The all-clear is the ABSENCE of the row, and nothing else. A line that
   // only ever reads "nothing needs attention" is a line people stop reading,

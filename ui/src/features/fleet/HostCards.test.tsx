@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { HostCards, orderCards } from "./HostCards";
 import type { HostRow } from "./hostColumns";
 
@@ -112,6 +113,68 @@ describe("HostCards", () => {
     // On the live clock the same host is silent and shows none.
     rerender(<HostCards rows={[makeRow({ last_seen })]} range="24h" />);
     expect(figures()).toEqual([false, false]);
+  });
+
+  describe("opening a host", () => {
+    const two = [
+      makeRow({ id: 1, hostname: "web-01" }),
+      makeRow({ id: 2, hostname: "db-01" }),
+    ];
+    const card = (host: string) => screen.getByRole("article", { name: host });
+    const chart = (host: string, reading: string) =>
+      screen.getByRole("button", { name: `Readings for ${host}: ${reading}` });
+    const lanes = () => screen.queryAllByRole("region", { name: "Readings" });
+
+    it("draws the lanes in place of the card's four charts", async () => {
+      const user = userEvent.setup();
+      render(<HostCards rows={two} range="24h" />);
+      await user.click(chart("web-01", "Traffic"));
+
+      expect(card("web-01")).toHaveClass("hcard", "open");
+      expect(card("db-01")).not.toHaveClass("open");
+      expect(card("web-01").querySelectorAll(".lane")).toHaveLength(4);
+      expect(card("web-01").querySelector(".treading")).toBeNull();
+      expect(screen.queryByRole("dialog")).toBeNull();
+
+      const collapse = within(card("web-01")).getByRole("button");
+      expect(collapse).toHaveAccessibleName("Collapse");
+      expect(collapse).toHaveAttribute("aria-expanded", "true");
+      expect(collapse).toHaveFocus();
+    });
+
+    it("closes from Collapse, and hands the focus back to a chart", async () => {
+      const user = userEvent.setup();
+      render(<HostCards rows={two} range="24h" />);
+      await user.click(chart("web-01", "CPU"));
+      await user.click(screen.getByRole("button", { name: "Collapse" }));
+
+      expect(lanes()).toHaveLength(0);
+      expect(card("web-01")).not.toHaveClass("open");
+      expect(chart("web-01", "CPU")).toHaveFocus();
+    });
+
+    it("closes on Escape, on the button and inside the lanes", async () => {
+      const user = userEvent.setup();
+      render(<HostCards rows={two} range="24h" />);
+      await user.click(chart("web-01", "CPU"));
+      await user.keyboard("{Escape}");
+      expect(lanes()).toHaveLength(0);
+
+      await user.click(chart("web-01", "CPU"));
+      await user.click(within(lanes()[0]!).getByRole("heading"));
+      await user.keyboard("{Escape}");
+      expect(lanes()).toHaveLength(0);
+      expect(chart("web-01", "CPU")).toHaveFocus();
+    });
+
+    it("keeps one card open", async () => {
+      const user = userEvent.setup();
+      render(<HostCards rows={two} range="24h" />);
+      await user.click(chart("web-01", "CPU"));
+      await user.click(chart("db-01", "CPU"));
+      expect(lanes()).toHaveLength(1);
+      expect(card("db-01")).toHaveClass("open");
+    });
   });
 
   it("shows the empty state, not an empty grid, with no hosts", () => {

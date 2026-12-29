@@ -96,18 +96,26 @@ describe("ReadingLanes", () => {
     expect(screen.getByRole("heading")).toHaveTextContent("Readings now");
   });
 
-  // The dialog is the lanes' child to React, and its moves bubble there. The
-  // pointer went from the lanes into it without a leave of its own.
-  it("goes back to now while an enlarged chart is open over it", () => {
+  it("draws four plain charts, none of them a button", () => {
     render(<ReadingLanes row={makeRow()} range="6h" />);
+    expect(document.querySelectorAll(".lane-plot svg.spark")).toHaveLength(4);
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  // Under a fleet row the lanes name their host, until a moment is read.
+  it("takes a heading and an id from whoever opened it", () => {
+    render(
+      <ReadingLanes
+        row={makeRow()}
+        range="6h"
+        title="Readings of web-01"
+        id="lanes-1"
+      />,
+    );
+    expect(lanes()).toHaveAttribute("id", "lanes-1");
+    expect(screen.getByRole("heading")).toHaveTextContent("Readings of web-01");
     fireEvent.pointerMove(lanes(), { clientX: 2 + (WIDTH - 4) * 0.25 });
-    fireEvent.click(
-      screen.getByRole("button", { name: "Enlarge CPU for web-01" }),
-    );
-    fireEvent.pointerMove(screen.getByRole("dialog"), { clientX: 300 });
-    expect(document.querySelector(".lanes-title")).toHaveTextContent(
-      "Readings now",
-    );
+    expect(screen.getByRole("heading").textContent).toMatch(/^Readings at /);
   });
 
   // What went wrong and what was changed on the machine. An ordinary restart

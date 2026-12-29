@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type KeyboardEvent } from "react";
 import {
   Table,
   UNSORTED,
@@ -8,11 +8,16 @@ import {
 import { AlertMute } from "../host/AlertMute";
 import type { Mutes } from "../host/useMutes";
 import { FleetEmptyState } from "./fleetEmptyState";
+import { SEP } from "../../lib/title";
+import { ReadingLanes } from "../host/tabs/ReadingLanes";
 import {
   FindingLine,
+  OpenHostContext,
   hostColumns,
   byAttention,
+  lanesId,
   marksOf,
+  useOpenHost,
   type FindingsOf,
   type HostRow,
   type Range,
@@ -45,6 +50,10 @@ export interface HostTableProps {
   findings?: FindingsOf;
   /** The fleet's mutes. Without them no finding offers one. */
   mutes?: Mutes;
+  /** The host whose reading lanes are open, and the setter for it. Without
+   * the setter the list keeps its own. */
+  openHost?: string | null;
+  onOpenHost?: (id: string | null) => void;
 }
 
 /**
@@ -57,6 +66,9 @@ export interface HostTableProps {
  * the name (markOf reads hostMark), critical before warning in the order the
  * card view uses (byAttention). A fleet with nothing wrong is one table with
  * no split at all.
+ *
+ * One host at a time is open, over both tables: its four readings as lanes
+ * under its row and its findings.
  *
  * Rows are keyed by host id rather than by position. The page above sorts
  * and filters this list, and two hosts in different sites may share a
@@ -72,9 +84,12 @@ export function HostTable({
   filtered = false,
   findings,
   mutes,
+  openHost,
+  onOpenHost,
 }: HostTableProps) {
   // One list in two tables: a click on either header orders both.
   const sort = useState<SortCycle>(UNSORTED);
+  const host = useOpenHost(openHost, onOpenHost);
   if (rows.length === 0) {
     // An empty <table> renders as a bare header rail, which reads as a
     // loading glitch rather than as "this hub has no hosts yet".
@@ -87,8 +102,39 @@ export function HostTable({
   // eslint-disable-next-line react-hooks/purity -- ages are shown against the clock at render; a test passes now
   const at = now ?? new Date();
 
+  const lanesOf = (row: HostRow) => {
+    const id = String(row.id);
+    if (host.open !== id) return [];
+    const close = (event: KeyboardEvent<HTMLElement>) => {
+      if (event.key !== "Escape") return;
+      event.currentTarget
+        .closest("table")
+        ?.querySelector<HTMLElement>(`[aria-controls="${lanesId(id)}"]`)
+        ?.focus();
+      host.toggle(id);
+    };
+    return [
+      {
+        key: "lanes",
+        content: (
+          // Focusable by a click, so Escape still reaches it after the reader
+          // has pressed inside the lanes; not a Tab stop.
+          <div className="hostlanes" tabIndex={-1} onKeyDown={close}>
+            <ReadingLanes
+              id={lanesId(id)}
+              row={row}
+              range={range}
+              now={now}
+              title={`Readings${SEP}${row.hostname}`}
+            />
+          </div>
+        ),
+      },
+    ];
+  };
+
   return (
-    <>
+    <OpenHostContext value={host}>
       {flagged.length > 0 && (
         <Table
           className="hosttable flagged"
@@ -102,8 +148,8 @@ export function HostTable({
           )}
           rows={byAttention(flagged, markFor)}
           rowKey={(row) => row.id}
-          rowDetails={(row) =>
-            (findings?.(row) ?? []).map((finding) => ({
+          rowDetails={(row) => [
+            ...(findings?.(row) ?? []).map((finding) => ({
               key: finding.kind,
               content: (
                 <div className="attn-row">
@@ -117,8 +163,9 @@ export function HostTable({
                   )}
                 </div>
               ),
-            }))
-          }
+            })),
+            ...lanesOf(row),
+          ]}
         />
       )}
       {healthy.length > 0 && (
@@ -134,8 +181,9 @@ export function HostTable({
           )}
           rows={healthy}
           rowKey={(row) => row.id}
+          rowDetails={lanesOf}
         />
       )}
-    </>
+    </OpenHostContext>
   );
 }
