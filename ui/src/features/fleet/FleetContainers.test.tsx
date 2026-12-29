@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
 import { ABSENT } from "../../lib/format";
 import { groupLabels } from "../../testing/groups";
 import {
@@ -32,6 +33,10 @@ function makeRow(overrides: Partial<ContainerRow> = {}): ContainerRow {
   };
 }
 
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
 describe("containerColumns", () => {
   it("carries a Host column fleet-wide and drops it on a single host", () => {
     expect(containerColumns({ showHost: true }).map((c) => c.header)).toContain(
@@ -44,6 +49,57 @@ describe("containerColumns", () => {
 });
 
 describe("FleetContainers", () => {
+  // The rows stand in groups here, one stack per host, and one figure is open
+  // across all of them.
+  it("expands a chart under its row, one at a time, and follows the poll", async () => {
+    const fetchStub = vi.fn();
+    vi.stubGlobal("fetch", fetchStub);
+    const api = makeRow({
+      container_key: "web/api",
+      name: "api",
+      cpu: [10, 100],
+      mem: [1e8, 2e8],
+    });
+    const cron = makeRow({
+      id: 2,
+      container_key: "jobs/cron",
+      name: "cron",
+      host_id: 8,
+      hostname: "web-01",
+      cpu: [1, 2],
+      mem: [1e8, 1e8],
+    });
+    const button = (name: string) => screen.getByRole("button", { name });
+    const figure = (name: string) => screen.queryByRole("group", { name });
+    const ink = (el: HTMLElement) =>
+      el.querySelector("svg path[data-line]")!.getAttribute("stroke");
+
+    const { rerender } = render(<FleetContainers rows={[api, cron]} />);
+    const cell = button("Expand CPU for cron");
+    await userEvent.click(cell);
+
+    const open = figure("CPU · cron")!;
+    expect(cell).toHaveAttribute("aria-expanded", "true");
+    expect(open.closest("tr.xp-row")!.previousElementSibling).toBe(
+      cell.closest("tr"),
+    );
+    expect(ink(open)).toBe(ink(cell));
+    // The fleet's peak, which is the other row's.
+    expect(within(open).getByText("100%")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    rerender(<FleetContainers rows={[api, { ...cron, cpu: [2, 60] }]} />);
+    // At cursor, then latest.
+    expect(
+      within(figure("CPU · cron")!).getAllByRole("cell")[1],
+    ).toHaveTextContent("60%");
+
+    await userEvent.click(button("Expand Memory for api"));
+    expect(figure("CPU · cron")).toBeNull();
+    expect(figure("Memory · api")).toBeInTheDocument();
+    expect(fetchStub).not.toHaveBeenCalled();
+  });
+
   it("renders the same row plus a Host column", () => {
     render(<FleetContainers rows={[makeRow()]} showHost />);
 

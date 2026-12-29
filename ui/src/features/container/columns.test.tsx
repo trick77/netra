@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { ABSENT } from "../../lib/format";
 import { Table } from "../../ui/Table";
 import { userEvent } from "@testing-library/user-event";
@@ -42,18 +42,145 @@ function makeRow(overrides: Partial<ContainerRow> = {}): ContainerRow {
   };
 }
 
-function renderRows(
+function listOf(
   rows: ContainerRow[],
   options: Parameters<typeof containerColumns>[0] = {},
 ) {
-  return render(
+  return (
     <Table
       columns={containerColumns(options)}
       rows={rows}
       rowKey={(row) => `${row.host_id}:${row.container_key}`}
-    />,
+    />
   );
 }
+
+function renderRows(
+  rows: ContainerRow[],
+  options: Parameters<typeof containerColumns>[0] = {},
+) {
+  return render(listOf(rows, options));
+}
+
+describe("a row's chart, expanded", () => {
+  const answered = {
+    from: "2026-08-09T14:00:00Z",
+    to: "2026-08-10T14:00:00Z",
+  };
+  const web = makeRow({
+    cpu: [10, 20, 15],
+    mem: [1e8, 2e8, 1.9e8],
+    mem_limit_bytes: 2e8,
+    window: answered,
+  });
+  const db = makeRow({
+    id: 2,
+    container_key: "shop/db",
+    name: "shop-db-1",
+    cpu: [5, 100, 50],
+    mem: [3e8, 4e8, 4e8],
+    window: answered,
+  });
+
+  const button = (name: string) => screen.getByRole("button", { name });
+  const figure = (name: string) => screen.queryByRole("group", { name });
+  /** The row of the list a figure stands under. */
+  const rowOver = (el: HTMLElement) =>
+    el.closest("tr.xp-row")!.previousElementSibling as HTMLElement;
+  /** What a chart is painted in: its fill and its line. */
+  const inks = (el: HTMLElement) => ({
+    fill: el.querySelector("svg path[fill^='var(']")!.getAttribute("fill"),
+    line: el.querySelector("svg path[data-line]")!.getAttribute("stroke"),
+  });
+  const valueTicks = (el: HTMLElement) =>
+    [...el.querySelectorAll("text.axislab")].map((t) => t.textContent);
+  const linePath = (el: HTMLElement) =>
+    el.querySelector("svg path[data-line]")!.getAttribute("d");
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("opens under its own row, in no dialog, and fetches nothing", async () => {
+    const fetchStub = vi.fn();
+    vi.stubGlobal("fetch", fetchStub);
+    renderRows([web, db], { cpuMax: 100, memMax: 4e8 });
+    expect(button("Expand CPU for shop-web-1")).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+
+    await userEvent.click(button("Expand CPU for shop-web-1"));
+
+    expect(button("Expand CPU for shop-web-1")).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(rowOver(figure("CPU · shop-web-1")!)).toContainElement(
+      button("Expand CPU for shop-web-1"),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(fetchStub).not.toHaveBeenCalled();
+  });
+
+  it("draws the cell's readings, colour and shared ceiling", async () => {
+    renderRows([web, db], { cpuMax: 100, memMax: 4e8 });
+    const cell = button("Expand CPU for shop-web-1");
+
+    await userEvent.click(cell);
+
+    const open = figure("CPU · shop-web-1")!;
+    expect(inks(open)).toEqual(inks(cell));
+    // The list's ceiling: the row's own peak is 20.
+    expect(valueTicks(open)).toContain("100%");
+    // At cursor, latest, min, max, mean.
+    expect(
+      within(open)
+        .getAllByRole("cell")
+        .map((td) => td.textContent),
+    ).toEqual([ABSENT, "15%", "10%", "20%", "15%"]);
+  });
+
+  it("keeps a memory cell's severity colour and its own limit", async () => {
+    renderRows([web, db], { cpuMax: 100, memMax: 4e8 });
+    const cell = button("Expand Memory for shop-web-1");
+
+    await userEvent.click(cell);
+
+    const open = figure("Memory · shop-web-1")!;
+    expect(inks(open)).toEqual(inks(cell));
+    // 95 % of its limit: not the hue the row beside it is drawn in.
+    expect(inks(cell)).not.toEqual(inks(button("Expand Memory for shop-db-1")));
+    expect(valueTicks(open)).toContain("200 MB");
+    expect(valueTicks(open)).not.toContain("400 MB");
+  });
+
+  it("is replaced by a chart opened in another row", async () => {
+    renderRows([web, db], { cpuMax: 100, memMax: 4e8 });
+    await userEvent.click(button("Expand CPU for shop-web-1"));
+
+    await userEvent.click(button("Expand Memory for shop-db-1"));
+
+    expect(figure("CPU · shop-web-1")).toBeNull();
+    expect(rowOver(figure("Memory · shop-db-1")!)).toContainElement(
+      button("Expand Memory for shop-db-1"),
+    );
+    expect(document.querySelectorAll("tr.xp-row")).toHaveLength(1);
+  });
+
+  it("redraws with the readings the next poll brings", async () => {
+    const options = { cpuMax: 100, memMax: 4e8 };
+    const { rerender } = renderRows([web, db], options);
+    await userEvent.click(button("Expand CPU for shop-web-1"));
+    const before = linePath(figure("CPU · shop-web-1")!);
+
+    rerender(listOf([{ ...web, cpu: [20, 15, 80] }, db], options));
+
+    const open = figure("CPU · shop-web-1")!;
+    expect(linePath(open)).not.toBe(before);
+    expect(within(open).getAllByRole("cell")[1]).toHaveTextContent("80%");
+  });
+});
 
 describe("composeIdentity", () => {
   it("splits a compose key into project and service", () => {

@@ -107,8 +107,8 @@ import {
 export type ContainerRow = Container & {
   host_id: number;
   hostname: string;
-  /** The window the hub answered for this row's host, for the enlarged
-   * view's time axis. Absent, the dialog draws no time axis rather than
+  /** The window the hub answered for this row's host, for the expanded
+   * figure's time axis. Absent, the figure draws no time axis rather than
    * inventing one. */
   window?: { from: string; to: string } | null;
   /** CPU percent and memory bytes over the window, when they have been
@@ -257,7 +257,7 @@ export function containerState(
  * 30-day chart and a list drawing a one-hour chart both get that same figure,
  * and only one of them can honestly call it "this window".
  *
- * Equal, not "close enough": these are the discrete ranges of RAIL_RANGES, so
+ * Equal, not "close enough": these are the discrete ranges a page offers, so
  * there is no near-miss to accommodate, and a rule that accepted one would
  * have to decide how wrong is acceptable. Null when they differ, which is the
  * case deriveState already has words for.
@@ -738,12 +738,10 @@ function MemoryCell({
   row,
   memMax,
   range,
-  ranges,
 }: {
   row: ContainerRow;
   memMax: number;
   range: Range;
-  ranges?: readonly Range[];
 }) {
   // Wrapped, for the reason When's absent branch is: Table dims a cell whose
   // own output IS the marker string, and this one's is an element, so the
@@ -794,7 +792,6 @@ function MemoryCell({
           // floor of the chart.
           max={ownLimit ?? memMax}
           range={range}
-          ranges={ranges}
           color={trendColor(severity)}
           width={width}
           height={height}
@@ -820,12 +817,10 @@ function CpuCell({
   row,
   cpuMax,
   range,
-  ranges,
 }: {
   row: ContainerRow;
   cpuMax: number;
   range: Range;
-  ranges?: readonly Range[];
 }) {
   if (row.cpu === undefined || row.cpu.length === 0)
     return <span className="absent">{ABSENT}</span>;
@@ -853,7 +848,6 @@ function CpuCell({
           window={row.window ?? null}
           max={cpuMax}
           range={range}
-          ranges={ranges}
           color={trendColor(pct === null ? null : "ok")}
           width={width}
           height={height}
@@ -1004,12 +998,7 @@ export interface ContainerColumnsOptions {
    */
   cpuMax?: number;
   memMax?: number;
-  /**
-   * The ranges the PAGE behind this list offers, for the chart a reader
-   * enlarges out of a trend cell. The two lists sit on pages with different
-   * sets -- the fleet stops at 24h, a host page goes to 7d -- so the dialog
-   * must not be able to ask for a window its own page could not express.
-   */
+  /** Not read: an expanded chart draws the page's own window and no other. */
   ranges?: readonly Range[];
   /**
    * Adds the purge action, on gone rows only.
@@ -1040,7 +1029,6 @@ export function containerColumns({
   cpuMax,
   memMax,
   range = "24h",
-  ranges,
   onPurge,
   purgeConfirming = null,
   purgeBusy = null,
@@ -1101,9 +1089,7 @@ export function containerColumns({
       width: CONTENT_WIDTH,
       // The fleet row's own cell: the silhouette in the reading's severity
       // hue, the segmented bar, the figure, and what it is a share OF.
-      cell: (row) => (
-        <CpuCell row={row} cpuMax={cpuMax ?? 1} range={range} ranges={ranges} />
-      ),
+      cell: (row) => <CpuCell row={row} cpuMax={cpuMax ?? 1} range={range} />,
       // The SHARE of the host, not the raw percentage, so the column orders
       // the way the bars in it read. Sorting on cpu_pct ranked a container
       // using 90 % of one core above one using 600 % of a 32-thread box --
@@ -1127,12 +1113,7 @@ export function containerColumns({
       header: "Memory",
       width: CONTENT_WIDTH,
       cell: (row) => (
-        <MemoryCell
-          row={row}
-          memMax={memMax ?? 1}
-          range={range}
-          ranges={ranges}
-        />
+        <MemoryCell row={row} memMax={memMax ?? 1} range={range} />
       ),
       // Bytes, not percent of limit: sorting on the percentage would drop
       // every unlimited container into the unknown group, which on most
