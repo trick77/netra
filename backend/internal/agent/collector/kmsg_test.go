@@ -277,6 +277,59 @@ func TestKmsgFoldsABurstAboutOneDeviceIntoOneEvent(t *testing.T) {
 	}
 }
 
+// The event shows the record that names the cause, not the one that came first.
+func TestKmsgShowsTheMostTellingRecordOfABurst(t *testing.T) {
+	const (
+		failed  = "sd 4:0:0:0: [sde] tag#12 FAILED Result: hostbyte=DID_OK driverbyte=DRIVER_OK cmd_age=9s"
+		sense   = "sd 4:0:0:0: [sde] tag#12 Sense Key : Medium Error [current]"
+		cause   = "sd 4:0:0:0: [sde] tag#12 Add. Sense: Unrecovered read error - auto reallocate failed"
+		ataOpen = "ata5.00: exception Emask 0x0 SAct 0x0 SErr 0x0 action 0x0"
+		ataCmd  = "ata5.00: failed command: READ DMA EXT"
+		ataErr  = "ata5.00: error: { UNC }"
+	)
+	start := time.Unix(1_800_000_000, 0).UTC()
+	now := start
+	var records [][]byte
+	testee := collector.NewKmsg("/dev/kmsg", "")
+	testee.SetSourceForTest(
+		func() (collector.KmsgSource, error) { return &liveSource{pending: &records}, nil },
+		func() (time.Duration, error) { return time.Hour, nil },
+		func() time.Time { return now },
+	)
+	scrape := func(lines ...string) map[string]any {
+		t.Helper()
+		for i, line := range lines {
+			records = append(records, rec(3, uint64(i), int64(i), line))
+		}
+		res, err := testee.Collect(context.Background())
+		if err != nil {
+			t.Fatalf("Collect: %v", err)
+		}
+		messages := map[string]any{}
+		for _, ev := range res.Events {
+			messages[ev.GetSubject()] = detailOf(t, ev)["message"]
+		}
+		return messages
+	}
+
+	got := scrape(failed, sense, cause, failed, ataOpen, ataCmd, ataErr)
+	if len(got) != 2 || got["sde"] != cause || got["ata5.00"] != ataErr {
+		t.Errorf("messages = %v, want %q and %q", got, cause, ataErr)
+	}
+
+	// Held through the quiet window, a later vague record does not replace it.
+	now = start.Add(time.Minute)
+	if got := scrape(failed, cause); len(got) != 0 {
+		t.Fatalf("inside the quiet window: %v, want nothing", got)
+	}
+	now = start.Add(2 * time.Minute)
+	scrape(failed)
+	now = start.Add(collector.KmsgSuppressWindowForTest + time.Minute)
+	if got := scrape(); got["sde"] != cause {
+		t.Errorf("rollup message = %v, want %q", got["sde"], cause)
+	}
+}
+
 // Two devices in one burst stay two events.
 //
 // Folding is keyed on what the event is ABOUT, so an incident touching sdd and

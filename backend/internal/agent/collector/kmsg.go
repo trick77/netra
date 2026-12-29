@@ -472,6 +472,21 @@ type kmsgClass struct {
 	// nameable thing -- a device, an array, a process. Absent, the event is
 	// about the host as a whole and the subject is stored NULL.
 	re *regexp.Regexp
+	// telling lists what names the cause, best first, where one incident is
+	// several matching records. The kernel opens with that a command failed
+	// and says why only further down, so the first record is the wrong one to
+	// show for the fold.
+	telling []string
+}
+
+// rank orders the records of one fold by how much they say, 0 the least.
+func (c kmsgClass) rank(message string) int {
+	for i, s := range c.telling {
+		if strings.Contains(message, s) {
+			return len(c.telling) - i
+		}
+	}
+	return 0
 }
 
 // kmsgClasses is the allowlist, in match order: the first hit wins, so a
@@ -505,6 +520,7 @@ var kmsgClasses = []kmsgClass{
 		Severity: "critical",
 		re: regexp.MustCompile(
 			`^(?P<subj>ata[0-9]+(?:\.[0-9]+)?): (?:exception Emask|SError:|failed command:|error: \{|hard resetting link|COMRESET failed|device reported invalid CHS)`),
+		telling: []string{"error: {", "failed command:"},
 	},
 	{
 		Type:     "nvme_error",
@@ -517,6 +533,7 @@ var kmsgClasses = []kmsgClass{
 		Severity: "critical",
 		re: regexp.MustCompile(
 			`^sd [0-9:]+: \[(?P<subj>sd[a-z]+)\].*(?:Unrecovered read error|Medium Access Timeout|Critical Medium Error|Medium Error|FAILED Result|timing out command)`),
+		telling: []string{"Unrecovered read error", "Medium Error", "Medium Access Timeout"},
 	},
 
 	// --- md: only the failures ---------------------------------------------
@@ -654,7 +671,7 @@ var virtualIface = regexp.MustCompile(`^(?:veth|br-|docker[0-9]|virbr|tap|tun|vn
 
 // classifyKmsg maps a record onto the allowlist, or reports that nothing
 // matched.
-func classifyKmsg(rec kmsgRecord) (typ, subject, severity string, ok bool) {
+func classifyKmsg(rec kmsgRecord) (class kmsgClass, subject string, ok bool) {
 	for _, c := range kmsgClasses {
 		m := c.re.FindStringSubmatch(rec.Message)
 		if m == nil {
@@ -669,12 +686,12 @@ func classifyKmsg(rec kmsgRecord) (typ, subject, severity string, ok bool) {
 			// Matched, and deliberately dropped rather than falling through to
 			// a later pattern: a veth's link state is not an event, and no
 			// other entry would describe it any better.
-			return "", "", "", false
+			return kmsgClass{}, "", false
 		}
 
-		return c.Type, subject, c.Severity, true
+		return c, subject, true
 	}
-	return "", "", "", false
+	return kmsgClass{}, "", false
 }
 
 // foldKey is what makes two records the same event.
@@ -695,12 +712,14 @@ type suppression struct {
 	// held counts records folded away while suppressed, reported on the next
 	// event so the fold is visible rather than silent.
 	held int
-	// message is the most recent sample seen while suppressed, so a rollup
-	// emitted with no new record still says something concrete.
+	// message is the record that says most about the incident: the first of
+	// its rank within a scrape, the newest across scrapes. A rollup emitted
+	// with no new record still says something concrete.
 	message string
-	// severity and priority belong to that sample, for the same reason.
+	// severity, priority and rank belong to that record.
 	severity string
 	priority int
+	rank     int
 	// last is when the most recent held record happened.
 	last time.Time
 }
@@ -731,19 +750,23 @@ func (k *Kmsg) eventsFor(records []kmsgRecord, now time.Time, up time.Duration) 
 	order := make([]foldKey, 0, len(records))
 
 	for _, rec := range records {
-		typ, subject, severity, ok := classifyKmsg(rec)
+		class, subject, ok := classifyKmsg(rec)
 		if !ok {
 			continue
 		}
 
-		key := foldKey{Type: typ, Subject: subject}
+		key := foldKey{Type: class.Type, Subject: subject}
 		ts := kmsgWallClock(rec.Mono, now, up)
+		rank := class.rank(rec.Message)
 
 		f, seen := folds[key]
 		if !seen {
-			f = &suppression{message: rec.Message, severity: severity, priority: rec.Priority, last: ts}
+			f = &suppression{}
 			folds[key] = f
 			order = append(order, key)
+		}
+		if !seen || rank > f.rank {
+			f.message, f.severity, f.priority, f.rank = rec.Message, class.Severity, rec.Priority, rank
 		}
 		f.held++
 		f.last = ts
@@ -776,7 +799,7 @@ func (k *Kmsg) eventsFor(records []kmsgRecord, now time.Time, up time.Duration) 
 
 		if s, quiet := k.suppress[key]; quiet && now.Before(s.until) {
 			// Still inside this key's quiet window: keep the count and the
-			// newest sample, say nothing.
+			// most telling sample, say nothing.
 			k.hold(key, f, now)
 			continue
 		}
@@ -799,8 +822,8 @@ func (k *Kmsg) eventsFor(records []kmsgRecord, now time.Time, up time.Duration) 
 }
 
 // hold folds this scrape's records into a key's quiet window instead of
-// emitting them, keeping the newest sample so a later rollup has something
-// concrete to say.
+// emitting them, keeping the most telling sample, the newest among equals, so
+// a later rollup has something concrete to say.
 //
 // Reached two ways -- the key spoke recently, or this scrape has already
 // emitted its cap -- and both mean the same thing to the operator: the records
@@ -812,7 +835,10 @@ func (k *Kmsg) hold(key foldKey, f *suppression, now time.Time) {
 		k.suppress[key] = s
 	}
 	s.held += f.held
-	s.message, s.severity, s.priority, s.last = f.message, f.severity, f.priority, f.last
+	s.last = f.last
+	if f.rank >= s.rank {
+		s.message, s.severity, s.priority, s.rank = f.message, f.severity, f.priority, f.rank
+	}
 }
 
 // flushExpired emits a rollup for every key whose quiet window has closed with
