@@ -3,7 +3,7 @@
 // definition is that adding a column there is what puts it on the page.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { HostTable } from "./HostTable";
 import { hostColumns, type HostRow } from "./hostColumns";
 
@@ -147,6 +147,14 @@ describe("HostTable", () => {
         .closest("tr")!
         .previousElementSibling!.querySelector(".host-cell-name")?.textContent;
 
+    /** Takes the focus into the lanes, as the start of a text selection does:
+     * the button goes down and no click follows. */
+    const holdInLanes = (user: UserEvent) =>
+      user.pointer({
+        keys: "[MouseLeft>]",
+        target: within(lanes()[0]!).getByRole("heading"),
+      });
+
     const two = [
       makeRow({ id: 1, hostname: "web-01" }),
       makeRow({ id: 2, hostname: "db-01" }),
@@ -230,7 +238,7 @@ describe("HostTable", () => {
       expect(chart("web-01", "Memory")).toHaveFocus();
 
       await user.click(chart("web-01", "Memory"));
-      await user.click(within(lanes()[0]!).getByRole("heading"));
+      await holdInLanes(user);
       expect(chart("web-01", "Memory")).not.toHaveFocus();
       await user.keyboard("{Escape}");
       expect(lanes()).toHaveLength(0);
@@ -241,7 +249,7 @@ describe("HostTable", () => {
       const user = userEvent.setup();
       render(<HostTable rows={two} range="24h" />);
       await user.click(chart("web-01", "Filesystem"));
-      await user.click(within(lanes()[0]!).getByRole("heading"));
+      await holdInLanes(user);
       await user.keyboard("{Escape}");
       expect(lanes()).toHaveLength(0);
       expect(chart("web-01", "Filesystem")).toHaveFocus();
@@ -262,7 +270,7 @@ describe("HostTable", () => {
       const traffic = chart("web-01", "Traffic");
       const disk = chart("web-01", "Filesystem");
       await user.click(memory);
-      await user.click(within(lanes()[0]!).getByRole("heading"));
+      await holdInLanes(user);
       for (const trend of [cpu, memory, traffic]) trend.hidden = true;
       await user.keyboard("{Escape}");
       expect(lanes()).toHaveLength(0);
@@ -283,7 +291,7 @@ describe("HostTable", () => {
         />,
       );
       expect(opener).not.toBeInTheDocument();
-      await user.click(within(lanes()[0]!).getByRole("heading"));
+      await holdInLanes(user);
       await user.keyboard("{Escape}");
       expect(lanes()).toHaveLength(0);
       expect(chart("web-01", "CPU")).toHaveFocus();
@@ -325,6 +333,61 @@ describe("HostTable", () => {
       expect(lanes()).toHaveLength(1);
       expect(openRow()).toBe("web-01");
       expect(chart("db-01", "CPU")).toHaveAttribute("aria-expanded", "false");
+    });
+
+    it("closes on a press in its lanes or beside a finding, not on Mute", async () => {
+      const user = userEvent.setup();
+      const { container } = render(
+        <HostTable
+          rows={two}
+          range="24h"
+          severity={(row) => (row.id === 2 ? "warning" : null)}
+          findings={(row) =>
+            row.id !== 2
+              ? []
+              : [
+                  {
+                    hostId: "2",
+                    hostname: "db-01",
+                    severity: "warning",
+                    since: "2026-08-10T13:00:00Z",
+                    evidence: null,
+                    tab: "storage",
+                    kind: "disk",
+                    label: "Filesystem nearly full",
+                    what: "/var is 91% full",
+                    mute: { kind: "disk", subject: "var", open: true },
+                  },
+                ]
+          }
+          mutes={{
+            mutes: [],
+            loadError: null,
+            liftErrors: [],
+            lifting: new Set(),
+            lift: async () => {},
+            add: () => {},
+            refresh: () => {},
+          }}
+        />,
+      );
+      const finding = container.querySelector(".attn-row")!;
+
+      // Closed, the line beside a finding opens nothing.
+      await user.click(finding);
+      expect(lanes()).toHaveLength(0);
+
+      await user.click(chart("db-01", "Memory"));
+      await user.click(within(lanes()[0]!).getByRole("heading"));
+      expect(lanes()).toHaveLength(0);
+      expect(chart("db-01", "Memory")).toHaveFocus();
+
+      await user.click(chart("db-01", "Memory"));
+      await user.click(screen.getByRole("button", { name: /^mute/i }));
+      expect(lanes()).toHaveLength(1);
+
+      await user.click(finding);
+      expect(lanes()).toHaveLength(0);
     });
 
     it("redraws the open lanes from the next poll's rows", async () => {

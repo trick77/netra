@@ -4228,9 +4228,12 @@ td > .chartwrap.as-button {
 /* The area around a chart that opens it too (PressRow): the row holding one
    chart, or of several the cell each is in. The row's own hover marks the
    first; a cell adds its veil over that, so the two targets of one row read
-   apart from the row and from each other. */
+   apart from the row and from each other. The opened area, which closes on a
+   press (closeOnPress), has the pointer alone: a ground that changed on hover
+   would flicker under the chart's cursor. */
 [data-press="row"],
-[data-press="cell"] > :has(.chartwrap.as-button) {
+[data-press="cell"] > :has(.chartwrap.as-button),
+[data-press="open"] {
   cursor: pointer;
 }
 [data-press="cell"] > :has(.chartwrap.as-button):hover {

@@ -122,7 +122,11 @@ describe("Expandable", () => {
   it("closes on Escape inside the figure and hands the focus back", async () => {
     render(<Rows />);
     await userEvent.click(button("CPU a"));
-    await userEvent.click(within(figure("CPU a")!).getByText("CPU a"));
+    // The button down and no click, as at the start of a text selection.
+    await userEvent.pointer({
+      keys: "[MouseLeft>]",
+      target: within(figure("CPU a")!).getByText("CPU a"),
+    });
     expect(figure("CPU a")).toHaveFocus();
 
     await userEvent.keyboard("{Escape}");
@@ -221,6 +225,72 @@ describe("Expandable", () => {
 
     await userEvent.click(button("CPU"));
     expect(figure("CPU")).toBeNull();
+  });
+
+  it("closes on a press anywhere in the opened area, and opens again", async () => {
+    render(<Rows />);
+    const grounds = [
+      () => within(figure("CPU a")!).getByText("CPU a"),
+      () => figure("CPU a")!.querySelector("svg.spark")!,
+      () => within(figure("CPU a")!).getByText("Latest"),
+      () => figure("CPU a")!,
+      // The slot's padding, outside the figure.
+      () => document.querySelector(".xp-block")!,
+    ];
+    for (const ground of grounds) {
+      await userEvent.click(button("CPU a"));
+      expect(figure("CPU a")).toBeInTheDocument();
+
+      await userEvent.click(ground());
+
+      expect(figure("CPU a")).toBeNull();
+      expect(button("CPU a")).toHaveFocus();
+    }
+  });
+
+  it("closes on a press with no row above it", async () => {
+    render(<Trend title="CPU" />);
+    await userEvent.click(button("CPU"));
+    await userEvent.click(within(figure("CPU")!).getByText("Latest"));
+    expect(figure("CPU")).toBeNull();
+  });
+
+  it("leaves the open figure of another scope alone", async () => {
+    render(
+      <>
+        <Rows rows={["a"]} />
+        <Rows rows={["b"]} />
+      </>,
+    );
+    await userEvent.click(button("CPU a"));
+    await userEvent.click(button("CPU b"));
+
+    await userEvent.click(within(figure("CPU a")!).getByText("Latest"));
+
+    expect(figure("CPU a")).toBeNull();
+    expect(figure("CPU b")).toBeInTheDocument();
+  });
+
+  it("stays open for a press on its (i) and what that says", async () => {
+    render(<Trend title="CPU" about="Time spent busy." />);
+    await userEvent.click(button("CPU"));
+    await userEvent.click(screen.getByRole("button", { name: "About CPU" }));
+    await userEvent.click(screen.getByRole("tooltip"));
+    expect(figure("CPU")).toBeInTheDocument();
+  });
+
+  it("stays open for a press that ends a text selection", async () => {
+    render(<Rows />);
+    await userEvent.click(button("CPU a"));
+    const latest = within(figure("CPU a")!).getByText("Latest");
+
+    window.getSelection()!.selectAllChildren(latest);
+    fireEvent.click(latest);
+    expect(figure("CPU a")).toBeInTheDocument();
+
+    window.getSelection()!.removeAllRanges();
+    fireEvent.click(latest);
+    expect(figure("CPU a")).toBeNull();
   });
 
   it("explains the chart beside the figure's title, where told how", async () => {
@@ -322,15 +392,26 @@ describe("PressRow", () => {
     expect(figure("Rate")).toBeNull();
   });
 
-  it("leaves a link, a button and the open figure their own press", async () => {
+  it("leaves a link and a button their own press", async () => {
     render(<Pressed charts={["Rate"]} />);
     await userEvent.click(screen.getByRole("link", { name: "details" }));
     await userEvent.click(screen.getByRole("button", { name: "Mute" }));
     expect(figure("Rate")).toBeNull();
+  });
 
+  // The press reaches the row too, through the portal, and closing twice
+  // would open it again.
+  it("closes once for a press in the figure or the cell around it", async () => {
+    render(<Pressed charts={["Rate"]} />);
     await userEvent.click(screen.getByText("eth0"));
     await userEvent.click(within(figure("Rate")!).getByText("Latest"));
-    expect(figure("Rate")).toBeInTheDocument();
+    expect(figure("Rate")).toBeNull();
+    expect(button("Rate")).toHaveFocus();
+
+    await userEvent.click(screen.getByText("eth0"));
+    await userEvent.click(document.querySelector(".xp-row > td")!);
+    expect(figure("Rate")).toBeNull();
+    expect(button("Rate")).toHaveFocus();
   });
 
   it("does not take the end of a text selection for a press", () => {
