@@ -20,6 +20,7 @@ import {
   seriesWhenDue,
   usePoll,
   type HeldSeries,
+  type Poll,
 } from "./lib/poll";
 import {
   rangeFromSearch,
@@ -36,6 +37,7 @@ import {
 } from "./lib/range";
 import { RANGE_KEY, writePref } from "./lib/prefs";
 import { EmptyState } from "./ui/EmptyState";
+import { PollNotice } from "./ui/PollNotice";
 import { BarSearch } from "./ui/CommandPalette";
 import {
   FleetPage,
@@ -354,6 +356,10 @@ function Screen({
     case "container":
       return (
         <ContainerScreen
+          // A different container is a different page, for the reason
+          // HostPage is keyed: usePoll keeps the last data across a change of
+          // subject, and one container's charts would stand under another.
+          key={`${route.hostId}/${route.key}`}
           hostId={route.hostId}
           containerKey={route.key}
           search={search}
@@ -379,6 +385,25 @@ function Screen({
   }
 }
 
+function sessionExpired(error: Error | null): boolean {
+  return error instanceof ApiError && error.status === 401;
+}
+
+/** The poll as a page draws its failure: an expired session is left out, the
+ * redirect answers that one. */
+function drawable<T>(poll: Poll<T>): Poll<T> {
+  return sessionExpired(poll.error) ? { ...poll, error: null } : poll;
+}
+
+/**
+ * The clock for a page whose poll has failed: when its data was last true.
+ * Against the running clock every host would read "offline" three minutes
+ * into a hub outage. Undefined while the poll is well: the page's own clock.
+ */
+function frozenNow(poll: Poll<{ at: Date }>): Date | undefined {
+  return poll.error === null ? undefined : poll.data?.at;
+}
+
 /**
  * A 401 means the session expired, which is a routing decision rather than
  * something to render: every screen hands its poll error here, and the one
@@ -387,11 +412,7 @@ function Screen({
  */
 function useAuthRedirect(error: Error | null, go: Go, route: Route) {
   useEffect(() => {
-    if (
-      error instanceof ApiError &&
-      error.status === 401 &&
-      route.name !== "login"
-    ) {
+    if (sessionExpired(error) && route.name !== "login") {
       go("/login", { replace: true });
     }
   }, [error, go, route.name]);
@@ -642,7 +663,8 @@ function FleetScreen({
         containers,
         conditions,
         unreachable,
-        at: new Date().toISOString(),
+        // The browser's clock, like every `now`: see frozenNow.
+        at: new Date(),
       };
     },
     POLL_MS,
@@ -697,49 +719,62 @@ function FleetScreen({
   // "no hosts yet" empty state. Every one of those is a claim about a fleet
   // nobody has asked about yet, and they were all on screen for the length
   // of the first request before the real numbers replaced them.
-  if (poll.loading && poll.data === null)
-    return <p className="note">Loading…</p>;
+  const shown = drawable(poll);
+  if (poll.data === null)
+    return shown.error === null ? (
+      <p className="note">Loading…</p>
+    ) : (
+      <PollNotice poll={shown} />
+    );
 
   return (
-    <FleetPage
-      mutes={mutes}
-      rows={rows}
-      entity={entity}
-      // The other list is a page now, so switching entity is navigation and
-      // not a parameter write. The filter does not travel with it: an
-      // attention kind is read against one vocabulary, and carrying "silent"
-      // across would land on the other page's meaning of the word.
-      onEntityChange={(next) => go(next === "containers" ? "/containers" : "/")}
-      attention={attention}
-      // "" clears the parameter -- withParam drops an empty value, so the
-      // unfiltered fleet is the bare URL rather than /?attn=all.
-      onAttentionChange={(next) => setParam("attn", next === "all" ? "" : next)}
-      // Built from the CURRENT query string and THIS page's path, so the list
-      // the reader is on survives a cmd-click or a copied link -- withParam
-      // drops the value when it is empty, which is how "all" becomes the bare
-      // URL rather than ?attn=all.
-      attentionHref={(next) =>
-        base + withParam(search, "attn", next === "all" ? "" : next)
-      }
-      conditionRows={poll.data?.conditions?.conditions ?? []}
-      catalogue={catalogue}
-      containers={poll.data?.containers}
-      containerError={
-        poll.data && poll.data.unreachable > 0
-          ? `${poll.data.unreachable} host${poll.data.unreachable === 1 ? "" : "s"} could not be asked for containers`
-          : null
-      }
-      // All or nothing, like the containers: one request answers for the whole
-      // fleet, so either it was asked or it was not. A page that silently
-      // shows no conditions because the call failed is exactly the "green
-      // because nobody looked" failure this engine exists to prevent, so it
-      // says so instead.
-      conditionError={
-        poll.data && poll.data.conditions === null
-          ? "Netra could not be asked what is wrong"
-          : null
-      }
-    />
+    <>
+      <PollNotice poll={shown} />
+      <FleetPage
+        now={frozenNow(shown)}
+        mutes={mutes}
+        rows={rows}
+        entity={entity}
+        // The other list is a page now, so switching entity is navigation and
+        // not a parameter write. The filter does not travel with it: an
+        // attention kind is read against one vocabulary, and carrying "silent"
+        // across would land on the other page's meaning of the word.
+        onEntityChange={(next) =>
+          go(next === "containers" ? "/containers" : "/")
+        }
+        attention={attention}
+        // "" clears the parameter -- withParam drops an empty value, so the
+        // unfiltered fleet is the bare URL rather than /?attn=all.
+        onAttentionChange={(next) =>
+          setParam("attn", next === "all" ? "" : next)
+        }
+        // Built from the CURRENT query string and THIS page's path, so the list
+        // the reader is on survives a cmd-click or a copied link -- withParam
+        // drops the value when it is empty, which is how "all" becomes the bare
+        // URL rather than ?attn=all.
+        attentionHref={(next) =>
+          base + withParam(search, "attn", next === "all" ? "" : next)
+        }
+        conditionRows={poll.data?.conditions?.conditions ?? []}
+        catalogue={catalogue}
+        containers={poll.data?.containers}
+        containerError={
+          poll.data && poll.data.unreachable > 0
+            ? `${poll.data.unreachable} host${poll.data.unreachable === 1 ? "" : "s"} could not be asked for containers`
+            : null
+        }
+        // All or nothing, like the containers: one request answers for the whole
+        // fleet, so either it was asked or it was not. A page that silently
+        // shows no conditions because the call failed is exactly the "green
+        // because nobody looked" failure this engine exists to prevent, so it
+        // says so instead.
+        conditionError={
+          poll.data && poll.data.conditions === null
+            ? "Netra could not be asked what is wrong"
+            : null
+        }
+      />
+    </>
   );
 }
 
@@ -849,7 +884,7 @@ function ContainerScreen({
       // and holding that would keep its charts empty for a whole bucket
       // while the listing beside them says it is running.
       if (metrics.series.length === 0) heldMetrics.current = null;
-      return { host, containers, metrics };
+      return { host, containers, metrics, at: new Date() };
     },
     POLL_MS,
     [hostId, containerKey, range],
@@ -870,15 +905,23 @@ function ContainerScreen({
     container ? displayTitle(container) : containerKey,
   );
 
-  if (poll.loading && poll.data === null)
-    return <p className="note">Loading…</p>;
-  if (poll.data === null || container === undefined) {
+  const shown = drawable(poll);
+  if (poll.data === null)
+    return shown.error === null ? (
+      <p className="note">Loading…</p>
+    ) : (
+      <PollNotice poll={shown} />
+    );
+  if (container === undefined) {
     return (
-      <EmptyState
-        icon={Prohibition}
-        title="No such container"
-        body={`${containerKey} is not among the containers this host reported.`}
-      />
+      <>
+        <PollNotice poll={shown} />
+        <EmptyState
+          icon={Prohibition}
+          title="No such container"
+          body={`${containerKey} is not among the containers this host reported.`}
+        />
+      </>
     );
   }
 
@@ -887,31 +930,35 @@ function ContainerScreen({
   const hostRow = poll.data.host;
 
   return (
-    <ContainerPage
-      container={container}
-      host={{
-        id: hostRow.id,
-        hostname: hostRow.hostname,
-        // The clock "gone" is measured against, so a host that is merely
-        // offline does not offer to purge everything it runs.
-        last_seen: hostRow.last_seen,
-        // Reporting is judged on the hub's clock, as the fleet does.
-        received_at: hostRow.received_at,
-        intermittent: hostRow.intermittent,
-        // For the same rule the lists apply: a host that cannot collect
-        // containers at all reports no container samples, and nothing on it
-        // is gone. See containerIsGone.
-        capabilities: hostRow.capabilities,
-      }}
-      containerNetwork={poll.data.host.capabilities?.container_network}
-      metrics={poll.data.metrics as MetricsResponse}
-      range={range}
-      onRangeChange={chooseRange}
-      fetchMetrics={fetchContainerMetrics}
-      // The page's subject is gone once purged, so the only sensible place
-      // to be afterwards is the host it ran on.
-      onPurged={() => go(`/hosts/${hostRow.id}/containers`)}
-    />
+    <>
+      <PollNotice poll={shown} />
+      <ContainerPage
+        now={frozenNow(shown)}
+        container={container}
+        host={{
+          id: hostRow.id,
+          hostname: hostRow.hostname,
+          // The clock "gone" is measured against, so a host that is merely
+          // offline does not offer to purge everything it runs.
+          last_seen: hostRow.last_seen,
+          // Reporting is judged on the hub's clock, as the fleet does.
+          received_at: hostRow.received_at,
+          intermittent: hostRow.intermittent,
+          // For the same rule the lists apply: a host that cannot collect
+          // containers at all reports no container samples, and nothing on it
+          // is gone. See containerIsGone.
+          capabilities: hostRow.capabilities,
+        }}
+        containerNetwork={poll.data.host.capabilities?.container_network}
+        metrics={poll.data.metrics as MetricsResponse}
+        range={range}
+        onRangeChange={chooseRange}
+        fetchMetrics={fetchContainerMetrics}
+        // The page's subject is gone once purged, so the only sensible place
+        // to be afterwards is the host it ran on.
+        onPurged={() => go(`/hosts/${hostRow.id}/containers`)}
+      />
+    </>
   );
 }
 
@@ -973,6 +1020,7 @@ function EventsScreen({ search, go }: { search: string; go: Go }) {
         events,
         hosts,
         truncated: events.length >= EVENT_LIMITS[filters.range],
+        at: new Date(),
       };
     },
     POLL_MS,
@@ -980,25 +1028,33 @@ function EventsScreen({ search, go }: { search: string; go: Go }) {
   );
   useAuthRedirect(poll.error, go, { name: "events" });
 
+  const shown = drawable(poll);
+  if (shown.error !== null && poll.data === null)
+    return <PollNotice poll={shown} />;
+
   return (
-    <EventsPage
-      events={(poll.data?.events ?? []) as Event[]}
-      truncated={poll.data?.truncated ?? false}
-      hosts={(poll.data?.hosts ?? []).map((h: Host) => ({
-        id: h.id,
-        hostname: h.hostname,
-      }))}
-      filters={filters}
-      // replace, not push: a filter edit is not a place, and pushing one
-      // entry per keystroke turns Back into an undo of typing rather than a
-      // way out of the page.
-      onFiltersChange={(next) => {
-        // The range half of a filter change is also a preference, so it is
-        // remembered as well as put in the URL -- that is what carries it to
-        // the next page you open.
-        if (next.range !== filters.range) writePref(RANGE_KEY, next.range);
-        go("/events?" + filtersToQuery(next), { replace: true });
-      }}
-    />
+    <>
+      <PollNotice poll={shown} />
+      <EventsPage
+        now={frozenNow(shown)}
+        events={(poll.data?.events ?? []) as Event[]}
+        truncated={poll.data?.truncated ?? false}
+        hosts={(poll.data?.hosts ?? []).map((h: Host) => ({
+          id: h.id,
+          hostname: h.hostname,
+        }))}
+        filters={filters}
+        // replace, not push: a filter edit is not a place, and pushing one
+        // entry per keystroke turns Back into an undo of typing rather than a
+        // way out of the page.
+        onFiltersChange={(next) => {
+          // The range half of a filter change is also a preference, so it is
+          // remembered as well as put in the URL -- that is what carries it to
+          // the next page you open.
+          if (next.range !== filters.range) writePref(RANGE_KEY, next.range);
+          go("/events?" + filtersToQuery(next), { replace: true });
+        }}
+      />
+    </>
   );
 }

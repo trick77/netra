@@ -31,7 +31,7 @@ import {
   type Unit,
 } from "../../lib/api";
 import { Badge } from "../../ui/Badge";
-import { Button } from "../../ui/Button";
+import { PollNotice } from "../../ui/PollNotice";
 import { HostMutes } from "./HostMutes";
 import { useMutes } from "./useMutes";
 import { Segmented } from "../../ui/Segmented";
@@ -296,13 +296,6 @@ const NO_DATA: TabData = {
 };
 
 /**
- * A per-request failure yields null instead of rejecting the whole load.
- * One family the hub cannot answer must not blank the seven panels beside
- * it -- and a null reaches the tab as "nothing to draw", which is exactly
- * what it means. A failure of the host detail itself is different: that
- * one is surfaced as an error, because without it there is no page.
- */
-/**
  * The step one family is asked for over a range: the range's own, except
  * SMART at 30d.
  *
@@ -326,10 +319,17 @@ export function familyColumns(family: string): string[] | undefined {
   return family === "container" ? CONTAINER_TREND_COLUMNS : undefined;
 }
 
-function orNull<T>(p: Promise<T>): Promise<T | null> {
-  return p.then(
-    (v) => v,
-    () => null,
+/**
+ * An inventory with no answer yet, or whose request failed: the tables read an
+ * empty list as "this host has none", which only an answer can say.
+ */
+function Unread({ label, failed }: { label: string; failed: boolean }) {
+  return (
+    <section aria-label={label}>
+      <p className="note">
+        {failed ? `${label} could not be read.` : "Loading…"}
+      </p>
+    </section>
   );
 }
 
@@ -379,8 +379,16 @@ export function HostPage({
   // traffic gauges and told the Overview it last reported four minutes ago --
   // on the next render of any kind, which is a tab click. A record judged
   // against a live clock has to move with it.
-  const hostPoll = usePoll(() => getHost(hostId), POLL_MS, [hostId]);
-  const host = hostPoll.data;
+  const hostPoll = usePoll(
+    async () => ({ record: await getHost(hostId), at: new Date() }),
+    POLL_MS,
+    [hostId],
+  );
+  const host = hostPoll.data?.record ?? null;
+  // While the record cannot be refreshed, the moment it was last true: against
+  // the running clock the badge would call the host offline three minutes into
+  // a hub outage.
+  const frozen = hostPoll.error === null ? undefined : hostPoll.data?.at;
   // The host, then the tab: two tabs of one host still read apart. A rename
   // from the agents page shows on the next poll.
   useTabTitle(host?.hostname, HOST_TABS.find((t) => t.id === tab)?.label);
@@ -409,9 +417,8 @@ export function HostPage({
   // load below does -- rangeWindow, then getMetrics -- so a widened dialog
   // and a widened page ask the hub the same question.
   //
-  // Unlike the tab load it does NOT swallow failures into null: the dialog
-  // has a chart on screen already and can say the new range failed to load,
-  // where a tab with nothing yet can only render the absence.
+  // Unlike the tab load it does NOT swallow failures: the dialog has a chart
+  // on screen already and says itself that the new range failed to load.
   //
   // useCallback on hostId alone: it is passed to Graphs, which hands it to
   // every panel, and a new identity per render would restart the fetch
@@ -479,8 +486,29 @@ export function HostPage({
       /** The range and the tab alone, which file its windowed families. */
       range: Range;
       tab: HostTab;
+      /** The families whose request failed, as the notice names them. */
+      failed: string[];
     }> => {
       const window = rangeWindow(range);
+      // One family the hub cannot answer must not reject the whole load and
+      // blank the panels beside it. `undefined`, never null: the merges below
+      // skip it, so what is drawn stays, and the notice says it is old.
+      const failed: string[] = [];
+      const orSkip = <T,>(name: string, p: Promise<T>) =>
+        p.catch((): undefined => {
+          failed.push(name);
+        });
+      // A series that failed stays due: the next tick asks again rather than
+      // waiting out a bucket, and the notice stands until it is read.
+      let seriesFailed = false;
+      const seriesOrSkip = <T,>(name: string, p: Promise<T>) =>
+        orSkip(
+          name,
+          p.catch((err: unknown) => {
+            seriesFailed = true;
+            throw err;
+          }),
+        );
       // The SERIES, and only the series, slow down with the range.
       //
       // A chart cannot change faster than its own buckets -- the hub returns
@@ -510,7 +538,8 @@ export function HostPage({
       // saving a request for.
       const metrics = (family: string) =>
         due
-          ? orNull(
+          ? seriesOrSkip(
+              `${family.replaceAll("_", " ")} metrics`,
               getMetrics(hostId, {
                 family,
                 from: window.from,
@@ -527,7 +556,8 @@ export function HostPage({
       // churn reaches it, and the rows lost are the oldest -- exactly the
       // ones someone widening the window is looking for.
       const eventLog = () =>
-        orNull(
+        orSkip(
+          "events",
           getEvents({
             host: hostId,
             since: window.from,
@@ -563,13 +593,13 @@ export function HostPage({
               metrics("filesystem"),
               metrics("net"),
               metrics("container"),
-              orNull(getFilesystems(hostId)),
-              orNull(getUnits(hostId)),
-              orNull(getConditions()),
+              orSkip("filesystems", getFilesystems(hostId)),
+              orSkip("units", getUnits(hostId)),
+              orSkip("conditions", getConditions()),
               eventLog(),
               // For the one line saying an array is being checked or
               // rebuilt, which is what keeps a host's disks busy for hours.
-              orNull(getArrays(hostId)),
+              orSkip("arrays", getArrays(hostId)),
             ]);
             return {
               hostMetrics,
@@ -602,7 +632,7 @@ export function HostPage({
                 metrics("host"),
                 metrics("cpu_core"),
                 metrics("sensor"),
-                orNull(getUnits(hostId)),
+                orSkip("units", getUnits(hostId)),
               ]);
             return {
               hostMetrics,
@@ -630,10 +660,8 @@ export function HostPage({
               hostProtoMetrics,
               netMetrics,
             ] = await Promise.all([
-              orNull(getAddresses(hostId)),
-              // orNull, like every other family: a hub too old to serve this
-              // route leaves the table empty and the rest of the tab intact.
-              orNull(getInterfaces(hostId)),
+              orSkip("addresses", getAddresses(hostId)),
+              orSkip("interfaces", getInterfaces(hostId)),
               metrics("host"),
               // The IP and ICMP MIBs, and the TCP/UDP volume counters, live in
               // their own families because they live in their own tables -- a
@@ -668,16 +696,13 @@ export function HostPage({
               smartMetrics,
               conditions,
             ] = await Promise.all([
-              orNull(getFilesystems(hostId)),
-              // The physical disks under those mounts. orNull, like every
-              // other family: a hub too old to serve the route leaves the
-              // table empty and the rest of the tab intact.
-              orNull(getDrives(hostId)),
-              // The md arrays over those drives. orNull: a hub too old to
-              // serve the route draws no Arrays section.
-              orNull(getArrays(hostId)),
+              orSkip("filesystems", getFilesystems(hostId)),
+              // The physical disks under those mounts.
+              orSkip("drives", getDrives(hostId)),
+              // The md arrays over those drives.
+              orSkip("arrays", getArrays(hostId)),
               // Their checks over the window, for the mismatch chart.
-              orNull(arraySyncsOf(hostId, window)),
+              orSkip("array syncs", arraySyncsOf(hostId, window)),
               metrics("filesystem"),
               metrics("disk_io"),
               // The SMART readings over time, which is what turns the Drives
@@ -689,7 +714,7 @@ export function HostPage({
               // month of every attribute ran into maxPoints.
               metrics("smart"),
               // For the catalogue: the disk rule each mount is judged by.
-              orNull(getConditions()),
+              orSkip("conditions", getConditions()),
             ]);
             return {
               conditions,
@@ -706,13 +731,13 @@ export function HostPage({
             // The list and its metrics, so the tab can show what each
             // container is doing rather than only that it exists.
             const [containers, containerMetrics] = await Promise.all([
-              orNull(getContainers(hostId)),
+              orSkip("containers", getContainers(hostId)),
               metrics("container"),
             ]);
             return { containers, containerMetrics };
           }
           case "packages":
-            return { packages: await orNull(getPackages(hostId)) };
+            return { packages: await orSkip("packages", getPackages(hostId)) };
           case "events":
             return { events: await eventLog() };
         }
@@ -726,7 +751,8 @@ export function HostPage({
       const [families, markerEvents] = await Promise.all([
         load(),
         MARKED_TABS.has(tab) && due
-          ? orNull(
+          ? seriesOrSkip(
+              "events",
               getEvents({
                 host: hostId,
                 since: window.from,
@@ -739,10 +765,11 @@ export function HostPage({
       return {
         families:
           markerEvents === undefined ? families : { ...families, markerEvents },
-        series: due ? { key, at } : null,
+        series: due && !seriesFailed ? { key, at } : null,
         key,
         range,
         tab,
+        failed,
       };
     },
     POLL_MS,
@@ -756,9 +783,9 @@ export function HostPage({
   // more -- which is what the cancelled flag here used to do.
   //
   // A family whose value is `undefined` is one this poll deliberately did not
-  // ask for -- a series whose buckets cannot have moved yet -- so it is
-  // skipped rather than merged: spreading it would write undefined over the
-  // chart already on screen.
+  // ask for -- a series whose buckets cannot have moved yet -- or whose
+  // request failed, so it is skipped rather than merged: spreading it would
+  // write undefined over the chart already on screen.
   //
   // While rendering, once per answer, rather than in an effect: the page never
   // renders an answer's tab without its families.
@@ -776,9 +803,17 @@ export function HostPage({
         }
         return next;
       });
-      setWindowed((prev) =>
-        mergeWindowed(prev, loaded.range, loaded.tab, loaded.families),
+      // A range whose every family failed is not filed as answered: the tab
+      // would swap the range it is drawing for one with nothing in it.
+      const answered = Object.entries(loaded.families).some(
+        ([family, value]) =>
+          value !== undefined && WINDOWED.has(family as keyof TabData),
       );
+      if (answered || loaded.failed.length === 0) {
+        setWindowed((prev) =>
+          mergeWindowed(prev, loaded.range, loaded.tab, loaded.families),
+        );
+      }
     }
   }
 
@@ -810,13 +845,12 @@ export function HostPage({
     [data.markerEvents],
   );
 
-  // Whether the tab in front of the reader has had its first answer yet.
-  // Until it has, a family with nothing in it is loading -- not "not
-  // collected", which is a statement about the host this page cannot make
-  // before the hub has been asked. Never while an older range is drawn in
-  // full: that picture is complete, only not the one picked.
-  const pending =
-    drawn === range && loaded?.key !== `${hostId}:${tab}:${range}`;
+  // What the last answer for this tab and range could not read. A family still
+  // null is one no answer has arrived for: failed when named here, else
+  // loading. Never "not collected", which only the hub can say.
+  const failed =
+    loaded?.key === `${hostId}:${tab}:${range}` ? loaded.failed : [];
+  const anyFailed = failed.length > 0;
   const switching = drawn !== range;
 
   // After commit, so only an answer usePoll accepted counts as fetched.
@@ -839,21 +873,25 @@ export function HostPage({
     refreshTab();
   }, [refreshHost, refreshTab]);
 
+  const notice = (
+    <PollNotice
+      poll={{
+        data: host,
+        error:
+          hostPoll.error ??
+          tabPoll.error ??
+          (anyFailed ? new Error(`no answer for ${failed.join(", ")}`) : null),
+        refresh,
+      }}
+    />
+  );
+
   // Only while there is nothing to show. A poll that fails after the page
   // has rendered leaves the last good record in place -- usePoll's own rule,
   // and the right one here: replacing a host's page with an error because one
   // refresh timed out loses everything the reader was looking at.
   if (hostPoll.error !== null && host === null) {
-    return (
-      <div className="hostpage">
-        <p className="note">
-          This host could not be loaded: {hostPoll.error.message}
-        </p>
-        <Button variant="secondary" onClick={refresh}>
-          Try again
-        </Button>
-      </div>
-    );
+    return <div className="hostpage">{notice}</div>;
   }
 
   if (host === null) {
@@ -864,8 +902,8 @@ export function HostPage({
     );
   }
 
-  const status = hostStatus(host, now);
-  const reporting = isReporting(host, now);
+  const status = hostStatus(host, frozen ?? now);
+  const reporting = isReporting(host, frozen ?? now);
   // Only while the host is still answering. uptime_s is host_current's LAST
   // REPORTED value, not a live clock: a machine that booted and then died
   // stays at "40 s" in the database forever, and rendering that as "rebooted
@@ -886,11 +924,7 @@ export function HostPage({
           live, and the poll that would have unfrozen it is the one that just
           failed. The numbers stay and the page says they have stopped moving;
           how stale they are is the header's own "last seen". */}
-      {hostPoll.error !== null && (
-        <p className="note" role="alert">
-          These readings have stopped refreshing: {hostPoll.error.message}
-        </p>
-      )}
+      {notice}
       {/* The header is identical on every tab -- it is what you are
           looking at, not what you are looking at it through. */}
       <header className="hosthead" aria-label="Host summary">
@@ -949,7 +983,7 @@ export function HostPage({
               <span className="meta">up {duration(host.uptime_s)}</span>
             )}
             <span className="meta">
-              last seen <When iso={host.last_seen} never />
+              last seen <When iso={host.last_seen} now={frozen} never />
             </span>
             {/* One range control for the whole page: every chart on every tab
               is drawn from it, so no tab may grow one of its own. */}
@@ -973,7 +1007,7 @@ export function HostPage({
               but a press would not have moved them either.) What it was
               really for is stated instead: "last seen" says how fresh the
               record is, and the note above says so out loud when a poll has
-              failed. `refresh` stays -- the load-failure "Try again" is a
+              failed. `refresh` stays -- the load-failure "Retry" is a
               retry a reader genuinely has to ask for, and the Containers tab
               calls it after a purge. */}
             {/* The mutes in force, on the title's own line, pushed to its
@@ -1027,6 +1061,7 @@ export function HostPage({
             containerMetrics={data.containerMetrics}
             arrays={data.arrays}
             mutes={mutes}
+            now={frozen}
           />
         )}
         {tab === "system" && (
@@ -1035,7 +1070,7 @@ export function HostPage({
               before any chart. On a healthy host it is one line. */}
             <Units
               rows={data.units}
-              pending={pending}
+              pending={!anyFailed}
               // undefined is a hub too old to say: assume systemd, as before.
               systemd={host.services_total !== null}
             />
@@ -1047,7 +1082,8 @@ export function HostPage({
               events={markers}
               fetchEvents={fetchEvents}
               threads={host.threads}
-              pending={pending}
+              // Read only for a family that is null, so never "not collected".
+              pending
             />
             {/* Below the charts and above the limits: hardware readings after
               the software ones, and still charts rather than the ceilings the
@@ -1077,13 +1113,18 @@ export function HostPage({
               fetchFamily,
               events: markers,
               fetchEvents,
-              pending,
+              // Not plain true: the Collectors card reads it over an answer.
+              pending:
+                data.collectorMetrics === null || data.agentMetrics === null,
             }}
           />
         )}
-        {tab === "containers" && (
+        {tab === "containers" && data.containers === null && (
+          <Unread label="Containers" failed={anyFailed} />
+        )}
+        {tab === "containers" && data.containers !== null && (
           <Containers
-            rows={data.containers ?? []}
+            rows={data.containers}
             // The id AND the name: the rows link to
             // /containers/{host_id}/{key}, and this component is the only
             // party that has both. Without them the tab could not offer a
@@ -1130,10 +1171,18 @@ export function HostPage({
               fetchFamily={fetchFamily}
               events={markers}
               fetchEvents={fetchEvents}
-              pending={pending}
+              pending
             />
-            <Interfaces rows={data.interfaces ?? []} />
-            <Network rows={data.addresses ?? []} />
+            {data.interfaces === null ? (
+              <Unread label="Interfaces" failed={anyFailed} />
+            ) : (
+              <Interfaces rows={data.interfaces} />
+            )}
+            {data.addresses === null ? (
+              <Unread label="Addresses" failed={anyFailed} />
+            ) : (
+              <Network rows={data.addresses} />
+            )}
           </>
         )}
         {tab === "storage" && (
@@ -1151,7 +1200,7 @@ export function HostPage({
                   : null
               }
               lastSeen={host.last_seen}
-              pending={pending}
+              pending
               range={drawn}
               fetchFamily={fetchFamily}
               arrays={data.arrays}
@@ -1159,17 +1208,31 @@ export function HostPage({
               fetchArraySyncs={fetchArraySyncs}
               events={markers}
             />
-            <Drives
-              rows={data.drives ?? []}
-              capabilities={host.capabilities}
-              metrics={data.smartMetrics}
-              range={drawn}
-              fetchFamily={fetchFamily}
-            />
+            {data.drives === null ? (
+              <Unread label="Drive health" failed={anyFailed} />
+            ) : (
+              <Drives
+                rows={data.drives}
+                capabilities={host.capabilities}
+                metrics={data.smartMetrics}
+                range={drawn}
+                fetchFamily={fetchFamily}
+              />
+            )}
           </>
         )}
-        {tab === "packages" && <Packages rows={data.packages ?? []} />}
-        {tab === "events" && <Events events={data.events} />}
+        {tab === "packages" &&
+          (data.packages === null ? (
+            <Unread label="Packages" failed={anyFailed} />
+          ) : (
+            <Packages rows={data.packages} />
+          ))}
+        {tab === "events" &&
+          (data.events === null ? (
+            <Unread label="Events" failed={anyFailed} />
+          ) : (
+            <Events events={data.events} />
+          ))}
       </ChartCursorProvider>
     </div>
   );
