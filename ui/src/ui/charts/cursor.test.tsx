@@ -158,6 +158,41 @@ describe("a section's shared cursor", () => {
     expect(legendOf("Latency")).toHaveTextContent("handshake 3round trip 8");
   });
 
+  it("keeps the unit on the readings, hovered or not", () => {
+    const [a, b] = [
+      line("handshake", "var(--s1)", [1, 2, 3, 4, 5]),
+      line("round trip", "var(--s2)", [6, 7, 8, 9, 10]),
+    ];
+    render(
+      <>
+        <ChartPanel
+          title="Latency"
+          unit="ms"
+          series={[a, b]}
+          window={window1h}
+        />
+        <ChartPanel
+          title="Retransmits"
+          unit="/s"
+          fmt={(n) => (n === null ? "-" : n.toFixed(1))}
+          series={[a]}
+          window={window1h}
+        />
+      </>,
+    );
+    expect(legendOf("Latency")).toHaveTextContent(
+      "handshake 5 msround trip 10 ms",
+    );
+    expect(headerOf("Retransmits")).toHaveTextContent("5.0/s");
+
+    fireEvent.pointerMove(svgOf("Latency"), { clientX: 154, clientY: 50 });
+    expect(legendOf("Latency")).toHaveTextContent(
+      "handshake 3 msround trip 8 ms",
+    );
+    fireEvent.pointerMove(svgOf("Retransmits"), { clientX: 154, clientY: 50 });
+    expect(headerOf("Retransmits")).toHaveTextContent("handshake 3.0 /s");
+  });
+
   it("names what fits in the header where many series go without a legend", () => {
     render(
       <ChartPanel

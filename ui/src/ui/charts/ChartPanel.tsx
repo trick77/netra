@@ -48,7 +48,7 @@ export interface ChartPanelProps {
    * InfoTip, and PanelSpec.about for the copy itself.
    */
   about?: string;
-  /** Printed after the value. Give one only when `fmt` does NOT already
+  /** Printed after every value but the axis's. Give one only when `fmt` does NOT already
    * carry it: percent() and bytes() name their own units, and a panel that
    * passes both renders "12 % %". A rate is the case that needs it -- bytes()
    * formats the magnitude, and only "B/s" says it is per second. */
@@ -327,6 +327,17 @@ export function ChartPanel({
     [series, stacked, mirrored, max, min],
   );
 
+  // A reading in the legend or under the crosshair carries the unit itself.
+  // Beside a legend the header is left with the time, and a unit after that
+  // would be the time's. The axis keeps the bare number.
+  const read = useMemo(
+    () =>
+      unit === undefined
+        ? fmt
+        : (n: number | null) => `${fmt ? fmt(n) : String(n)} ${unit}`,
+    [fmt, unit],
+  );
+
   if (unavailable !== undefined) {
     return (
       <section
@@ -516,7 +527,7 @@ export function ChartPanel({
             index={cursor}
             at={at}
             span={span}
-            fmt={fmt}
+            fmt={read}
             total={stacked === true && mirrored !== true}
             legend={hasLegend({ legend, series, highlight })}
             room={headerRoom}
@@ -562,7 +573,7 @@ export function ChartPanel({
           highlight={highlight}
           stacked={stacked}
           legend={legend}
-          fmt={fmt}
+          fmt={read}
           reference={reference}
           mirrored={mirrored}
           label={`${title} over time`}

@@ -12,7 +12,13 @@ import {
   seriesTimestamps,
   sumSeries,
 } from "../../lib/metrics";
-import { ABSENT, binaryBytes, bytes, percent } from "../../lib/format";
+import {
+  ABSENT,
+  binaryBytes,
+  bytes,
+  byterate,
+  percent,
+} from "../../lib/format";
 import { type Band } from "../../ui/charts/ChartPanel";
 import {
   CPU_STATE_COLORS,
@@ -798,7 +804,6 @@ export const NETWORK: PanelSpec[] = [
     lead: true,
     about:
       "In and out for the whole host, every interface summed. Which link carried it is the row per interface under this chart, on one shared scale.",
-    unit: "B/s",
     source: "net",
     bases: [
       { base: "rx_bytes", label: "in" },
@@ -816,7 +821,8 @@ export const NETWORK: PanelSpec[] = [
     // interface and would be read as a per-interface fact. Here the reading
     // is already the host's total, which is the case the fleet cell accepts
     // it for.
-    fmt: bytes,
+    // No unit beside it: "1.2 MB B/s" names the byte twice.
+    fmt: byterate,
   },
   // Half of net_samples, stored since the collector was written and drawn
   // nowhere. Traffic reads rx_bytes and tx_bytes and nothing else, so a NIC
