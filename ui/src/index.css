@@ -1355,10 +1355,10 @@ td .fleet-host {
   position: absolute;
   inset: 0;
 }
-/* The cell: of a table, a fleet card's head, a line of the mute list. */
+/* The cell: of a table, a fleet card's head, a mute's label. */
 td:has(.celllink),
 .hcard-head,
-.mutelist li {
+.mutelabel {
   position: relative;
 }
 /* Above the link, being later in the document: what has a press or a tooltip
@@ -1366,8 +1366,7 @@ td:has(.celllink),
 .fleet-host .offmark,
 .host-cell-top :is(.rst, .upmark),
 .host-findings a,
-.hcard-head > .btn,
-.mutelist .btn {
+.hcard-head > .btn {
   position: relative;
 }
 /* A fleet card's head reaches out to the card's edges and down to the first
@@ -4227,9 +4226,11 @@ svg.spark {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  /* Between the lines too, what keeps an Unmute clear of the next label. */
+  gap: var(--space-3);
 }
-.mutelist li {
+.mutelist li,
+.mutelabel {
   display: flex;
   align-items: center;
   flex-wrap: wrap;

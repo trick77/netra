@@ -74,6 +74,19 @@ describe("MuteList", () => {
     );
   });
 
+  // The link covers its label, the box it stands in: host and text are in
+  // it, Unmute is not.
+  it("labels a mute with its host and text, Unmute beside the label", async () => {
+    vi.mocked(api.getMutes).mockResolvedValue([mute({ kind: "silent" })]);
+    render(<MuteList />);
+    const link = await screen.findByRole("link", { name: "kessel" });
+    const label = link.parentElement!;
+    expect(label).toContainElement(
+      screen.getByText("Stopped reporting permanently"),
+    );
+    expect(label).not.toContainElement(screen.getByRole("button"));
+  });
+
   it("says when the mutes could not be read instead of looking empty", async () => {
     vi.mocked(api.getMutes).mockRejectedValue(new Error("internal error"));
     render(<MuteList />);
