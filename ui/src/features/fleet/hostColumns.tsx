@@ -390,7 +390,8 @@ export function HostCell({
             handler: middle-click, copy-link and bookmark all have to work.
             It covers the whole name cell (.celllink), so a press anywhere
             in the cell is a press on the link. The cell only: the rest of
-            the row opens the readings. */}
+            the row opens the readings. In an open card it is the name
+            alone: the head around it closes the card. */}
           {/* `gone` only when the host is not reporting -- see
             .host-cell-name.gone. The name is the last thing left to mark on a
             row whose figures have all gone absent; every other row's name is
@@ -452,9 +453,14 @@ export function HostCell({
           of places.
 
           One line, cut with an ellipsis where the column is narrow: a second
-          line for the country cost height on every row. The link's hover has
-          the whole of it. */}
-        {location !== null && <div className="host-cell-site">{location}</div>}
+          line for the country cost height on every row. The hover has the
+          whole of it: the link's, and in an open card, where the link is the
+          name alone, the line's own. */}
+        {location !== null && (
+          <div className="host-cell-site" title={location}>
+            {location}
+          </div>
+        )}
         {lagging && (
           <div className="host-cell-site">
             {row.last_seen === null ? (

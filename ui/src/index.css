@@ -1371,10 +1371,14 @@ td:has(.celllink),
   position: relative;
 }
 /* A fleet card's head reaches out to the card's edges and down to the first
-   reading. */
+   reading. An open card closes on a press (closeOnPress), its head included,
+   so there the link is the name alone. */
 .hcard-head .celllink::after {
   inset: calc(-1 * var(--space-4)) calc(-1 * var(--space-4))
     calc(-1 * var(--press-spread));
+}
+.hcard.open .celllink::after {
+  content: none;
 }
 /* On the fleet's narrow layout the row holds the padding, not its cells. */
 @media (max-width: 900px) {
