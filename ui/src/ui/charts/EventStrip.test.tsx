@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { ChartCursorProvider, type TimedEvent } from "./cursor";
 import { ChartPanel, type Band } from "./ChartPanel";
 import { closeOnPress } from "./Expandable";
-import { nearestEvent } from "./EventStrip";
+import { worstEvent } from "./EventStrip";
 
 const MIN = 60_000;
 const from = Date.parse("2026-08-10T00:00:00Z");
@@ -79,7 +79,7 @@ const MIDDLE = { clientX: 146, clientY: 50 };
 const EMPTY = { clientX: 72, clientY: 50 };
 
 describe("the events' strip under a lead chart", () => {
-  it("names the event nearest the pointer and counts the others", () => {
+  it("names the worst event at the pointer and counts the others", () => {
     render(<Panel />);
     expect(strip()).toHaveTextContent(/^Point at a marker/);
 
@@ -98,16 +98,51 @@ describe("the events' strip under a lead chart", () => {
     expect(strip()).toHaveTextContent(LONG);
   });
 
-  it("gives a tie in distance to the more severe event", () => {
+  it("names the worst event, of two equally bad the nearer", () => {
     const at = from + 30 * MIN;
-    const info = event(29, "info", "info");
-    const warning = event(31, "warning", "warning");
-    const critical = event(29, "critical", "critical");
-    expect(nearestEvent([info, warning, critical], at)).toBe(critical);
-    expect(nearestEvent([critical, warning, info], at)).toBe(critical);
-    // Distance first: a nearer info line beats them all
-    const nearer = event(30, "info", "nearer");
-    expect(nearestEvent([critical, nearer], at)).toBe(nearer);
+    const info = event(30, "info", "info");
+    const far = event(27, "critical", "far");
+    const near = event(31, "critical", "near");
+    expect(worstEvent([info, far, near], at)).toBe(near);
+    expect(worstEvent([near, far, info], at)).toBe(near);
+    expect(worstEvent([], at)).toBeNull();
+  });
+
+  // Six minutes are one marker here, though two buckets are only two.
+  it("says and pins what the marker's glyph and count promise", () => {
+    const events = [
+      event(28, "info", "first"),
+      event(29, "info", "second"),
+      event(33, "critical", "worst"),
+      // A marker of its own, two buckets from the last of the one before
+      event(35, "info", "next"),
+    ];
+    render(<Panel events={events} />);
+    const marks = [...plot().querySelectorAll("[data-marker]")];
+    expect(marks.map((m) => m.getAttribute("data-count"))).toEqual(["3", "1"]);
+    const on = (mark: Element) => ({
+      clientX: Number(mark.querySelector("line")!.getAttribute("x1")),
+      clientY: 1,
+    });
+
+    fireEvent.pointerMove(plot(), on(marks[0]!));
+    expect(within(strip()).getByRole("img")).toHaveAccessibleName("critical");
+    expect(strip()).toHaveTextContent("worst");
+    expect(strip()).toHaveTextContent("2 more at this point");
+
+    fireEvent.click(plot(), on(marks[0]!));
+    expect(rows().map((r) => r.querySelector(".evtext")!.textContent)).toEqual([
+      "worst",
+      "second",
+      "first",
+    ]);
+    fireEvent.click(plot(), on(marks[0]!));
+
+    fireEvent.pointerMove(plot(), on(marks[1]!));
+    expect(strip()).toHaveTextContent("next");
+    expect(strip()).not.toHaveTextContent("more at this point");
+    fireEvent.click(plot(), on(marks[1]!));
+    expect(rows()).toHaveLength(1);
   });
 
   it("fills in the hovered panel only", () => {

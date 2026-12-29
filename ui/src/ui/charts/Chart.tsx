@@ -193,9 +193,18 @@ export interface ChartProps {
   markers?: readonly ChartMarker[];
   /** A moment to keep marked, 0-1 across the time axis like a marker's. */
   pinned?: number | null;
-  /** Reports a press on the plot and the bucket it hit. The bucket comes from
-   * the press itself: a finger presses without having hovered. */
-  onPress?: (index: number, event: MouseEvent<SVGSVGElement>) => void;
+  /**
+   * Reports the marker the pointer is at, null for none, on every move. Told
+   * from in here for the reason onCursorChange is, and from the pointer
+   * itself: a bucket can be wider than the way from one glyph to the next.
+   */
+  onMarkerChange?: (marker: MarkerGroup | null) => void;
+  /** Reports a press on the plot and the marker it hit, found the same way.
+   * A finger presses without having hovered. */
+  onPress?: (
+    marker: MarkerGroup | null,
+    event: MouseEvent<SVGSVGElement>,
+  ) => void;
   /** Whether a press where the pointer is now would do something. */
   pressable?: boolean;
   /**
@@ -247,6 +256,7 @@ export function Chart({
   gapRule = false,
   markers = NO_MARKERS,
   pinned = null,
+  onMarkerChange,
   onPress,
   pressable = false,
   mirrorPeak,
@@ -356,13 +366,13 @@ export function Chart({
 
   const count = longest(series);
 
-  // Screen position -> bucket, through the plot rect. Outside it -- over the
+  // Screen position -> 0-1 across the plot rect. Outside it -- over the
   // axis margins -- counts as not hovering, so brushing a label does not
   // leave a rule behind. The marker glyphs straddle the plot's top edge, so
   // with markers the plot reaches up over them. Undefined where there is
   // nothing to map: an image not laid out yet, or no buckets.
   const hitRect = markers.length > 0 ? { ...axisRect, top: 0 } : axisRect;
-  const bucketAt = (
+  const fractionUnder = (
     e: MouseEvent<SVGSVGElement>,
   ): number | null | undefined => {
     const box = e.currentTarget.getBoundingClientRect();
@@ -371,16 +381,27 @@ export function Chart({
     const vy = ((e.clientY - box.top) / box.height) * height;
     if (!contains(hitRect, vx, vy)) return null;
     const span = plotWidth(axisRect);
-    const fraction = span === 0 ? 0 : (vx - axisRect.left) / span;
-    return Math.round(fraction * (count - 1));
+    return span === 0 ? 0 : (vx - axisRect.left) / span;
   };
+  // Two buckets either side, and never less than a group is wide: a finger
+  // needs that much, and so does a crosshair resting on a group's last event.
+  const markerReach = Math.max(
+    markWidth > 0 ? MARKER_GAP_PX / markWidth : 0,
+    count > 1 ? 2 / (count - 1) : 0,
+  );
   const report = (e: MouseEvent<SVGSVGElement>) => {
-    const next = bucketAt(e);
-    if (next !== undefined && next !== cursor) onCursorChange?.(next);
+    const fraction = fractionUnder(e);
+    if (fraction === undefined) return;
+    const next = fraction === null ? null : Math.round(fraction * (count - 1));
+    if (next !== cursor) onCursorChange?.(next);
+    onMarkerChange?.(
+      fraction === null ? null : markerAt(groups, fraction, markerReach),
+    );
   };
   const press = (e: MouseEvent<SVGSVGElement>) => {
-    const index = bucketAt(e);
-    if (index !== undefined && index !== null) onPress?.(index, e);
+    const fraction = fractionUnder(e);
+    if (fraction !== undefined && fraction !== null)
+      onPress?.(markerAt(groups, fraction, markerReach), e);
   };
 
   /* The rect the FURNITURE hangs on.
@@ -1200,6 +1221,30 @@ export const SEVERITY_RANK = { info: 0, warning: 1, critical: 2 } as const;
 /** Markers sharing pixels, drawn as one. */
 export interface MarkerGroup extends ChartMarker {
   count: number;
+  /** Where its last member falls; `fraction` is its first. */
+  last: number;
+}
+
+/**
+ * The marker a point on the time axis is at: the nearest one drawn, within
+ * `reach`. A whole marker or none, never the events around the point, so what
+ * is said about it is what its glyph and its count promise.
+ */
+export function markerAt(
+  groups: readonly MarkerGroup[],
+  fraction: number,
+  reach: number,
+): MarkerGroup | null {
+  let best: MarkerGroup | null = null;
+  let distance = reach;
+  for (const g of groups) {
+    const d = Math.abs(g.fraction - fraction);
+    if (d < distance || (best === null && d === distance)) {
+      best = g;
+      distance = d;
+    }
+  }
+  return best;
 }
 
 /**
@@ -1250,6 +1295,7 @@ export function groupMarkers(
       severity: worst.severity,
       label,
       count: members.length,
+      last: members[members.length - 1]!.fraction,
     };
   });
 }
