@@ -33,16 +33,15 @@ type outage struct {
 	// droppedAtStart is ring.Dropped() when the outage began, so overflow
 	// during it is a delta rather than a lifetime total.
 	droppedAtStart uint64
-	// discarded counts scrapes thrown away by a path that gives up on them
-	// rather than by the ring overflowing: a revoked token dumping the buffer,
-	// or a body the hub will never accept. The ring's own counter cannot see
-	// those -- they leave through AckThrough, which is the same call a success
-	// makes.
+	// discarded counts scrapes given up on rather than evicted by the ring: a
+	// single scrape whose body the hub will never accept. The ring's own
+	// counter cannot see those -- they leave through AckThrough, which is the
+	// same call a success makes.
 	discarded uint64
 	// reason is what this run should be CALLED, once it ends.
 	//
 	// Empty means an ordinary unreachable hub, which is the common case and
-	// needs nothing recorded. The two paths that give up on samples set it,
+	// needs nothing recorded. A rejected token and a refused body set it,
 	// because "the hub was away and came back" is a different sentence with a
 	// different fix -- and because a run that says "unreachable" about a hub
 	// that answered every request is simply wrong.
@@ -111,14 +110,11 @@ type hubDetail struct {
 
 // endOutage emits one event for the run that just finished and clears it.
 //
-// Called ONLY from the successful-flush path, and that is not a convenience --
-// it is the only place an event can be written and survive. A 401 dumps the
-// whole ring (AckThrough(math.MaxUint64)), so an event emitted at that moment
-// goes into the next scrape and is thrown away by the next 401 five minutes
-// later. The comment in that branch already said as much about inventory: "a
-// set emitted here would go straight into the ring and be dumped again on the
-// next attempt". The same is true of this event, which is why the reason is
-// LATCHED there and reported here.
+// Called ONLY from the successful-flush path: until a flush succeeds the run is
+// not over, and neither its duration nor its losses are known. A 401 keeps the
+// buffer and is retried, so an event per failure would report one rejected
+// token many times over. The reason is therefore LATCHED when a flush fails
+// and reported here.
 //
 // The cost is honest and small: a token that is never fixed produces no event,
 // because the agent has no way to deliver one. That host goes silent, and the
@@ -145,9 +141,8 @@ func (c *Client) endOutage() {
 	if lost > 0 {
 		severity = "critical"
 	}
-	// A rejected token is never merely late: the buffer was dumped and an
-	// operator has to act, so it says so even when the arithmetic above found
-	// nothing to count.
+	// A rejected token is critical even when the buffer absorbed all of it: it
+	// does not fix itself, an operator had to act.
 	if reason == reasonTokenRejected && severity == "info" {
 		severity = "critical"
 	}

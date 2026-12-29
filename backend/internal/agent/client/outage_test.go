@@ -126,15 +126,10 @@ func TestNoOutageProducesNoEvent(t *testing.T) {
 	}
 }
 
-// A revoked token is reported ON RECOVERY, not at the moment of the dump, and
-// this test exists because the first version did the opposite.
-//
-// Emitting there looks right and cannot work: the event lands in pendingEvents,
-// rides the NEXT scrape into the ring, and the next 401 five minutes later
-// dumps the ring -- destroying it. The branch's own inventory comment already
-// said as much about a set emitted at that point. So the reason is latched and
-// the first successful flush reports it, with every discarded scrape counted
-// rather than just the handful from the final retry window.
+// A rejected token is reported ON RECOVERY, once, however many 401s the run
+// had: the reason is latched and the first successful flush reports it. The
+// buffer survives the 401s, so nothing is lost, and it is critical all the same
+// because an operator had to act.
 func TestRejectedTokenIsReportedOnceOnRecovery(t *testing.T) {
 	rec := &recorder{}
 	reject := true
@@ -149,10 +144,8 @@ func TestRejectedTokenIsReportedOnceOnRecovery(t *testing.T) {
 
 	c := client.New(testConfig(srv.URL), []collector.Collector{})
 
-	// Two buffered scrapes, then the 401 that throws them away -- twice over,
-	// which is what a real agent does while an operator goes and fixes the
-	// token. The second round is the one that used to destroy the first
-	// round's event.
+	// Two rounds of 401, which is what a real agent sees while an operator goes
+	// and fixes the token: one run, so one event.
 	c.ScrapeOnce(context.Background())
 	c.ScrapeOnce(context.Background())
 	if err := c.Flush(context.Background()); err == nil {
@@ -181,17 +174,14 @@ func TestRejectedTokenIsReportedOnceOnRecovery(t *testing.T) {
 
 	ev := events[0]
 	if got := ev.GetSeverity(); got != "critical" {
-		t.Errorf("severity = %q, want critical: the buffer was discarded", got)
+		t.Errorf("severity = %q, want critical: a rejected token needs an operator", got)
 	}
 	d := hubDetail(t, ev)
 	if d["reason"] != "token-rejected" {
 		t.Errorf("reason = %v, want token-rejected: a config error is not a hub that will be back", d["reason"])
 	}
-	// Three, not one: every scrape discarded across BOTH 401 rounds. Reporting
-	// at the moment of each dump would have counted only the last round, and
-	// the earlier events would not have survived to say otherwise.
-	if got, ok := d["lost"].(float64); !ok || got != 3 {
-		t.Errorf("lost = %v, want 3 -- every scrape discarded across the whole run", d["lost"])
+	if lost, present := d["lost"]; present {
+		t.Errorf("lost = %v, want no such key: the buffer outlives a 401", lost)
 	}
 }
 
