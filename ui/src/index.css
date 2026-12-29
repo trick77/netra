@@ -2072,7 +2072,8 @@ tbody tr:hover .host-cell-name {
 .drivecell .fig {
   font-size: var(--text-micro);
   color: var(--muted);
-  margin-bottom: 2px;
+  /* The chart button's focus ring reaches 4px out. */
+  margin-bottom: 4px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3194,7 +3195,8 @@ td {
   border-bottom: 1px solid var(--border);
   vertical-align: middle;
 }
-tbody tr:last-child td {
+tbody tr:last-child td,
+tbody tr:last-child > th[scope="row"] {
   border-bottom: 0;
 }
 /* No zebra. Every row here already carries its own bands -- a sparkline, a
@@ -4153,6 +4155,11 @@ td > .chartwrap.as-button {
   display: inline-flex;
   width: auto;
 }
+/* On its figure's own ground while that is open: a row holds up to three
+   charts and a chip seventeen tiles, and only one of them is drawn below. */
+.chartwrap.as-button[aria-expanded="true"] {
+  background: var(--band);
+}
 
 /* ── A figure's time axis and statistics (ChartFigure.tsx) ─────────── */
 .xp-x {
@@ -4191,19 +4198,33 @@ td > .chartwrap.as-button {
   text-transform: none;
   letter-spacing: normal;
   color: var(--ink);
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
 }
 /* The first column holds those names, so its header sits over them. */
 .xp-stats thead th:first-child {
   text-align: left;
 }
+/* The container list's first-column gutter is for its own rows. */
+.ctr-list .xp-stats thead th:first-child {
+  padding-left: 8px;
+}
+/* The bare last-row rule also reaches in here when the figure's own row ends
+   the table around it. */
+.xp-stats tbody tr:not(:last-child) > * {
+  border-bottom: 1px solid var(--border);
+}
+/* Out of the flow, not a flex item: the cell stays a table cell, so its rule
+   meets its row's, and a name that wraps wraps beside the swatch. */
+.xp-stats th[scope="row"] {
+  position: relative;
+  padding-left: calc(8px + 9px + var(--space-2));
+}
 .xp-stats th[scope="row"] i {
+  position: absolute;
+  top: calc(6px + (1lh - 9px) / 2);
+  left: 8px;
   width: 9px;
   height: 9px;
   border-radius: 2px;
-  flex: none;
 }
 /* The cursor column is always drawn and reads absent until a bucket is
    hovered, so it is marked as the live reading rather than another statistic.
@@ -4276,6 +4297,16 @@ tbody tr.xp-row:hover:not(.grouprow) {
 .xp-row .xp-fig {
   contain: inline-size;
 }
+/* Where the table is wider than its box and scrolls, the figure keeps to the
+   box: in view whole, and still there when the columns are scrolled. */
+.tablewrap:has(.xp-row) {
+  container-type: inline-size;
+}
+.tablewrap .xp-row .xp-fig {
+  position: sticky;
+  left: var(--space-4);
+  width: calc(100cqi - 2 * var(--space-4));
+}
 .tablewrap .xp-fig svg.spark {
   max-width: 100%;
 }
@@ -4299,18 +4330,28 @@ tbody tr.xp-row:hover:not(.grouprow) {
 .hostlanes {
   padding: var(--space-2) var(--space-4) var(--space-3);
 }
-.hostlanes > .lanes {
-  margin-bottom: 0;
-}
 .hcards > .hcard.open {
   grid-column: 1 / -1;
 }
-/* The card is the frame. */
+/* The row's band or the card is the frame, and its padding the inset. */
+.hostlanes > .lanes,
 .hcard.open .lanes {
   margin-bottom: 0;
-  background: none;
   box-shadow: none;
   border: 0;
+}
+/* Not on a phone, where the lanes keep the ground of their opaque name
+   lines and have no column of names. */
+@media (min-width: 641px) {
+  .hostlanes > .lanes,
+  .hcard.open .lanes {
+    --lane-head: 228px;
+    background: none;
+  }
+  .hostlanes :is(.lanes-title, .lane-head),
+  .hcard.open :is(.lanes-title, .lane-head) {
+    padding-left: 0;
+  }
 }
 /* Focus lands on the opened host from the script only, so that Escape closes
    it. The attribute outranks the [tabindex]:focus-visible ring below. */
