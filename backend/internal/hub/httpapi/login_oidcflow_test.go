@@ -6,6 +6,7 @@ import (
 	"crypto/rsa"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -93,7 +94,10 @@ func signedInHandler(t *testing.T, p *stubProvider) http.Handler {
 	if err != nil {
 		t.Fatalf("NewOIDC: %v", err)
 	}
-	return httpapi.NewLoginHandler("admin-token", svc)
+	lazy := httpapi.NewLazyOIDC(slog.New(slog.DiscardHandler),
+		func(context.Context) (*kitauth.OIDC, error) { return svc, nil })
+	lazy.Run(t.Context())
+	return httpapi.NewLoginHandler("admin-token", lazy)
 }
 
 func TestSignInStartRedirectsAndMintsFlowCookies(t *testing.T) {

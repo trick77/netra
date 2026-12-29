@@ -57,14 +57,18 @@ type loginHandler struct {
 
 	// oidc is nil when BACKEND_OIDC_ISSUER is unset. Every OIDC route checks it
 	// and 404s rather than 500s: a hub without sign-in configured should look
-	// like it has no such endpoint, not like it has a broken one.
-	oidc *kitauth.OIDC
+	// like it has no such endpoint, not like it has a broken one. Configured but
+	// not discovered yet is a 503 instead, see oidcService.
+	oidc *LazyOIDC
 }
+
+// oidcUnreachable names the way in that is left while the provider is down.
+const oidcUnreachable = "The sign-in provider is unreachable. The admin token still works."
 
 // NewLoginHandler returns the /login and /logout routes. They sit OUTSIDE
 // RequireAdmin: this is where an unauthenticated browser is sent, so gating
 // them would loop.
-func NewLoginHandler(adminToken string, svc *kitauth.OIDC) http.Handler {
+func NewLoginHandler(adminToken string, svc *LazyOIDC) http.Handler {
 	h := &loginHandler{
 		adminToken: adminToken,
 		sessions:   NewSessions(adminToken),
@@ -97,26 +101,38 @@ func (h *loginHandler) cover(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, "login-cover.webp", time.Time{}, bytes.NewReader(loginCover))
 }
 
+// oidcService returns the provider, or answers the request itself and returns
+// nil when there is none to use.
+func (h *loginHandler) oidcService(w http.ResponseWriter, r *http.Request) *kitauth.OIDC {
+	if h.oidc == nil {
+		http.NotFound(w, r)
+		return nil
+	}
+	svc := h.oidc.Get()
+	if svc == nil {
+		h.fail(w, r, http.StatusServiceUnavailable, oidcUnreachable)
+	}
+	return svc
+}
+
 // oidcStart sends the browser to the provider, the flow's state, nonce and
 // PKCE verifier in transient cookies (netra_oidc_*).
 func (h *loginHandler) oidcStart(w http.ResponseWriter, r *http.Request) {
-	if h.oidc == nil {
-		http.NotFound(w, r)
-		return
+	if svc := h.oidcService(w, r); svc != nil {
+		svc.Start(w, r)
 	}
-	h.oidc.Start(w, r)
 }
 
 // oidcCallback completes the flow and mints the session. Every failure renders
 // the login page with a generic message; the detail goes to the log, because a
 // caller who reached here with a bad state is as likely probing as mistaken.
 func (h *loginHandler) oidcCallback(w http.ResponseWriter, r *http.Request) {
-	if h.oidc == nil {
-		http.NotFound(w, r)
+	svc := h.oidcService(w, r)
+	if svc == nil {
 		return
 	}
 
-	claims, err := h.oidc.Callback(w, r)
+	claims, err := svc.Callback(w, r)
 	if err == nil {
 		err = h.sessions.Issue(w, claims)
 	}
