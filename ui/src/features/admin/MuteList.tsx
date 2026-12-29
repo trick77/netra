@@ -25,17 +25,21 @@ export function MuteList({ version }: { version?: number }) {
       <ul className="mutelist">
         {mutes.map((m) => (
           <li key={m.id}>
-            <a
-              className="celllink"
-              href={routePath({
-                name: "host",
-                hostId: String(m.host_id),
-                tab: "overview",
-              })}
-            >
-              {m.hostname}
-            </a>
-            <span>{muteText(m)}</span>
+            {/* The link's area. Not the line: a press that misses Unmute must
+                not leave the page, which may be showing a token once. */}
+            <div className="mutelabel">
+              <a
+                className="celllink"
+                href={routePath({
+                  name: "host",
+                  hostId: String(m.host_id),
+                  tab: "overview",
+                })}
+              >
+                {m.hostname}
+              </a>
+              <span>{muteText(m)}</span>
+            </div>
             <Button
               variant="ghost"
               small
