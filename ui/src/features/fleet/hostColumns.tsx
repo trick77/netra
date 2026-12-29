@@ -27,6 +27,7 @@ import {
 } from "../../ui/TrendReading";
 import { UpDownSparkline } from "../../ui/charts/UpDownSparkline";
 import {
+  absolute,
   binaryBytes,
   byterate,
   bytes,
@@ -361,6 +362,17 @@ export function HostCell({
   // Null on almost every row -- healthy is the majority state. See hostMark
   // for which of a host's several truths it picks, and why only one.
   const mark = hostMark(status, worst?.(row) ?? null, sporadic?.(row) ?? false);
+  // Only on a host that has missed a scrape. The page head says once how fresh
+  // the fleet is; an age on every row repeated it.
+  const lagging = isLagging(row, now);
+  // The link lies over both lines, so their hovers are its to carry: the whole
+  // of a location the column cut, and the moment an age stands for.
+  const hover = [
+    location,
+    lagging && row.last_seen !== null
+      ? `last seen ${absolute(row.last_seen)}`
+      : null,
+  ].filter((line) => line !== null);
   return (
     // Its own wrapper rather than .host-cell itself: the container list's
     // name cell is built from .host-cell too, and it has no mark to seat, so
@@ -374,11 +386,11 @@ export function HostCell({
       <OsIcon name={row.os_name ?? null} />
       <div className="host-cell">
         <div className="host-cell-top">
-          {/* The hostname is the way into the host page, and it is an anchor
-            rather than a row click handler: middle-click, copy-link and
-            bookmark all have to work, and a row-wide handler would swallow
-            the text selection someone needs to read an id off the screen.
-            The fleet list had no link into detail at all. */}
+          {/* The way into the host page, and an anchor rather than a click
+            handler: middle-click, copy-link and bookmark all have to work.
+            Its ::after covers the whole name cell (index.css), so a press
+            anywhere in the cell is a press on the link. The cell only: the
+            rest of the row opens the readings. */}
           {/* `gone` only when the host is not reporting -- see
             .host-cell-name.gone. The name is the last thing left to mark on a
             row whose figures have all gone absent; every other row's name is
@@ -393,6 +405,7 @@ export function HostCell({
                   : ""
             }`}
             href={`/hosts/${row.id}/overview`}
+            title={hover.length === 0 ? undefined : hover.join("\n")}
           >
             {row.hostname}
           </a>
@@ -439,16 +452,10 @@ export function HostCell({
           of places.
 
           One line, cut with an ellipsis where the column is narrow: a second
-          line for the country cost height on every row. The hover has the
-          whole of it. */}
-        {location !== null && (
-          <div className="host-cell-site" title={location}>
-            {location}
-          </div>
-        )}
-        {/* Only on a host that has missed a scrape. The page head says once
-            how fresh the fleet is; an age on every row repeated it. */}
-        {isLagging(row, now) && (
+          line for the country cost height on every row. The link's hover has
+          the whole of it. */}
+        {location !== null && <div className="host-cell-site">{location}</div>}
+        {lagging && (
           <div className="host-cell-site">
             {row.last_seen === null ? (
               "never reported"
