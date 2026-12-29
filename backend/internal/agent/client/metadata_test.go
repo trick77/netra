@@ -107,6 +107,90 @@ func TestBuildMetadataLeavesHardwareFactsEmptyWhenProcIsUnreadable(t *testing.T)
 	}
 }
 
+// memoryFixture writes a sysfs memory directory, one memoryN per entry of
+// online holding that text, and returns the root to point AGENT_SYSFS_ROOT at.
+func memoryFixture(t *testing.T, blockSize string, online ...string) string {
+	t.Helper()
+
+	root := t.TempDir()
+	dir := filepath.Join(root, "devices", "system", "memory")
+	// power/ sits beside the blocks on a real kernel and is not one.
+	if err := os.MkdirAll(filepath.Join(dir, "power"), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "block_size_bytes"), []byte(blockSize), 0o644); err != nil {
+		t.Fatalf("write block_size_bytes: %v", err)
+	}
+	for i, state := range online {
+		block := filepath.Join(dir, "memory"+strconv.Itoa(i))
+		if err := os.Mkdir(block, 0o755); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(block, "online"), []byte(state), 0o644); err != nil {
+			t.Fatalf("write online: %v", err)
+		}
+	}
+	return root
+}
+
+func TestBuildMetadataReportsTheInstalledMemory(t *testing.T) {
+	// 128 MiB blocks, sixteen present and two of them offline.
+	online := make([]string, 16)
+	for i := range online {
+		online[i] = "1\n"
+	}
+	online[3], online[11] = "0\n", "0\n"
+
+	md := client.BuildMetadata(config.Config{SysRoot: memoryFixture(t, "8000000\n", online...)})
+
+	if md.MemoryInstalled == nil {
+		t.Fatal("memory_installed is unset, want 14 blocks of 128 MiB")
+	}
+	if got, want := md.GetMemoryInstalled(), uint64(14*128<<20); got != want {
+		t.Errorf("memory_installed = %d, want %d", got, want)
+	}
+
+	// The hash is what makes the hub ask for the block again.
+	without := client.BuildMetadata(config.Config{SysRoot: t.TempDir()})
+	if bytes.Equal(client.HashMetadata(md), client.HashMetadata(without)) {
+		t.Error("memory_installed does not move the metadata hash, so the hub would never ask for it")
+	}
+}
+
+// Unset, never 0 and never MemTotal: the reader has to be able to tell "not
+// known" from a size.
+func TestBuildMetadataLeavesInstalledMemoryUnsetWhenUnknown(t *testing.T) {
+	unreadable := memoryFixture(t, "8000000\n", "1\n", "1\n")
+	if err := os.Remove(filepath.Join(unreadable, "devices", "system", "memory", "memory1", "online")); err != nil {
+		t.Fatalf("remove online: %v", err)
+	}
+
+	for _, tc := range []struct {
+		name string
+		root string
+	}{
+		{"no memory directory", t.TempDir()},
+		{"garbage block size", memoryFixture(t, "lots\n", "1\n")},
+		{"empty block size", memoryFixture(t, "", "1\n")},
+		{"no online block", memoryFixture(t, "8000000\n", "0\n", "0\n")},
+		{"no block at all", memoryFixture(t, "8000000\n")},
+		{"a block that does not say", unreadable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			md := client.BuildMetadata(config.Config{
+				ProcRoot: procFixture(t, "", "MemTotal: 8000 kB\n", "\n"),
+				SysRoot:  tc.root,
+			})
+			if md.MemoryInstalled != nil {
+				t.Errorf("memory_installed = %d, want it unset", md.GetMemoryInstalled())
+			}
+			if md.GetMemoryTotal() != 8000*1024 {
+				t.Errorf("memory_total = %d, want it untouched", md.GetMemoryTotal())
+			}
+		})
+	}
+}
+
 // osReleaseFixture writes an os-release file and returns its path.
 func osReleaseFixture(t *testing.T, body string) string {
 	t.Helper()
