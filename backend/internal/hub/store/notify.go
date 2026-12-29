@@ -16,10 +16,14 @@ import (
 // formatted in (an event passes NULL for the id). A mute bound to a condition
 // covers that row only, not a reopened one with the same subject that a pass
 // reads before the mute is pruned.
+//
+// A mute on mdraid covers the array condition too: it was set to silence that
+// array before the condition took over from the event. coveringMute in
+// ui/src/features/host/mutes.ts mirrors this.
 const mutedSQL = `EXISTS (
 	SELECT 1 FROM alert_mutes m
 	 WHERE m.host_id = %[1]s
-	   AND (m.kind = '' OR m.kind = %[2]s)
+	   AND (m.kind = '' OR m.kind = %[2]s OR (m.kind = 'mdraid' AND %[2]s = 'array'))
 	   AND (m.subject IS NULL OR m.subject = %[3]s)
 	   AND (m.condition_id IS NULL OR m.condition_id = %[4]s)
 	   AND (m.until_ts IS NULL OR m.until_ts > $1))`
@@ -108,8 +112,10 @@ func (s *Store) MarkNotified(ctx context.Context, items []notify.Condition, now 
 }
 
 // CriticalEventsSince returns the critical events newer than since, condition
-// transitions excluded. So is mdraid: the array condition announces a degraded
-// array, and its event would say the same thing twice. See notify.Store.
+// transitions excluded. So is mdraid on a host with md_arrays rows: the array
+// condition announces a degraded array there, and the event would say it twice.
+// An agent before 0.2.0 sends no snapshot, so its host has no rows and no
+// condition, and the event is all there is. See notify.Store.
 func (s *Store) CriticalEventsSince(ctx context.Context, now, since time.Time) ([]notify.Event, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT e.id, e.host_id, coalesce(h.hostname, 'host ' || h.id), e.ts, e.type,
@@ -120,7 +126,9 @@ func (s *Store) CriticalEventsSince(ctx context.Context, now, since time.Time) (
 		 WHERE e.severity = 'critical'
 		   AND e.ts > $2
 		   AND e.detail->>'transition' IS NULL
-		   AND e.type NOT IN ($3, 'mdraid')
+		   AND e.type <> $3
+		   AND (e.type <> 'mdraid'
+		        OR NOT EXISTS (SELECT 1 FROM md_arrays a WHERE a.host_id = e.host_id))
 		 ORDER BY e.ts, e.id`, now, since, notify.EventType)
 	if err != nil {
 		return nil, fmt.Errorf("query critical events: %w", err)

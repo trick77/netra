@@ -348,8 +348,10 @@ func TestIntegrationCriticalEventsSince(t *testing.T) {
 	insert(now.Add(-time.Hour), "disk_error", "critical", `{}`)
 	// A condition transition is announced from the condition, not here.
 	insert(now.Add(-time.Minute), "disk", "critical", `{"transition":"opened"}`)
-	// The array condition announces a degraded array, its event does not.
+	// With a snapshot the array condition announces a degraded array, its
+	// event does not.
 	insert(now.Add(-time.Minute), "mdraid", "critical", `{"degraded":1}`)
+	seedArray(ctx, t, s, host, "md0", now, 1, "idle", nil, nil)
 
 	got, err := s.CriticalEventsSince(ctx, now, now.Add(-notify.Freshness))
 	if err != nil {
@@ -358,6 +360,65 @@ func TestIntegrationCriticalEventsSince(t *testing.T) {
 	if len(got) != 1 || got[0].Type != "nvme_error" || got[0].Subject != "sda" ||
 		got[0].Hostname != "web1" || got[0].Detail["message"] != "controller reset" {
 		t.Fatalf("got %+v", got)
+	}
+}
+
+// A host whose agent sends no md snapshot has no array condition, so its
+// mdraid event still notifies, whatever another host's agent sends.
+func TestIntegrationMdraidEventNotifiesWithoutASnapshot(t *testing.T) {
+	ctx, s := condCtx(t)
+	old := newHost(ctx, t, s, "old-agent")
+	current := newHost(ctx, t, s, "current-agent")
+	now := time.Now().UTC().Truncate(time.Second)
+	seedArray(ctx, t, s, current, "md0", now, 1, "idle", nil, nil)
+	for _, host := range []int32{old, current} {
+		if _, err := s.Pool().Exec(ctx, `
+			INSERT INTO events (host_id, ts, type, subject, detail, severity)
+			VALUES ($1, $2, 'mdraid', 'md0', '{"degraded":1}', 'critical')`,
+			host, now.Add(-time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	got, err := s.CriticalEventsSince(ctx, now, now.Add(-notify.Freshness))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].HostID != old || got[0].Type != "mdraid" || got[0].Subject != "md0" {
+		t.Fatalf("got %+v, want the old agent's event alone", got)
+	}
+}
+
+// A mute set on an array's mdraid events covers its condition too, by the same
+// subject rule, and no other kind.
+func TestIntegrationNotifyMdraidMuteCoversTheArray(t *testing.T) {
+	ctx, s := condCtx(t)
+	one := newHost(ctx, t, s, "one-array")
+	all := newHost(ctx, t, s, "all-arrays")
+	now := time.Now().UTC()
+
+	var open []conditions.Action
+	for _, k := range []conditions.Key{
+		arrayKey(one, "md0"), arrayKey(one, "md1"), arrayKey(all, "md0"), diskKey(all, "md0"),
+	} {
+		open = append(open, conditions.Action{Open: ptr(openFinding(k, conditions.SeverityCritical, now))})
+	}
+	if err := s.ApplyConditions(ctx, open, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Pool().Exec(ctx, `
+		INSERT INTO alert_mutes (host_id, kind, subject) VALUES
+		  ($1, 'mdraid', 'md0'), ($2, 'mdraid', NULL)`, one, all); err != nil {
+		t.Fatal(err)
+	}
+
+	got := map[conditions.Key]bool{}
+	for _, c := range pending(t, s, now, 24*time.Hour) {
+		got[conditions.Key{HostID: c.HostID, Kind: c.Kind, Subject: c.Subject}] = c.Muted
+	}
+	if len(got) != 4 || !got[arrayKey(one, "md0")] || got[arrayKey(one, "md1")] ||
+		!got[arrayKey(all, "md0")] || got[diskKey(all, "md0")] {
+		t.Errorf("muted = %v, want md0 of the first host and the array of the second", got)
 	}
 }
 

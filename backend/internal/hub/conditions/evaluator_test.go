@@ -373,3 +373,50 @@ func TestRunKeepsTickingAfterAHangingPass(t *testing.T) {
 		t.Errorf("log = %q, want the timed-out pass", logged.String())
 	}
 }
+
+// slowFoldStore never finishes its fold; only the context ends it.
+type slowFoldStore struct {
+	fakeStore
+	foldEnded error
+	// scanCtxErr is the state of the context the scan was given.
+	scanCtxErr error
+}
+
+func (s *slowFoldStore) FoldSamples(ctx context.Context) error {
+	<-ctx.Done()
+	s.foldEnded = ctx.Err()
+	return ctx.Err()
+}
+
+func (s *slowFoldStore) ScanConditions(ctx context.Context, now time.Time,
+	open map[conditions.Key]bool, since time.Time) (conditions.Scan, error) {
+	s.scanCtxErr = ctx.Err()
+	return s.fakeStore.ScanConditions(ctx, now, open, since)
+}
+
+// A fold that runs out of time leaves the scan its own, in the same pass.
+func TestASlowFoldDoesNotUseUpThePass(t *testing.T) {
+	started := time.Date(2026, 9, 7, 12, 0, 0, 0, time.UTC)
+	store := &slowFoldStore{fakeStore: fakeStore{scan: silentScan(1)}}
+	e := conditions.New(store, started)
+	e.SetClockForTest(func() time.Time { return started.Add(conditions.WarmUp) })
+	e.SetFoldTimeoutForTest(time.Millisecond)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	ended := make(chan error, 1)
+	go func() { ended <- e.Once(ctx) }()
+	if err := waittest.Recv(t, "the pass ends", ended); err != nil {
+		t.Fatalf("Once: %v", err)
+	}
+	if !errors.Is(store.foldEnded, context.DeadlineExceeded) {
+		t.Errorf("fold ended with %v, want deadline exceeded", store.foldEnded)
+	}
+	if store.passCount() != 1 || store.scanCtxErr != nil {
+		t.Errorf("scans = %d on a context with %v, want one on a live context",
+			store.passCount(), store.scanCtxErr)
+	}
+	if len(store.appliedActions()) != 1 {
+		t.Errorf("actions = %+v, want the silent one", store.appliedActions())
+	}
+}

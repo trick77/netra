@@ -58,6 +58,33 @@ func setupLogging(level string) error {
 	return err
 }
 
+// redeliveryTimeout bounds one redelivery on one channel. Shorter than
+// tknotify.SendTimeout: every pass starts with a redelivery to each channel
+// that is down, and new alerts for the healthy ones wait for it. A first send
+// keeps the full SendTimeout, or a slow mail server would fail every one.
+const redeliveryTimeout = 10 * time.Second
+
+// singleChannels builds each channel URL's two senders. labels are the full
+// set's, so the log and the settings page's test call a channel by the same
+// name.
+func singleChannels(urls, labels []string) ([]notify.Channel, error) {
+	out := make([]notify.Channel, 0, len(urls))
+	for i, u := range urls {
+		first, err := tknotify.NewChannels([]string{u})
+		if err != nil {
+			return nil, notify.URLError([]string{u}, err)
+		}
+		// Its own set: the timeout belongs to the set, not to a send.
+		again, err := tknotify.NewChannels([]string{u})
+		if err != nil {
+			return nil, notify.URLError([]string{u}, err)
+		}
+		again.SetTimeout(redeliveryTimeout)
+		out = append(out, notify.Channel{Label: labels[i], First: first, Redelivery: again})
+	}
+	return out, nil
+}
+
 func run() error {
 	// At the default level first, so a refused config is logged in the same
 	// format as everything after it.
@@ -161,18 +188,11 @@ func run() error {
 		testChannels = channels
 		jobSender = channels
 		notifier := notify.New(s, channels, cfg.HubURL, cfg.Notify.Repeat)
-		// One sender per channel, under the full set's label: that is the name
-		// a partial failure reports.
-		perChannel := make(map[string]notify.Sender, len(cfg.Notify.URLs))
-		for i, label := range channels.Labels() {
-			u := cfg.Notify.URLs[i]
-			single, err := tknotify.NewChannels([]string{u})
-			if err != nil {
-				return notify.URLError([]string{u}, err)
-			}
-			perChannel[label] = single
+		single, err := singleChannels(cfg.Notify.URLs, channels.Labels())
+		if err != nil {
+			return err
 		}
-		notifier.RedeliverThrough(perChannel)
+		notifier.RedeliverThrough(single)
 		// Before the listener, so events an agent replays after this restart
 		// are not mistaken for ones the previous process announced. A failure
 		// is retried by the notifier's own tick.

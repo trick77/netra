@@ -119,6 +119,12 @@ func TestRenderArray(t *testing.T) {
 				"sync_done": 379.0, "sync_total": 1000.0},
 			want: "md0 (1 of 4 members missing, not rebuilding), since",
 		},
+		{
+			name: "nor does a resync",
+			detail: map[string]any{"degraded": 1.0, "raid_disks": 4.0, "sync_action": "resync",
+				"sync_done": 379.0, "sync_total": 1000.0},
+			want: "md0 (1 of 4 members missing, not rebuilding), since",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -163,7 +169,7 @@ func TestRenderOpenedAtLeast(t *testing.T) {
 func TestMutableKind(t *testing.T) {
 	for kind, want := range map[string]bool{
 		"": true, "disk": true, "failed-units": true, "disk_error": true, "array": true,
-		"mdraid": false, "disks": false, "DISK": false,
+		"mdraid": true, "disks": false, "DISK": false,
 	} {
 		if got := notify.MutableKind(kind); got != want {
 			t.Errorf("MutableKind(%q) = %v, want %v", kind, got, want)

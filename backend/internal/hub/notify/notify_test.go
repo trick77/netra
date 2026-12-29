@@ -231,13 +231,19 @@ func TestPartialFailureCountsAsSent(t *testing.T) {
 // fakeChannel is one channel: it counts attempts and keeps, in order, what
 // it accepted.
 type fakeChannel struct {
-	down     bool
+	down bool
+	// downFor is how many more attempts fail before it is back.
+	downFor  int
 	attempts int
 	got      []string
 }
 
 func (c *fakeChannel) Send(title, _ string) error {
 	c.attempts++
+	if c.downFor > 0 {
+		c.downFor--
+		return errors.New("down")
+	}
 	if c.down {
 		return errors.New("down")
 	}
@@ -273,13 +279,44 @@ func redelivering(t *testing.T, st *fakeStore) (a, b *fakeChannel, pass func()) 
 	a, b = &fakeChannel{}, &fakeChannel{}
 	n := notify.New(st, fanOut{a, b}, "", 24*time.Hour)
 	n.SetClockForTest(func() time.Time { return now })
-	n.RedeliverThrough(map[string]notify.Sender{labelA: a, labelB: b})
+	n.RedeliverThrough([]notify.Channel{
+		{Label: labelA, First: a, Redelivery: a},
+		{Label: labelB, First: b, Redelivery: b},
+	})
 	return a, b, func() {
 		t.Helper()
 		if err := n.Once(context.Background()); err != nil {
 			t.Fatal(err)
 		}
 		now = now.Add(time.Minute)
+	}
+}
+
+// The two senders differ in their timeout only, so each must be used for its
+// own kind of send.
+func TestFirstSendAndRedeliveryUseTheirOwnSender(t *testing.T) {
+	st := &fakeStore{conds: []notify.Condition{disk(1, 1, notify.Opened)}}
+	a, first, again := &fakeChannel{}, &fakeChannel{down: true}, &fakeChannel{}
+	n := notify.New(st, &fakeSender{}, "", 24*time.Hour)
+	n.SetClockForTest(func() time.Time { return t0 })
+	n.RedeliverThrough([]notify.Channel{
+		{Label: labelA, First: a, Redelivery: a},
+		{Label: labelB, First: first, Redelivery: again},
+	})
+	pass := func() {
+		t.Helper()
+		if err := n.Once(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	pass()
+	if first.attempts != 1 || again.attempts != 0 {
+		t.Fatalf("new message: first %d, redelivery %d attempts, want 1 and 0", first.attempts, again.attempts)
+	}
+	pass()
+	if first.attempts != 1 || len(again.got) != 1 {
+		t.Errorf("queued message: first %d attempts, redelivery got %q, want 1 and the message", first.attempts, again.got)
 	}
 }
 
@@ -339,8 +376,8 @@ func TestRedeliveryKeepsEveryMessageInOrder(t *testing.T) {
 		st.conds = []notify.Condition{c}
 		before := b.attempts
 		pass()
-		// The oldest queued message (none on the first pass) and the new one.
-		if got := b.attempts - before; got > 2 {
+		// The new message on the first pass, the oldest queued one after it.
+		if got := b.attempts - before; got != 1 {
 			t.Errorf("a pass tried B %d times, want the queue to stop at its first failure", got)
 		}
 	}
@@ -354,6 +391,112 @@ func TestRedeliveryKeepsEveryMessageInOrder(t *testing.T) {
 	pass()
 	if len(b.got) != 4 || fmt.Sprint(b.got) != fmt.Sprint(a.got) {
 		t.Errorf("B got %q, want what A got, in order: %q", b.got, a.got)
+	}
+}
+
+// B comes back between the redelivery and the new message of one pass: the
+// all-clear must still wait behind the problem it clears.
+func TestANewMessageDoesNotOvertakeAQueuedOne(t *testing.T) {
+	st := &fakeStore{conds: []notify.Condition{disk(1, 1, notify.Opened)}}
+	a, b, pass := redelivering(t, st)
+
+	b.down = true
+	pass()
+	b.downFor = 1
+	b.down = false
+	st.conds = []notify.Condition{disk(1, 1, notify.Cleared)}
+	pass()
+	if len(b.got) != 0 || len(a.got) != 2 {
+		t.Fatalf("A got %q, B got %q, want both and none", a.got, b.got)
+	}
+	if len(st.records) != 2 || st.records[1].n.Outcome != notify.Partial ||
+		fmt.Sprint(st.records[1].n.Failed) != fmt.Sprint([]string{labelB}) {
+		t.Errorf("records = %+v, want the all-clear partial without B", st.records)
+	}
+
+	pass()
+	if len(b.got) != 2 || !strings.Contains(b.got[0], "OPEN") || !strings.Contains(b.got[1], "CLEARED") {
+		t.Errorf("B got %q, want opened then cleared", b.got)
+	}
+	pass()
+	if len(a.got) != 2 || len(b.got) != 2 {
+		t.Errorf("A got %q, B got %q, want nothing twice", a.got, b.got)
+	}
+}
+
+// With every other channel failing, a message B only waits for stays pending
+// as a whole. Queued on B as well, B would get it twice.
+func TestAMessageNoChannelTookIsNotQueued(t *testing.T) {
+	st := &fakeStore{conds: []notify.Condition{disk(1, 1, notify.Opened)}}
+	a, b, pass := redelivering(t, st)
+
+	b.down = true
+	pass()
+	a.down = true
+	st.conds = []notify.Condition{disk(1, 1, notify.Cleared)}
+	pass()
+	if len(st.conds) != 1 {
+		t.Fatal("a message no channel took was marked as sent")
+	}
+	if last := st.records[len(st.records)-1]; last.n.Outcome != notify.Failed ||
+		fmt.Sprint(last.n.Failed) != fmt.Sprint([]string{labelA, labelB}) {
+		t.Errorf("record = %+v, want failed on both channels", last)
+	}
+
+	a.down, b.down = false, false
+	pass()
+	pass()
+	if len(a.got) != 2 || len(b.got) != 2 || fmt.Sprint(a.got) != fmt.Sprint(b.got) {
+		t.Errorf("A got %q, B got %q, want opened and cleared once each", a.got, b.got)
+	}
+}
+
+// stuckSender accepts nothing until released.
+type stuckSender struct{ release chan struct{} }
+
+func (s stuckSender) Send(string, string) error {
+	<-s.release
+	return errors.New("timed out")
+}
+
+// countingSender reports each message it accepts.
+type countingSender chan string
+
+func (s countingSender) Send(title, _ string) error {
+	s <- title
+	return nil
+}
+
+// A channel that hangs holds up no message on the other, not even once every
+// slot it has is taken.
+func TestAHangingChannelDoesNotDelayTheOthers(t *testing.T) {
+	const hosts = 20
+	st := &fakeStore{}
+	for i := range int32(hosts) {
+		st.conds = append(st.conds, disk(i+1, i+1, notify.Opened))
+	}
+	stuck := stuckSender{release: make(chan struct{})}
+	release := sync.OnceFunc(func() { close(stuck.release) })
+	t.Cleanup(release)
+	healthy := make(countingSender, hosts)
+	n := notify.New(st, &fakeSender{}, "", 24*time.Hour)
+	n.SetClockForTest(func() time.Time { return t0 })
+	n.RedeliverThrough([]notify.Channel{
+		{Label: labelA, First: stuck, Redelivery: stuck},
+		{Label: labelB, First: healthy, Redelivery: healthy},
+	})
+
+	ended := make(chan error, 1)
+	go func() { ended <- n.Once(context.Background()) }()
+	for range hosts {
+		waittest.Recv(t, "the healthy channel gets every message", healthy)
+	}
+	release()
+	if err := waittest.Recv(t, "the pass ends", ended); err != nil {
+		t.Fatal(err)
+	}
+	if len(st.records) != hosts || st.records[0].n.Outcome != notify.Partial {
+		t.Errorf("records = %+v, want one partial per host", st.records)
 	}
 }
 
