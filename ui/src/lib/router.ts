@@ -153,8 +153,8 @@ export function parseRoute(pathname: string): Route {
     // it is the URL a human types, and the one an external link is most
     // likely to carry.
     if (tab === undefined) return { name: "host", hostId, tab: "overview" };
-    // /hosts/3/chart/<slug> was a real page once. Every chart opens in a
-    // dialog now, so the URL has nowhere of its own to land -- but it is a
+    // /hosts/3/chart/<slug> was a real page once. No chart has a page of its
+    // own now, so the URL has nowhere of its own to land -- but it is a
     // link a reader may have sent, and 404 is the wrong answer to it. It
     // goes to whichever subject tab now draws that panel, which is a better
     // answer than it used to give: it landed on Graphs regardless of which

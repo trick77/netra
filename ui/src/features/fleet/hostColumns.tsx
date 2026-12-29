@@ -12,7 +12,6 @@ import { AttentionLine } from "../../ui/AttentionBand";
 import type { Condition, DiskSeverity, DiskThresholds } from "./conditions";
 import { When } from "../../ui/When";
 import { OsIcon } from "../../ui/OsIcon";
-import type { Band } from "../../ui/charts/StackedSparkline";
 import { Sparkline } from "../../ui/charts/Sparkline";
 import { trendColor } from "../../ui/Meter";
 import {
@@ -50,7 +49,7 @@ export type { Range };
 /**
  * The view-model both renderers consume. `Host` as the read API actually
  * returns it (lib/api.ts), plus everything a later assembly task derives
- * from a host's metrics: pre-built, pre-coloured chart series and the
+ * from a host's metrics: pre-built chart series and the
  * fullest-filesystem summary (never a per-filesystem list -- the Filesystem
  * column shows the one mount that matters and says nothing about the rest,
  * see that column below).
@@ -63,11 +62,8 @@ export type { Range };
  * fetch of providers -- to answer a question the agent had been answering all
  * along.
  *
- * `cpu`/`mem`: bytes/percent-per-second bands, already named and coloured
- * (`var(--sN)`) by whatever builds this row -- this file never invents a
- * hue (spec: no hardcoded colour in a .tsx file). Neither stack is drawn
- * here: the cells draw one silhouette each, `reporting` for CPU and `memUsed`
- * for Memory. `mem_total` (bytes, see lib/api.ts's Host type) is the chart's
+ * The CPU and Memory cells draw one silhouette each, `reporting` and
+ * `memUsed`. `mem_total` (bytes, see lib/api.ts's Host type) is the chart's
  * scale ceiling for Memory, not an extra band -- see the Memory column below
  * for why.
  */
@@ -81,23 +77,20 @@ export type HostRow = Host & {
   /** The window the hub answered, for the reading lanes' time axis. See
    * HostTrends.window for why it is the answer rather than the ask. */
   window: { from: string; to: string } | null;
-  cpu: Band[];
-  mem: Band[];
-  /** cpu_total from the `host` family, for every host -- the one series the
-   * status badge is judged from. See HostTrends.reporting for why it is not
-   * `cpu[0]`. */
+  /** cpu_total from the `host` family, for every host -- the CPU cell's
+   * silhouette and the series the status badge is judged from. See
+   * HostTrends.reporting. */
   reporting: (number | null)[];
   /** mem_used over the window -- the Memory cell's silhouette, and the same
-   * quantity the percentage beside it is a gauge of. See HostTrends.memUsed
-   * for why it is not the top of the `mem` stack. Optional for the same
+   * quantity the percentage beside it is a gauge of. Optional for the same
    * reason `rxPeak` is: a row assembled without it draws an empty chart
    * rather than failing to compile. */
   memUsed?: (number | null)[];
-  // (number | null)[], matching Band.values, because an agent outage inside
-  // the window is a hole in these series too. Typed number[] the row could
-  // not express one, and UpDownSparkline -- which already breaks each side
-  // at its own gaps -- would have drawn a straight line across it: "the host
-  // was down" rendered as "traffic was steady".
+  // (number | null)[], because an agent outage inside the window is a hole in
+  // these series too. Typed number[] the row could not express one, and
+  // UpDownSparkline -- which already breaks each side at its own gaps --
+  // would have drawn a straight line across it: "the host was down" rendered
+  // as "traffic was steady".
   rx: (number | null)[];
   tx: (number | null)[];
   /** The same pair as the bucket peak, the envelope around the mean -- see
@@ -149,16 +142,6 @@ export type HostRow = Host & {
      */
     asOf?: string | null;
   } | null;
-  /** Every filesystem's Use% over the window, one band each.
-   *
-   * Not what the Disk cell draws. The list answers "is this one filling up"
-   * with a single line for the mount the cell already names -- `fullest.series`
-   * above -- because six lines inside a 26px strip are a texture, not a
-   * reading. All of them together are one click away, on the host page's
-   * Filesystem usage panel (chartSpecs.ts). Still assembled: it costs no extra
-   * fetch, `fullest` reads the same response, and the attention band reads
-   * these. */
-  disk: Band[];
 };
 
 /**
@@ -348,14 +331,11 @@ export function HostCell({
    * two different answers. */
   sporadic?: (row: HostRow) => boolean;
 }) {
-  // Judged from row.reporting -- cpu_total, from the `host` family -- and
-  // never from row.cpu[0], which is a per-core band under 32 threads and the
-  // cpu_total fallback above it. Reading cpu[0] judged one host against
-  // cpu_core and its neighbour against host_samples: two relations with
-  // different materialisation lags, so the badge meant a different thing on
-  // adjacent rows of the same page. A host that answers now but keeps
-  // dropping scrapes reads as sporadic rather than healthy; the gaps are
-  // already visible in its sparkline, and this says the same thing in a word.
+  // Judged from row.reporting -- cpu_total, from the `host` family -- so the
+  // badge means the same thing on every row of the page. A host that answers
+  // now but keeps dropping scrapes reads as sporadic rather than healthy; the
+  // gaps are already visible in its sparkline, and this says the same thing
+  // in a word.
   //
   // `now` comes from the page rather than being read off the wall clock here,
   // and that matters now that the mark is the row's only severity mark: the

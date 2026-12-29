@@ -33,15 +33,13 @@ export function InfoTip({ text, label }: InfoTipProps) {
   // it: onClick opens rather than toggles, deliberately -- see below.)
   //
   // The keydown is registered in the CAPTURE phase and stops the event there,
-  // so Escape closes the topmost layer only. Inside the enlarged chart dialog
-  // both this and ChartDetail listen on `document`; without this, one press
-  // closed the tooltip and the dialog under it at once. document is visited
+  // so Escape closes the topmost layer only: what the bubble lies over closes
+  // on Escape too, on an element or on `document` itself. document is visited
   // twice per event -- capture on the way down, bubble on the way back up --
-  // so stopping it here is what keeps ChartDetail's bubble-phase listener
-  // from running. It is registered only while the bubble is open, so a press
-  // with no tooltip showing closes the dialog exactly as it always did. Only
-  // Escape is stopped; every other key still reaches the page (the fleet
-  // page's "/" shortcut among them).
+  // so stopping it here keeps every other listener from running. It is
+  // registered only while the bubble is open. Only Escape is stopped; every
+  // other key still reaches the page (the fleet page's "/" shortcut among
+  // them).
   useEffect(() => {
     if (!open) return;
     const key = (e: KeyboardEvent) => {

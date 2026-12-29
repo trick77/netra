@@ -162,6 +162,9 @@ export interface ExpandableProps {
   filled?: boolean;
   stacked?: boolean;
   mirrored?: boolean;
+  /** The peaks the small mirrored chart is scaled to, where it shares them
+   * with its neighbours. Absent, the figure uses its own. */
+  mirrorPeak?: { up: number; down: number };
   reference?: number;
   fmt?: (n: number | null) => string;
   tickBase?: 1000 | 1024;
@@ -249,6 +252,7 @@ function Figure({
   filled,
   stacked,
   mirrored,
+  mirrorPeak,
   reference,
   fmt,
   tickBase,
@@ -287,6 +291,7 @@ function Figure({
           filled={filled}
           stacked={stacked}
           mirrored={mirrored}
+          mirrorPeak={mirrorPeak}
           hideAxis={hideAxis}
           format={fmt ?? formatNumber}
           tickBase={tickBase}

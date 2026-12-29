@@ -36,9 +36,8 @@ describe("SettingsPage", () => {
   });
 
   // The fleet's own window is offered here too. It is not the fleet that
-  // reads this -- that page has one window and no picker -- but an enlarged
-  // chart opens on it, and a reader who wants 12h everywhere should be able
-  // to say so once.
+  // reads this -- that page has one window and no picker -- but a reader who
+  // wants 12h everywhere should be able to say so once.
   it("offers the fleet's window as a default too", () => {
     render(<SettingsPage />);
 

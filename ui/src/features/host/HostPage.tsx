@@ -412,54 +412,6 @@ export function HostPage({
   const [inventory, setInventory] = useState<TabData>(NO_DATA);
   const [windowed, setWindowed] = useState<WindowedCache>({});
 
-  // One family at one range, for an enlarged chart that wants a different
-  // window from the page's. It resolves the window exactly the way the tab
-  // load below does -- rangeWindow, then getMetrics -- so a widened dialog
-  // and a widened page ask the hub the same question.
-  //
-  // Unlike the tab load it does NOT swallow failures: the dialog has a chart
-  // on screen already and says itself that the new range failed to load.
-  //
-  // useCallback on hostId alone: it is passed to Graphs, which hands it to
-  // every panel, and a new identity per render would restart the fetch
-  // effect inside each open dialog.
-  const fetchFamily = useCallback(
-    (family: string, next: Range) => {
-      const window = rangeWindow(next);
-      return getMetrics(hostId, {
-        family,
-        from: window.from,
-        to: window.to,
-        step: familyStep(family, next, window.step),
-        columns: familyColumns(family),
-      });
-    },
-    [hostId],
-  );
-
-  // The md syncs of one range, for the mismatch chart's enlarged view.
-  const fetchArraySyncs = useCallback(
-    (next: Range) => arraySyncsOf(hostId, rangeWindow(next)),
-    [hostId],
-  );
-
-  // The events of one range, as markers, for an enlarged lead chart whose
-  // rail has left the page's range. The same query the tab's markers use.
-  const fetchEvents = useCallback(
-    async (next: Range) => {
-      const window = rangeWindow(next);
-      return timedEvents(
-        await getEvents({
-          host: hostId,
-          since: window.from,
-          until: window.to,
-          limit: MARKER_EVENTS,
-        }),
-      );
-    },
-    [hostId],
-  );
-
   // When the series last came down, and for which tab and range. A ref, not
   // state: nothing renders from it, and writing it must not cost a render on
   // every poll.
@@ -1055,7 +1007,6 @@ export function HostPage({
                 : EMPTY_CATALOGUE
             }
             range={drawn}
-            fetchFamily={fetchFamily}
             events={data.events}
             filesystems={data.filesystems}
             containerMetrics={data.containerMetrics}
@@ -1078,9 +1029,7 @@ export function HostPage({
               host={data.hostMetrics}
               cpuCore={data.coreMetrics}
               range={drawn}
-              fetchFamily={fetchFamily}
               events={markers}
-              fetchEvents={fetchEvents}
               threads={host.threads}
               // Read only for a family that is null, so never "not collected".
               pending
@@ -1089,11 +1038,7 @@ export function HostPage({
               the software ones, and still charts rather than the ceilings the
               card below states. Renders nothing at all on a host with no
               sensors, which is most of a cloud fleet. */}
-            <Sensors
-              sensorMetrics={data.sensorMetrics}
-              range={drawn}
-              fetchFamily={fetchFamily}
-            />
+            <Sensors sensorMetrics={data.sensorMetrics} />
             {/* At the FOOT of the tab, below the charts. Four bars that do not
               move on a healthy host are not what this tab opens with -- the
               reader came for what CPU, memory and the kernel have been doing,
@@ -1110,9 +1055,7 @@ export function HostPage({
               collector: data.collectorMetrics,
               agent: data.agentMetrics,
               range: drawn,
-              fetchFamily,
               events: markers,
-              fetchEvents,
               // Not plain true: the Collectors card reads it over an answer.
               pending:
                 data.collectorMetrics === null || data.agentMetrics === null,
@@ -1169,9 +1112,7 @@ export function HostPage({
               hostProto={data.hostProtoMetrics}
               net={data.netMetrics}
               range={drawn}
-              fetchFamily={fetchFamily}
               events={markers}
-              fetchEvents={fetchEvents}
               pending
             />
             {data.interfaces === null ? (
@@ -1203,10 +1144,8 @@ export function HostPage({
               lastSeen={host.last_seen}
               pending
               range={drawn}
-              fetchFamily={fetchFamily}
               arrays={data.arrays}
               arraySyncs={data.arraySyncs}
-              fetchArraySyncs={fetchArraySyncs}
               events={markers}
             />
             {data.drives === null ? (
@@ -1217,7 +1156,6 @@ export function HostPage({
                 capabilities={host.capabilities}
                 metrics={data.smartMetrics}
                 range={drawn}
-                fetchFamily={fetchFamily}
               />
             )}
           </>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MetricsResponse } from "../../lib/api";
-import { ALL_SPECS, bandsFor, familiesFor } from "./chartSpecs";
+import { ALL_SPECS, bandsFor, sourcesFor } from "./chartSpecs";
 import { trendColor } from "../../ui/Meter";
 
 /**
@@ -125,8 +125,8 @@ describe("the CPU lead chart", () => {
     expect(bands.map((b) => b.name)).toEqual(["total"]);
   });
 
-  it("names the per-core family, so the page and the dialog fetch it", () => {
-    expect(familiesFor(spec)).toEqual(["host", "cpu_core"]);
+  it("names the per-core source beside its own", () => {
+    expect(sourcesFor(spec)).toEqual(["host", "cpuCore"]);
   });
 });
 

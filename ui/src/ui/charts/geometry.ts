@@ -550,7 +550,7 @@ export function mirrorPeaks(
  * to `y === undefined` (a chart with a tick ladder) and then to
  * `min === undefined` (a caller who pinned the range). Both were wrong, the
  * second invisibly: ChartPanel passes min 0 for a stack and ChartFigure's
- * min defaults to 0, so EVERY mirrored panel and enlarged view in the app
+ * min defaults to 0, so EVERY mirrored panel and figure in the app
  * took the shared ceiling while its ladder -- built from this function, with
  * no such condition -- was asymmetric. They drew a centred midline under an
  * axis whose "0" sat a fifth of the way up the box. Nothing wants a mirror
@@ -749,8 +749,8 @@ export function mirrorPaths(
         // is a flat-topped rectangle, so a busy stretch reads as a row of
         // towers with a sawtooth edge, where a polyline rises across its
         // neighbours and tapers to a point. The reference draws needles, the
-        // CPU cell beside it draws needles, and the per-interface panel this
-        // cell opens into already drew needles -- one mark, everywhere.
+        // CPU cell beside it draws needles, and the per-interface
+        // panel on the host page draws needles -- one mark, everywhere.
         //
         // The ceilings, the placed zero line and the sub-pixel heights all
         // stay as the staircase left them: those are what fill the cell and
@@ -809,8 +809,8 @@ export function mirrorPaths(
  * one baseline, so in and out would share a direction and the reader loses
  * the one comparison a traffic chart exists to make. Stacked about a midline,
  * the outer envelope IS the host's total in each direction -- which is what
- * the fleet row cell draws as a single summed pair, so the cell and the chart
- * it opens agree about the same host.
+ * the fleet row cell draws as a single summed pair, so the cell and the host
+ * page's chart agree about the same host.
  *
  * The two halves keep their own gaps. Within a half an index is a gap if ANY
  * of that half's series is null there, exactly as `stackBands` argues: the
@@ -828,8 +828,8 @@ export function mirrorPaths(
  * throughput no bucket carried. Summed into a single outer edge it is the
  * same reading the fleet cell's envelope already is -- trafficSeries sums
  * the per-interface peaks for exactly one pair and says so -- and it is the
- * reading this panel has to draw, because a host's traffic chart and the
- * cell it was opened from cannot be two different pictures of one day.
+ * reading this panel has to draw, because a host's traffic chart and its
+ * fleet cell cannot be two different pictures of one day.
  *
  * With `peaks` the SCALE comes from them rather than from the stack: the
  * envelope is always the taller of the two, and a ceiling taken from the

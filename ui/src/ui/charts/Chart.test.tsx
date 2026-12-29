@@ -290,8 +290,8 @@ describe("Chart", () => {
     });
 
     // ...and a SWEPT band carries its own weight, set by lib/bands.ts where
-    // the sweep is assigned. On the band rather than on the chart so a panel
-    // and the dialog opened out of it cannot come to disagree.
+    // the sweep is assigned. On the band rather than on the chart so two
+    // charts of the same bands cannot come to disagree.
     it("fades a band that carries a fill weight", () => {
       const swept = pair.map((s) => ({ ...s, fill: 0.45 }));
       const c = draw(
@@ -488,7 +488,7 @@ describe("Chart", () => {
     // A mirror has no floor -- both halves label a magnitude -- but every
     // mirrored chart is handed a `min` anyway: ChartPanel passes 0 for a
     // stack, and ChartFigure's is required and defaults to 0. While that was
-    // read as "the caller pinned the range", the enlarged view and the
+    // read as "the caller pinned the range", the full-size figure and the
     // per-interface Traffic panel drew a centred midline under a ladder
     // whose own zero sat where the data put it.
     it("scales by the data even when the caller passes a floor", () => {

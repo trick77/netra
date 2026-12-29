@@ -21,9 +21,7 @@ function makeRow(overrides: Partial<HostRow> = {}): HostRow {
     mem_total: 16_000_000_000,
     uptime_s: 864_000,
     threads: null,
-    cpu: [{ name: "user", color: "var(--s1)", values: [10, 12] }],
     reporting: [10, 12],
-    mem: [{ name: "used", color: "var(--s1)", values: [3e9, 4e9] }],
     rx: [1e6, 2e6],
     tx: [5e5, 6e5],
     rxPeak: [],
@@ -34,7 +32,6 @@ function makeRow(overrides: Partial<HostRow> = {}): HostRow {
     net_rx_bytes: 1.5e6,
     net_tx_bytes: 5.5e5,
     fullest: { mount: "/", pct: 41 },
-    disk: [],
     ...overrides,
   };
 }
@@ -739,7 +736,7 @@ describe("buildHostRows", () => {
   it("leaves every unfetched series empty rather than inventing a zero", () => {
     const rows = buildHostRows(hosts);
 
-    expect(rows[0]!.cpu).toEqual([]);
+    expect(rows[0]!.reporting).toEqual([]);
     expect(rows[0]!.rx).toEqual([]);
     // null, not a zero percentage: nothing measured this host's disks, and
     // an empty green meter would say they are empty.

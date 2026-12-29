@@ -15,9 +15,7 @@ function row(overrides: Partial<HostRow> = {}): HostRow {
     mem_total: null,
     uptime_s: 900,
     threads: null,
-    cpu: [],
     reporting: [],
-    mem: [],
     rx: [],
     tx: [],
     rxPeak: [],
@@ -25,7 +23,6 @@ function row(overrides: Partial<HostRow> = {}): HostRow {
     net_rx_bytes: null,
     net_tx_bytes: null,
     fullest: null,
-    disk: [],
     ...overrides,
   };
 }

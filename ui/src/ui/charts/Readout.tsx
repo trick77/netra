@@ -10,7 +10,7 @@ import { timeLabel } from "./ticks";
 import type { TimedEvent, Window } from "./cursor";
 
 /** A readout taller than the panel it floats over hides the chart it
- * describes; the enlarged view's table names every series. */
+ * describes; past this many it counts the rest. */
 const MAX_ROWS = 8;
 
 export interface ReadoutProps {
@@ -78,9 +78,7 @@ export function Readout({
         );
       })}
       {series.length > MAX_ROWS && (
-        <div className="rr more">
-          {series.length - MAX_ROWS} more in the enlarged view
-        </div>
+        <div className="rr more">{series.length - MAX_ROWS} more</div>
       )}
       {total && sum !== null && (
         <div className="rr">

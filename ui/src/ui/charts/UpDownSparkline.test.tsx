@@ -214,7 +214,7 @@ describe("UpDownSparkline", () => {
       // And in the axis ink, not the quieter --border a table rule uses. On a
       // chart whose whole reading is "how far above or below zero", the line
       // everything is measured from was the one mark on the cell you could
-      // not see. Same ink as the enlarged view's ZeroRule.
+      // not see. Same ink as ZeroRule on a chart with an axis.
       expect(mid?.getAttribute("stroke")).toBe("var(--axis)");
     });
 

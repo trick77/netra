@@ -541,14 +541,10 @@ function FleetScreen({
       // only fetches when nothing was injected -- and this page always
       // injects its rows, so the Containers tab sat empty claiming no host in
       // the fleet had ever reported one.
-      const trendsKey = `${range}:${hosts.map((h) => `${h.id}/${h.threads ?? ""}`).join(",")}`;
+      const trendsKey = `${range}:${hosts.map((h) => h.id).join(",")}`;
       const askTrends = () =>
         seriesWhenDue(heldTrends, trendsKey, rangeStepMs(range), () =>
           Promise.all([
-            // threads, not cores: the per-core samples are one per logical
-            // CPU (the N in /proc/stat's cpuN), and on an SMT host the two
-            // differ by a factor of two. fetchFleetTrends reads it off each
-            // host.
             fetchFleetTrends(hosts, range),
             fetchFleetContainerTrends(hosts, range),
           ]),
@@ -843,28 +839,6 @@ function ContainerScreen({
     setParam,
   );
 
-  // One family=container response at another range, for an enlarged chart
-  // that wants a wider window than the page. Same call the poll makes, so
-  // the dialog and the page ask the hub the same question; useCallback on
-  // the host and the container alone because it reaches four panels and a
-  // new identity per render would restart the fetch inside any open dialog.
-  //
-  // This container's series alone (`key`): the family unfiltered is every
-  // container on the host, and the page draws one.
-  const fetchContainerMetrics = useCallback(
-    (next: Range) => {
-      const window = rangeWindow(next);
-      return getMetrics(hostId, {
-        family: "container",
-        from: window.from,
-        to: window.to,
-        step: window.step,
-        key: containerKey,
-      }) as Promise<MetricsResponse>;
-    },
-    [hostId, containerKey],
-  );
-
   // The series follow their bucket width; the host record and the listing,
   // which say whether the container is running NOW, keep the minute.
   const heldMetrics = useRef<HeldSeries<MetricsResponse>["current"]>(null);
@@ -877,7 +851,18 @@ function ContainerScreen({
           heldMetrics,
           `${hostId}:${containerKey}:${range}`,
           rangeStepMs(range),
-          () => fetchContainerMetrics(range),
+          () => {
+            const window = rangeWindow(range);
+            // This container's series alone (`key`): the family unfiltered is
+            // every container on the host, and the page draws one.
+            return getMetrics(hostId, {
+              family: "container",
+              from: window.from,
+              to: window.to,
+              step: window.step,
+              key: containerKey,
+            });
+          },
         ),
       ]);
       // Nothing to hold: a container started a moment ago has no series yet,
@@ -953,7 +938,6 @@ function ContainerScreen({
         metrics={poll.data.metrics as MetricsResponse}
         range={range}
         onRangeChange={chooseRange}
-        fetchMetrics={fetchContainerMetrics}
         // The page's subject is gone once purged, so the only sensible place
         // to be afterwards is the host it ran on.
         onPurged={() => go(`/hosts/${hostRow.id}/containers`)}

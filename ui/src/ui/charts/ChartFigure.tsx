@@ -1,20 +1,17 @@
-// The enlarged chart, and the ONE place its furniture is decided.
+// The figure a small chart expands into, and the ONE place its furniture is
+// decided: value axis, time axis, grid, crosshair and the table of numbers
+// under it.
 //
-// There used to be two of these. The chart page computed ticks, drew the
-// axis labels inside the SVG, and carried a crosshair; the enlarged view
-// beside it drew the same series with an HTML gutter of absolutely
-// positioned labels, no gridlines, no spine and no time axis. Same metric,
-// same window, two pictures -- and the gutter was the older, broken one: it
-// is a fixed pixel height beside an SVG that scales to its container, so
-// every label drifts from the line it names as soon as the panel is narrower
-// than the width the chart was drawn at.
+// The axis labels are drawn inside the SVG, never in an HTML gutter beside
+// it: a gutter has a fixed pixel height while the SVG scales to its
+// container, so every label drifts from the line it names as soon as the
+// figure is narrower than the width the chart was drawn at.
 //
-// Everything above the small-panel size is this component now. A caller
-// brings the series and the scale it already decided; what surrounds them is
-// not the caller's business.
+// A caller brings the series and the scale it already decided; what surrounds
+// them is not the caller's business.
 
 import { useState } from "react";
-import { Chart, markFor, type ChartMarker, type ChartSeries } from "./Chart";
+import { Chart, markFor, type ChartSeries } from "./Chart";
 import { mirrorPeaks } from "./geometry";
 import { mirroredTicks, niceTicks, timeLabel, timeTicks } from "./ticks";
 import { widestLabel } from "./plot";
@@ -58,6 +55,9 @@ export interface ChartFigureProps {
   filled?: boolean;
   stacked?: boolean;
   mirrored?: boolean;
+  /** The peaks a mirrored figure's halves and ticks are scaled to, instead of
+   * its own. See ChartProps.mirrorPeak. */
+  mirrorPeak?: { up: number; down: number };
   /**
    * Drop the VALUE axis -- and only that.
    *
@@ -77,9 +77,6 @@ export interface ChartFigureProps {
    * one with none. */
   window?: { from: string; to: string } | null;
   label: string;
-  /** Events on this window, placed already; grouped by Chart where they
-   * share pixels. The enlarged view used to draw none at all. */
-  markers?: readonly ChartMarker[];
 }
 
 export function ChartFigure({
@@ -92,12 +89,12 @@ export function ChartFigure({
   filled,
   stacked,
   mirrored,
+  mirrorPeak,
   hideAxis,
   format,
   tickBase,
   window: answered = null,
   label,
-  markers,
 }: ChartFigureProps) {
   // null until the pointer is over the plot. The crosshair is a reading of
   // where the pointer IS; with no pointer there is no such reading, and a
@@ -108,13 +105,15 @@ export function ChartFigure({
 
   const valueAxis = !hideAxis;
   // Same two peaks the marks use -- see ChartPanel.
-  const figureHalves = mirrorPeaks(
-    // The BAND where a series carries one: it is the peak envelope drawn
-    // behind the mean and is always the taller of the two, so a ceiling
-    // taken from the mean alone would draw the envelope outside the plot.
-    series.map((s) => (s.band && s.band.length > 0 ? s.band : s.values)),
-    stacked ?? false,
-  );
+  const figureHalves =
+    mirrorPeak ??
+    mirrorPeaks(
+      // The BAND where a series carries one: it is the peak envelope drawn
+      // behind the mean and is always the taller of the two, so a ceiling
+      // taken from the mean alone would draw the envelope outside the plot.
+      series.map((s) => (s.band && s.band.length > 0 ? s.band : s.values)),
+      stacked ?? false,
+    );
   const yTicks = !valueAxis
     ? undefined
     : mirrored
@@ -146,9 +145,10 @@ export function ChartFigure({
         max={max}
         reference={reference}
         // The same four-way choice Overlay makes, and it has to stay the
-        // same one: this is the ENLARGED view of a panel Overlay drew, and a
-        // mark that differs here is a different chart on click.
+        // same one: a figure whose mark differs from the small chart it was
+        // opened from is a different chart on click.
         mark={markFor({ filled, stacked, mirrored })}
+        mirrorPeak={mirrorPeak}
         label={label}
         y={yTicks}
         x={xTicks}
@@ -159,11 +159,10 @@ export function ChartFigure({
         widestYLabel={widest}
         cursor={cursor}
         onCursorChange={setCursor}
-        markers={markers}
       />
 
       {answered && (
-        <div className="cd-x">
+        <div className="xp-x">
           <span>{absolute(answered.from)}</span>
           <span>{absolute(answered.to)}</span>
         </div>
@@ -174,7 +173,7 @@ export function ChartFigure({
           the figure carries no legend -- the swatch in the first column
           names every series already, and a second naming of the same six
           things above the chart is furniture. */}
-      <table className="cd-stats">
+      <table className="xp-stats">
         <thead>
           <tr>
             <th scope="col">Series</th>
@@ -221,9 +220,9 @@ export function ChartFigure({
  * How many time labels to aim for at a given plot width.
  *
  * A 1000-unit plot fits eight comfortably and a 260px panel fits three, so
- * this is that ratio rather than a constant: the enlarged view is not one
- * fixed size any more, and a narrow one asking for eight labels overlaps
- * them into a smear. timeTicks treats it as a target and picks the coarsest
+ * this is that ratio rather than a constant: the figure is as wide as the row
+ * it opens under, and a narrow one asking for eight labels overlaps them into
+ * a smear. timeTicks treats it as a target and picks the coarsest
  * step that clears it, so an off-by-one here costs nothing.
  */
 function timeTickTarget(width: number): number {

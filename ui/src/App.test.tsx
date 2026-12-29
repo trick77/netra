@@ -657,8 +657,8 @@ describe("the old chart-page URL", () => {
     } as unknown as api.MetricsResponse);
   });
 
-  // Every chart opens in a dialog now, so a chart has no URL of its own to
-  // land on. The links readers have already sent must still arrive somewhere
+  // A chart opens in place or not at all, so it has no URL of its own to land
+  // on. The links readers have already sent must still arrive somewhere
   // true rather than on "no such page": the subject tab that draws that
   // chart. host-traffic is a network panel, so Network is the answer -- it
   // used to be Graphs for every slug alike, because Graphs held them all.

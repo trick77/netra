@@ -72,9 +72,8 @@ export const SEVERITY_COLOR: Record<FillSeverity, string> = {
  * two greys told apart by side of the midline and by lightness.
  *
  * Cell and the host page's lead charts and readings, which follow the same
- * rule (cpuLeadBands in host/chartSpecs.ts calls this). The ENLARGED views
- * keep their stacks' palettes: a dialog is a chart someone opened to read,
- * not a mark scanned down a column, and its stacks name their bands by colour.
+ * rule (cpuLeadBands in host/chartSpecs.ts calls this). The host page's
+ * stacks keep their palettes: they name their bands by colour.
  */
 export function trendColor(severity: FillSeverity | null): string {
   return severity === null ? STALE_TREND_COLOR : SEVERITY_COLOR[severity];

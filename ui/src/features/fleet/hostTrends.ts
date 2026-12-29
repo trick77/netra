@@ -1,6 +1,5 @@
 import {
   getFleetMetrics,
-  getMetrics,
   type Filesystem,
   type Host,
   type MetricsResponse,
@@ -13,14 +12,7 @@ import {
   peakBase,
   sumSeries,
 } from "../../lib/metrics";
-import {
-  CORE_HUE_OFFSET,
-  filesystemBands,
-  fsUsePercent,
-  memoryBands,
-  perCoreBands,
-  seriesHue,
-} from "../../lib/bands";
+import { fsUsePercent } from "../../lib/bands";
 // containerTrends lives in lib/containers.ts, beside the capability wording
 // the same lists share. It was here, because the fleet list needed it first;
 // lib/bands.ts builds the host page's stacked Docker panels from it now, and
@@ -28,8 +20,6 @@ import {
 import { containerTrends, type ContainerTrend } from "../../lib/containers";
 import { currentFilesystems } from "../../lib/host";
 import { rangeWindow, type Range } from "../../lib/range";
-import type { Band } from "../../ui/charts/StackedSparkline";
-import { SWEPT_FILL_OPACITY } from "../../ui/charts/size";
 import type { HostRow } from "./hostColumns";
 import { diskState, type DiskThresholds } from "./conditions";
 import type { DiskSeverity } from "./conditions";
@@ -42,21 +32,8 @@ export const TRAFFIC_IN = "var(--traffic-in)";
 export const TRAFFIC_OUT = "var(--traffic-out)";
 
 /**
- * The fleet list's trends: four families per host, turned into the series
- * the host columns draw and the two counters the attention band reads.
- *
- * The fourth is `agent`, and it is the one family here that draws nothing.
- * It is fetched for buffer_dropped_total and post_failures_total, which the
- * band reports and no column plots. That is a deliberate widening of what
- * this fan-out is for: both are counters whose meaning depends on the series
- * around them, so neither can be answered by a gauge on the hosts list the
- * way services_failed is. A host silently dropping samples is worth one more
- * request.
- *
- * The two are read differently and the fields below say why at length --
- * post_failures_total as the window's increase, buffer_dropped_total as the
- * agent's running total, because the outage that makes the second one move
- * also punches the hole that makes an increase across it unreadable.
+ * The fleet list's trends: three families per host (host, net, filesystem),
+ * turned into the series the host columns draw.
  *
  * This USED to be a fan-out -- one request per family per host -- and it was
  * the cost of the overview's whole premise. The spec is explicit that
@@ -80,25 +57,16 @@ export interface HostTrends {
    * always the same span. Labelling the axis from the ask rather than the
    * answer would put times on screen the data does not cover.
    *
-   * null when every family failed, which is the same "cannot say" the
-   * counters below use: no axis at all beats an invented one.
+   * null when every family failed: no axis at all beats an invented one.
    */
   window: { from: string; to: string } | null;
-  cpu: Band[];
-  mem: Band[];
   /**
-   * The series the row's status is judged from: cpu_total, from the `host`
-   * family, for every host without exception.
+   * The CPU cell's silhouette and the series the row's status is judged from:
+   * cpu_total, from the `host` family, for every host without exception.
    *
-   * Deliberately NOT `cpu[0]`, which is what the sporadic badge used to
-   * read. That is a per-core band under 32 threads and the cpu_total
-   * fallback above it, so one host was judged against the cpu_core family
-   * and the host beside it against host_samples -- two different relations,
-   * two different materialisation lags, two different gap patterns. A
-   * status column has to mean the same thing on every row of the same page.
-   *
-   * The `host` family is fetched unconditionally below, so this costs no
-   * extra request.
+   * Never the cpu_core family, which materialises with its own lag and has
+   * its own gaps: a status column has to mean the same thing on every row of
+   * the same page.
    */
   reporting: (number | null)[];
   /**
@@ -107,12 +75,9 @@ export interface HostTrends {
    * percentage is a gauge of, so the shape and the figure beside it cannot
    * disagree.
    *
-   * NOT the top edge of `mem` above. That stack partitions mem_total into
-   * everything that is not free -- used, shared, ARC, buffers, cached -- so
-   * on a host doing nothing but serving files it stands at 97% while the
-   * figure beside it says 30%.
-   *
-   * From the `host` family, so it costs no extra request.
+   * NOT everything that is not free: with the caches counted, a host doing
+   * nothing but serving files stands at 97% while the figure beside it says
+   * 30%.
    */
   memUsed: (number | null)[];
   rx: (number | null)[];
@@ -132,15 +97,9 @@ export interface HostTrends {
    * mount now needs the HOST -- its stored filesystem gauge, and its
    * last_seen to tell a retired mount from a machine that is simply off. Only
    * buildRows has both, so the reduction happens there and this hands it the
-   * material. The by-window bands below are unaffected: they are a fact about
-   * the response alone.
+   * material.
    */
   filesystem: MetricsResponse | null;
-  /** Every filesystem's usage over the window, as df's Use%, one band each.
-   * The meter beside it says how full the worst one is now; these say which
-   * of them is moving and how fast -- the difference between "watch it" and
-   * "act today". */
-  disk: Band[];
   /**
    * The three delivery/kill counters that used to live here -- oomKills,
    * dropped and postFailures -- are gone, and with them the `agent` family
@@ -152,54 +111,6 @@ export interface HostTrends {
    * at critical when the ring lost anything, and OOM kills from the kmsg
    * collector, which names the process it killed.
    */
-}
-
-// The CPU and memory bands both moved to lib/bands.ts, which the host page
-// reads too: the fleet row and the detail page show the same host, and a
-// reader moving between them is entitled to the same shape. What used to sit
-// here as two literal band lists could not express either chart any more --
-// the CPU stack is now per-core, and the memory stack derives its "used" band
-// by subtraction rather than reading a column.
-//
-// The user/system/iowait/steal breakdown that used to live here is not lost:
-// it answers a different question (where the time went, not which core spent
-// it) and it has its own panel on the host page.
-
-/**
- * The one-band fallback: cpu_total as a single silhouette.
- *
- * Drawn when a host has no per-core series -- too many threads to ask for
- * them, or a tier that does not carry them. One true band beats a
- * not-collected cell where a silhouette is available, and the fleet row and
- * the host page must not disagree about whether a host's CPU can be drawn.
- *
- * This was a general bandsFrom(res, specs, fallback) building N bands from a
- * list of column names. Nothing needs that any more -- the CPU stack is
- * per-core and the memory stack derives its bottom band by subtraction -- so
- * its only caller passed an empty spec list and reached nothing but the
- * fallback.
- */
-// Takes the already-gridded cpu_total rather than the response: the same
-// series is also what the row's status is judged from (HostTrends.reporting),
-// and one column read twice is two readings that can be made to disagree.
-function totalBand(values: (number | null)[]): Band[] {
-  // seriesHue's band 0, not the bare --s1 it used to be, because this IS the
-  // per-core stack in the degenerate case: a host with one core, or one whose
-  // cpu_core family did not answer, and the two must draw the same chart.
-  // --s1 was that colour for as long as the per-core stack led with --cpu-1,
-  // which holds the same hex; the sweep moved band 0 to the same HUE at the
-  // series saturation, and leaving this behind would put the fallback 12 dE
-  // away from the stack it stands in for.
-  return values.length === 0
-    ? []
-    : [
-        {
-          name: "busy",
-          color: seriesHue(0, 1, CORE_HUE_OFFSET),
-          fill: SWEPT_FILL_OPACITY,
-          values,
-        },
-      ];
 }
 
 /**
@@ -395,68 +306,6 @@ async function orNull<T>(p: Promise<T>): Promise<T | null> {
 }
 
 /**
- * Above this many cores the per-core stack is not drawn.
- *
- * Not a legibility limit -- thirty-two hairlines in a 120x32 box still read
- * as an activity band. It is a transfer limit: the read API has no
- * aggregate-across-keys mode, so a 128-core host would ship 128 series per
- * host per fleet render on top of the fan-out this page already costs.
- * Those hosts fall back to cpu_total, which the host family carries anyway,
- * so the row costs nothing extra and still shows a true silhouette.
- */
-const MAX_PER_CORE = 32;
-
-/**
- * One family at one range, for a chart enlarged out of a fleet row.
- *
- * The same rangeWindow-then-ask shape the fan-out below uses, so a
- * widened dialog and a widened page ask the hub the same question -- and
- * deliberately NOT wrapped in orNull(): the fan-out swallows a failure into
- * a missing column because a fleet row has nineteen others to draw, while a
- * dialog has one chart on screen and can say the range it just asked for
- * failed. Same split as HostPage's fetchFamily.
- */
-export function fetchHostFamily(
-  hostId: number | string,
-  family: string,
-  range: Range,
-  now?: Date,
-  narrow?: { columns?: string[]; key?: string },
-): Promise<MetricsResponse> {
-  const window = rangeWindow(range, now);
-  return getMetrics(hostId, {
-    family,
-    from: window.from,
-    to: window.to,
-    step: window.step,
-    ...narrow,
-  });
-}
-
-/**
- * The CPU silhouette: per-core when the host was small enough to ask for it,
- * cpu_total otherwise.
- *
- * Normalised: see the comment at the call site below.
- */
-export function cpuBands(
-  host: MetricsResponse | null,
-  cores: MetricsResponse | null,
-): { bands: Band[]; from: MetricsResponse | null } {
-  const perCore = perCoreBands(cores, { normalise: true });
-  // `from` is the response the bands were actually gridded against, and it is
-  // returned rather than inferred because only this function knows which
-  // branch it took: the two families can be answered from different tiers, so
-  // a caller labelling a per-core plot with the host response's endpoints
-  // would put times on it the shape was never gridded to. A caller that
-  // guessed `cores ?? host` would be wrong for a cpu_core response that came
-  // back carrying no series.
-  return perCore.length > 0
-    ? { bands: perCore, from: cores }
-    : { bands: totalBand(griddedValues(host, 0, "cpu_total")), from: host };
-}
-
-/**
  * A host's traffic pair, summed over its interfaces and read at the bucket's
  * MEAN, at the tier's own resolution. The chart folds it to its pixel columns.
  *
@@ -535,7 +384,7 @@ export function trafficSeries(net: MetricsResponse | null | undefined): {
  *
  * Sent as ?columns= so the hub ships these instead of everything: family=host
  * alone carries 71 value columns at the raw tier and 101 at 5m, and a fleet
- * row reads the dozen below. Left unnarrowed, a 24h fleet render moved an
+ * row reads the two below. Left unnarrowed, a 24h fleet render moved an
  * order of magnitude more numbers than it drew.
  *
  * BASE names, deliberately -- the hub expands each to itself plus whichever of
@@ -550,42 +399,18 @@ export function trafficSeries(net: MetricsResponse | null | undefined): {
  * together.
  */
 const FLEET_COLUMNS: Record<string, string[]> = {
-  // cpu_total for the silhouette and the reporting series; mem_used for the
-  // Memory cell's silhouette; oom_kill_total for the attention band. The
-  // rest are memoryBands' five-band partition, drawn by the enlarged view:
-  // it needs mem_free AND mem_total or it falls back to a lone mem_used
-  // band, and the others are the subsystems it subtracts.
-  host: [
-    "cpu_total",
-    "mem_total",
-    "mem_free",
-    "mem_used",
-    "mem_buffers",
-    "mem_cached",
-    "mem_shared",
-    "mem_sreclaimable",
-    "mem_zfs_arc",
-    "oom_kill_total",
-  ],
+  // The CPU cell's silhouette, which is the reporting series too, and the
+  // Memory cell's.
+  host: ["cpu_total", "mem_used"],
   net: ["rx_bytes", "tx_bytes"],
-  // used and free, never a percentage: fullestFilesystem() and
-  // filesystemBands() both derive the ratio themselves.
+  // used and free, never a percentage: fullestFilesystem() derives the ratio
+  // itself.
   filesystem: ["used", "free"],
-  cpu_core: ["busy"],
   container: ["cpu_pct", "mem_used", "mem_limit"],
 };
 
 /**
- * Whether a host is small enough for the per-core stack to be worth asking
- * for. Unknown thread count means don't: an unbounded fetch on a host whose
- * size nobody knows is exactly the case MAX_PER_CORE is for.
- */
-function wantsCores(threads?: number | null): boolean {
-  return threads !== null && threads !== undefined && threads <= MAX_PER_CORE;
-}
-
-/**
- * The five family responses turned into one row's trends.
+ * The three family responses turned into one row's trends.
  *
  * Split out of the fetch: fetchFleetTrends hands it each host's share of the
  * fleet-wide answers, in the per-host response shape.
@@ -594,20 +419,7 @@ export function hostTrendsFrom(
   host: MetricsResponse | null,
   net: MetricsResponse | null,
   filesystem: MetricsResponse | null,
-  cores: MetricsResponse | null,
 ): HostTrends {
-  // Per-core when the host is small enough to ask for it, and cpu_total
-  // otherwise. Never the user/system/iowait/steal breakdown here: that is a
-  // different question -- where the time went, rather than which core spent
-  // it -- and it has its own panel on the host page.
-  // Normalised here and only here: a 4-core and a 32-core host share one
-  // 0-100 cell in this list, so the stack has to top out at cpu_total. The
-  // host page draws the same cores unnormalised, where the numbers matter
-  // more than cross-host comparability.
-  // One series, one relation, every host -- see HostTrends.reporting. The
-  // status badge is judged from it; cpuBands() grids it again for the
-  // silhouette when the host was too large to fetch per-core.
-  const total = griddedValues(host, 0, "cpu_total");
   // Left at the tier's resolution: the cell folds to the width it is drawn
   // at (TrafficCell), which grows with the column -- a fold here to one fixed
   // width threw detail away a wide row had the pixels for.
@@ -618,9 +430,7 @@ export function hostTrendsFrom(
     // any of them names it; host is listed first because it is the one fetch
     // this row cannot do without.
     window: (host ?? net ?? filesystem)?.window ?? null,
-    cpu: cpuBands(host, cores).bands,
-    mem: memoryBands(host),
-    reporting: total,
+    reporting: griddedValues(host, 0, "cpu_total"),
     memUsed: griddedValues(host, 0, "mem_used"),
     // Summed across interfaces, at the tier's resolution; the cell folds
     // each to its pixel columns with the MEAN -- trafficSeries() carries why
@@ -632,14 +442,12 @@ export function hostTrendsFrom(
     rxPeak: traffic.rxPeak,
     txPeak: traffic.txPeak,
     filesystem,
-    disk: filesystemBands(filesystem),
   };
 }
 
-/** The subset of Host fetchFleetTrends needs: an id, and how big the host is. */
+/** The subset of Host fetchFleetTrends needs. */
 export interface TrendHost {
   id: number;
-  threads?: number | null;
 }
 
 /**
@@ -668,9 +476,9 @@ export async function fetchFleetTrends(
 
   const window = rangeWindow(range, now);
   const ids = hosts.map((h) => h.id);
-  const ask = (family: string, forHosts: number[]) =>
+  const ask = (family: string) =>
     orNull(
-      getFleetMetrics(forHosts, {
+      getFleetMetrics(ids, {
         family,
         from: window.from,
         to: window.to,
@@ -679,17 +487,10 @@ export async function fetchFleetTrends(
       }),
     );
 
-  // Only the hosts small enough for a per-core stack, and no request at all
-  // when none of them are: MAX_PER_CORE is a transfer limit, and it still is
-  // one when the fan-out collapses -- thirty-two series per host add up the
-  // same either way.
-  const coreIds = hosts.filter((h) => wantsCores(h.threads)).map((h) => h.id);
-
-  const [host, net, filesystem, cores] = await Promise.all([
-    ask("host", ids),
-    ask("net", ids),
-    ask("filesystem", ids),
-    coreIds.length > 0 ? ask("cpu_core", coreIds) : Promise.resolve(null),
+  const [host, net, filesystem] = await Promise.all([
+    ask("host"),
+    ask("net"),
+    ask("filesystem"),
   ]);
 
   for (const id of ids) {
@@ -699,7 +500,6 @@ export async function fetchFleetTrends(
         host?.get(id) ?? null,
         net?.get(id) ?? null,
         filesystem?.get(id) ?? null,
-        cores?.get(id) ?? null,
       ),
     );
   }
@@ -718,7 +518,7 @@ export async function fetchFleetContainerTrends(
   now?: Date,
 ): Promise<{
   trends: Map<number, Map<string, ContainerTrend>>;
-  /** The window the hub answered, for the enlarged view's time axis -- the
+  /** The window the hub answered, for an expanded chart's time axis -- the
    * answer rather than the ask, for the reason HostTrends.window gives.
    *
    * ONE window for the whole list, and that is now a fact rather than an
@@ -770,8 +570,6 @@ export function buildRows(
       // a name per row.
       ...host,
       window: trend?.window ?? null,
-      cpu: trend?.cpu ?? [],
-      mem: trend?.mem ?? [],
       reporting: trend?.reporting ?? [],
       memUsed: trend?.memUsed ?? [],
       rx: trend?.rx ?? [],
@@ -792,11 +590,6 @@ export function buildRows(
         currentFilesystems(host),
         thresholds,
       ),
-      disk: trend?.disk ?? [],
-      // null, not 0: a host whose trends failed to load has not told us
-      // there were no kills, and a fleet page must not report silence it
-      // never heard. The two delivery counters below follow the same rule --
-      // an unanswered `agent` family is "cannot say", never "nothing wrong".
     };
   });
 }

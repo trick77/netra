@@ -19,15 +19,12 @@ function makeRow(overrides: Partial<HostRow> = {}): HostRow {
     mem_total: 16_000_000_000,
     uptime_s: 864_000,
     threads: null,
-    cpu: [{ name: "user", color: "var(--s1)", values: [10, 12, 11] }],
     reporting: [10, 12, 11],
-    mem: [{ name: "used", color: "var(--s1)", values: [3e9, 3.5e9, 4e9] }],
     rx: [1e6, 2e6],
     tx: [5e5, 6e5],
     net_rx_bytes: 1.5e6,
     net_tx_bytes: 5.5e5,
     fullest: { mount: "/data", pct: 88 },
-    disk: [],
     ...overrides,
   };
 }
@@ -185,6 +182,20 @@ describe("HostTable", () => {
       expect(fetched).not.toHaveBeenCalled();
     });
 
+    // The host's gauge says 42, the series' last bucket 11.
+    it("prints the CPU figure of the row above in the lane", async () => {
+      const user = userEvent.setup();
+      render(<HostTable rows={two} range="24h" />);
+      await user.click(chart("web-01", "CPU"));
+
+      const row = screen.getByText("web-01").closest("tr")!;
+      for (const place of [row, lanes()[0]!]) {
+        expect(
+          within(place).getByRole("img", { name: "CPU now 11 %" }),
+        ).toBeInTheDocument();
+      }
+    });
+
     it("closes from any of the host's four charts", async () => {
       const user = userEvent.setup();
       render(<HostTable rows={two} range="24h" />);
@@ -253,7 +264,7 @@ describe("HostTable", () => {
       await user.click(chart("web-01", "CPU"));
       const cpu = () => lanes()[0]!.querySelector(".lane")!;
       const line = () => cpu().querySelector("path[data-area]")!;
-      expect(cpu()).toHaveTextContent("42%");
+      expect(cpu()).toHaveTextContent("11%");
       const before = line().getAttribute("d");
 
       rerender(

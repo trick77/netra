@@ -15,16 +15,13 @@ function makeRow(overrides: Partial<HostRow> = {}): HostRow {
     mem_total: 16_000_000_000,
     uptime_s: 864_000,
     threads: 4,
-    cpu: [{ name: "user", color: "var(--s1)", values: [10, 12, 11] }],
     reporting: [10, 12, 11],
-    mem: [{ name: "used", color: "var(--s1)", values: [3e9, 3.5e9, 4e9] }],
     memUsed: [3e9, 3.5e9, 4e9],
     rx: [1e6, 2e6],
     tx: [5e5, 6e5],
     net_rx_bytes: 1.5e6,
     net_tx_bytes: 5.5e5,
     fullest: { mount: "/data", pct: 40 },
-    disk: [],
     ...overrides,
   };
 }
@@ -124,6 +121,19 @@ describe("HostCards", () => {
     const chart = (host: string, reading: string) =>
       screen.getByRole("button", { name: `Readings for ${host}: ${reading}` });
     const lanes = () => screen.queryAllByRole("region", { name: "Readings" });
+
+    // The host's gauge says 42, the series' last bucket 11.
+    it("prints the closed card's CPU figure in the lane", async () => {
+      const user = userEvent.setup();
+      render(<HostCards rows={two} range="24h" />);
+      const figure = () =>
+        within(card("web-01")).getByRole("img", { name: /^CPU now/ });
+      expect(figure()).toHaveAccessibleName("CPU now 11 %");
+
+      await user.click(chart("web-01", "CPU"));
+      expect(lanes()).toHaveLength(1);
+      expect(figure()).toHaveAccessibleName("CPU now 11 %");
+    });
 
     it("draws the lanes in place of the card's four charts", async () => {
       const user = userEvent.setup();

@@ -11,8 +11,8 @@
 // What this pins has changed, because the weights are no longer a constant.
 // A mirrored chart carries an edge only where the edge is narrower than one
 // data column (mirrorEdge in size.ts), so the fleet cell at one point per
-// pixel legitimately has none while a dialog at three and a half legitimately
-// does. Freezing one pair of numbers would now forbid the correct answer.
+// pixel legitimately has none while a wide chart at three and a half
+// legitimately does. Freezing one pair of numbers would now forbid the correct answer.
 //
 // So the invariant is the RULE: two mirrored charts drawn at the same density
 // agree, and both cross the threshold at the same place. That still fails on
@@ -128,7 +128,7 @@ describe("mirrored charts", () => {
   });
 });
 
-// The fleet dialog draws a mirrored PAIR and the host Traffic panel draws a
+// The fleet's traffic cell draws a mirrored PAIR and a Traffic panel draws a
 // mirrored STACK over the same numbers, so anything either one layers has to
 // be layered the same way in both. The envelope is a 0.18 fill: under it, the
 // zero line is washed out across the envelope's whole span, and the same host

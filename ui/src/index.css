@@ -331,7 +331,7 @@
      that mean something. In and out are told apart by side of the midline
      and by lightness; hue stays for state. An interface or a drive is named
      by its row or its legend, never by a shade of its own. Out is lifted well
-     above --ink-3 so it survives MIRROR_FILL_OPACITY in the enlarged chart. */
+     above --ink-3 so it survives MIRROR_FILL_OPACITY. */
   --traffic-in: #c7c4bb;
   --traffic-out: #85837c;
   /* THE ANONYMOUS-STACK SWEEP: one hue per band, evenly divided, at a fixed
@@ -340,11 +340,11 @@
 
      It draws every stack whose bands are an unbounded family of LIKE things,
      where the colour names nothing but "not the band beside me": the two
-     per-core CPU panels and the fleet row's CPU dialog, and the Docker CPU
-     and Docker Memory panels over a host's Containers list. Nothing else. A
-     stack whose colours name WHICH KIND of thing a band is -- the host
-     memory family, CPU time breakdown, traffic's two directions -- keeps its
-     semantic palette, because there the hue is the label.
+     per-core CPU panels, and the Docker CPU and Docker Memory panels over a
+     host's Containers list. Nothing else. A stack whose colours name WHICH
+     KIND of thing a band is -- the host memory family, CPU time breakdown,
+     traffic's two directions -- keeps its semantic palette, because there the
+     hue is the label.
 
      This replaces a four-step walk through one hue, and the walk replaced a
      sweep before that. What sent it back is the case the walk could never
@@ -2229,23 +2229,20 @@ tbody tr:hover .host-cell-name {
   pointer-events: none;
   white-space: normal;
 }
-/* Anchored to the CARD rather than to the glyph, in the two headers that put
-   one after a title. The glyph sits at the end of the title, so a 260px
+/* Anchored to the CARD rather than to the glyph, in the header that puts one
+   after a title. The glyph sits at the end of the title, so a 260px
    bubble hung off it runs past the right edge of its own panel -- and on the
    right-most column of the .sm grid, off the page. Against the header the
    bubble starts where the title does, and a .sm column is at least 292px, so
    it cannot leave the card it belongs to. `position: static` on .itip is what
-   hands the absolute positioning up to the header. (.cd > header takes its
-   `position: relative` in its own rule, further down.) */
+   hands the absolute positioning up to the header. */
 .smp .t {
   position: relative;
 }
-.smp .t .itip,
-.cd > header .itip {
+.smp .t .itip {
   position: static;
 }
-.smp .t .itipbub,
-.cd > header .itipbub {
+.smp .t .itipbub {
   left: 0;
 }
 .smp.na {
@@ -2418,10 +2415,9 @@ tbody tr:hover .host-cell-name {
 
 /* --- the palette itself --- */
 
-/* Near the top rather than centred, unlike the chart dialog: this one is
-   typed into and read downwards, so the list grows away from the caret
-   instead of shifting it. Same dim over the page, and it covers the bar the
-   control sits in. */
+/* Near the top rather than centred: it is typed into and read downwards, so
+   the list grows away from the caret instead of shifting it. It covers the
+   bar the control sits in. */
 .pal-back {
   position: fixed;
   inset: 0;
@@ -3495,7 +3491,7 @@ svg.spark {
    three and five readings, no tiling to pay for it -- made the card TALLER
    than the rows it replaced.
 
-   Specificity, not decoration: Enlargeable's own .chartwrap.as-button strips
+   Specificity, not decoration: Expandable's own .chartwrap.as-button strips
    the padding, border and background off whatever it wraps, and a single
    class cannot put them back. */
 .chartwrap.as-button.sensor-tile {
@@ -4141,7 +4137,7 @@ svg.spark {
   padding: 0;
   border: 0;
   background: none;
-  cursor: zoom-in;
+  cursor: pointer;
   color: inherit;
   font: inherit;
   text-align: left;
@@ -4158,159 +4154,28 @@ td > .chartwrap.as-button {
   width: auto;
 }
 
-/* ── Enlarged chart ───────────────────────────────────────────────── */
-.cd-back {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.55);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--space-5);
-  z-index: 20;
-}
-.cd {
-  background: var(--surface);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-ui);
-  box-shadow: var(--shadow-drawer);
-  padding: var(--space-5);
-  /* The width the page used to have, plus the rail: 1100 held a 1000px chart
-     with its padding, and the column of window tiles beside it is another
-     ~200 with its gap. The chart inside is drawn at 1000 and scales down with
-     its container, so this is headroom rather than a floor: a narrow window
-     gets the same chart, smaller, with its axis labels still on their
-     gridlines. */
-  max-width: min(1320px, 100%);
-  max-height: 100%;
-  overflow: auto;
-}
-
-.cd > header {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  margin-bottom: var(--space-4);
-  /* What the InfoTip bubble is positioned against -- see .itipbub. */
-  position: relative;
-}
-.cd > header h3 {
-  font-family: var(--font-serif);
-  font-size: var(--text-title);
-}
-.cd > header .spacer {
-  margin-left: auto;
-}
-
-/* The figure and the rail of windows beside it. `min-width: 0` on the figure
-   for the usual grid reason: without it the 1000px chart sets the column's
-   minimum and the rail is pushed off the dialog on a narrow window, rather
-   than the chart shrinking as it is built to. */
-.cd-body {
-  display: flex;
-  gap: var(--space-4);
-  align-items: flex-start;
-}
-.cd-fig {
-  flex: 1;
-  min-width: 0;
-}
-
-/* One tile per window, stacked. Seven of them at 45px plus a label line run
-   to about 480px against the 380px figure, so the rail is the taller column.
-   It is deliberately NOT capped and scrolled: the dialog already scrolls, and
-   a rail with its own scrollbar hides the widest windows -- the ones it
-   exists for -- behind a gesture, while a cap plus the flex default would
-   squeeze them instead. Taller than the figure is the honest answer. */
-.cd-rail {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  flex: 0 0 auto;
-}
-/* Same argument as .chartwrap.as-button: the chart is the control, so the
-   control adds nothing but a pointer and a pressed state. The tile keeps a
-   border where the sparkline cell has none, because seven of them in a
-   column need to read as seven separate readings rather than one tall
-   picture. */
-.cd-rail-tile {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  /* Never shrink. A flex item's default is to give way, so any height the
-     rail is ever held to would be paid for by the tiles rather than by a
-     scrollbar -- and the widest windows, at the bottom, would pay first. */
-  flex: 0 0 auto;
-  padding: 2px 4px 1px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-ui);
-  background: none;
-  color: inherit;
-  font: inherit;
-  cursor: zoom-in;
-  text-align: left;
-}
-.cd-rail-tile:hover {
-  background: var(--surface-2);
-}
-/* The window on screen. --raised rather than an accent fill: the tile is
-   still a chart, and a coloured block behind a series would restate the
-   ink the data is drawn in. The border carries the selection. */
-.cd-rail-tile[aria-pressed="true"] {
-  background: var(--raised);
-  border-color: var(--border-strong);
-}
-/* Under the chart and centred on it: the label says which window you are
-   looking at, after you have looked. Beside it, it took 3.2em off a 150px
-   tile to spell at most four characters. */
-.cd-rail-tile .r {
-  text-align: center;
-  font-size: var(--text-micro);
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-.cd-rail-tile[aria-pressed="true"] .r {
-  color: var(--ink);
-}
-/* The box a tile's chart sits in. Sized by the svg inside it rather than by
-   a pair of literals here: the chart is drawn at SPARK_WIDTH x SPARK_HEIGHT
-   (ui/charts/size.ts), and a copy of those numbers in CSS is a copy that goes
-   stale the next time the sparkline is resized -- which is what just happened
-   to the filesystem cell's hardcoded height. */
-.cd-rail-tile .c {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 auto;
-}
-/* A window that has not arrived, or could not be fetched. A word rather than
-   a spinner: seven spinners in a column is a page that looks broken, and the
-   tiles fill in within a second of each other anyway. */
-.cd-rail-tile .n {
-  font-size: var(--text-micro);
-  color: var(--muted-2);
-}
-.cd-x {
+/* ── A figure's time axis and statistics (ChartFigure.tsx) ─────────── */
+.xp-x {
   display: flex;
   justify-content: space-between;
   font-size: var(--text-micro);
   color: var(--muted);
   margin-top: var(--space-1);
 }
-.cd-stats {
+.xp-stats {
   width: 100%;
   border-collapse: collapse;
   margin-top: var(--space-4);
   font-size: var(--text-label);
 }
-.cd-stats th,
-.cd-stats td {
+.xp-stats th,
+.xp-stats td {
   text-align: right;
   padding: 6px 8px;
   border-bottom: 1px solid var(--border);
   font-variant-numeric: tabular-nums;
 }
-.cd-stats thead th {
+.xp-stats thead th {
   color: var(--muted);
   font-weight: 500;
 }
@@ -4319,7 +4184,7 @@ td > .chartwrap.as-button {
    has to come back for the same reason -- that rule now sets Micro, which is
    right for the labels across the top and wrong for a name sitting in a row of
    Label-sized figures. */
-.cd-stats th[scope="row"] {
+.xp-stats th[scope="row"] {
   text-align: left;
   font-size: var(--text-label);
   font-weight: 500;
@@ -4331,10 +4196,10 @@ td > .chartwrap.as-button {
   gap: var(--space-2);
 }
 /* The first column holds those names, so its header sits over them. */
-.cd-stats thead th:first-child {
+.xp-stats thead th:first-child {
   text-align: left;
 }
-.cd-stats th[scope="row"] i {
+.xp-stats th[scope="row"] i {
   width: 9px;
   height: 9px;
   border-radius: 2px;
@@ -4349,12 +4214,12 @@ td > .chartwrap.as-button {
    sideways -- which is the thing the always-drawn column exists to stop.
    Sized for the widest label timeLabel() produces (ticks.ts: weekday plus
    clock), so no window makes the column grow. */
-.cd-stats td.cursor,
-.cd-stats th.cursor {
+.xp-stats td.cursor,
+.xp-stats th.cursor {
   color: var(--accent);
   min-width: 8rem;
 }
-.cd-stats td.cursor {
+.xp-stats td.cursor {
   font-weight: 600;
 }
 
@@ -4439,6 +4304,19 @@ tbody tr.xp-row:hover:not(.grouprow) {
 }
 .hcards > .hcard.open {
   grid-column: 1 / -1;
+}
+/* The card is the frame. */
+.hcard.open .lanes {
+  margin-bottom: 0;
+  background: none;
+  box-shadow: none;
+  border: 0;
+}
+/* Focus lands on the opened host from the script only, so that Escape closes
+   it. The attribute outranks the [tabindex]:focus-visible ring below. */
+.hostlanes[tabindex]:focus,
+.hcard.open[tabindex]:focus {
+  outline: none;
 }
 /* Axis labels, drawn INSIDE the chart image as SVG text rather than beside
    it as HTML. That is what keeps a label glued to the gridline it names at
@@ -4796,7 +4674,7 @@ tbody tr.xp-row:hover:not(.grouprow) {
    deliberately NOT sticky (`overflow-x: auto` makes .tablewrap a scroll
    container on both axes, so `position: sticky; top: 0` anchors to this box
    rather than the viewport and does nothing without a max-height on it), and
-   ChartDetail's .cd-stats table is not wrapped, so it never took the fill and
+   ChartFigure's .xp-stats table is not wrapped, so it never took the fill and
    keeps its own header rules either way. */
 /* A table inside a card is already on a surface. The events log is the first
    caller -- the reset was written speculatively, so the next table in a card

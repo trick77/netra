@@ -95,8 +95,8 @@ describe("query state", () => {
 });
 
 describe("the old chart-page route", () => {
-  // /hosts/3/chart/<slug> was a real page once. Charts open in a dialog now,
-  // so the URL has nowhere of its own to land -- and 404 is the wrong answer
+  // /hosts/3/chart/<slug> was a real page once. No chart has its own now, so
+  // the URL has nowhere of its own to land -- and 404 is the wrong answer
   // to a link a reader may already have sent. It lands on the tab holding
   // that chart instead.
   // And on the tab that actually draws it, rather than on Graphs regardless

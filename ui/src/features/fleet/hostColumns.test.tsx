@@ -48,18 +48,6 @@ function makeRow(overrides: Partial<HostRow> = {}): HostRow {
     mem_total: 16_000_000_000,
     uptime_s: 864_000,
     threads: null,
-    cpu: [
-      { name: "user", color: "var(--s1)", values: [10, 12, 11] },
-      { name: "system", color: "var(--s2)", values: [5, 4, 6] },
-      { name: "iowait", color: "var(--s3)", values: [1, 1, 2] },
-      { name: "steal", color: "var(--s4)", values: [0, 0, 0] },
-    ],
-    mem: [
-      { name: "used", color: "var(--s1)", values: [3e9, 3.5e9, 4e9] },
-      { name: "buffers", color: "var(--s2)", values: [1e8, 1e8, 1e8] },
-      { name: "cached", color: "var(--s3)", values: [5e8, 5e8, 5e8] },
-      { name: "arc", color: "var(--s4)", values: [2e8, 2e8, 2e8] },
-    ],
     reporting: [10, 12, 11],
     memUsed: [3e9, 3.5e9, 4e9],
     rx: [1e6, 2e6, 1.5e6],
@@ -67,7 +55,6 @@ function makeRow(overrides: Partial<HostRow> = {}): HostRow {
     net_rx_bytes: 1.5e6,
     net_tx_bytes: 4e5,
     fullest: { mount: "/data", pct: 88 },
-    disk: [],
     ...overrides,
   };
 }
@@ -153,9 +140,7 @@ describe("hostColumns", () => {
       }
     });
 
-    // cpu_total's last bucket -- where the silhouette the cell draws ends --
-    // and never the per-core bands, which sum to something else here on
-    // purpose.
+    // cpu_total's last bucket -- where the silhouette the cell draws ends.
     it("sorts CPU on where the cpu_total silhouette ends", () => {
       const cpu = hostColumns("1h").find((c) => c.header === "CPU")!;
 
@@ -165,7 +150,6 @@ describe("hostColumns", () => {
           makeRow({
             last_seen: new Date().toISOString(),
             reporting: [10, 12, 11],
-            cpu: [{ name: "core 0", color: "var(--cpu-1)", values: [90, 90] }],
           }),
         ),
       ).toBe(11);
@@ -192,20 +176,14 @@ describe("hostColumns", () => {
 
     // A fraction of the ceiling the cell draws against, never the bytes: on
     // bytes the fleet would order by how much RAM each machine HAS.
-    // The gauge the cell prints, not the height of the stack beside it: the
-    // bands here sum to 15 of 16 GB because the kernel is caching, and
-    // ordering on that ranks the fleet by how little memory is FREE. This row
-    // is using 4 GB and sorts as a quarter full, which is what its cell says.
+    // The gauge the cell prints: this row is using 4 GB of 16 and sorts as a
+    // quarter full, which is what its cell says.
     it("sorts Memory on the fraction of mem_total in use", () => {
       const memory = hostColumns("1h").find((c) => c.header === "Memory")!;
       const row = makeRow({
         mem_total: 16_000_000_000,
         mem_used: 4_000_000_000,
         last_seen: new Date().toISOString(),
-        mem: [
-          { name: "used", color: "var(--s1)", values: [null, 4e9] },
-          { name: "cached", color: "var(--s3)", values: [null, 11e9] },
-        ],
       });
 
       expect(memory.sortValue!(row)).toBeCloseTo(0.25);
@@ -862,20 +840,12 @@ describe("hostColumns", () => {
       expect(busy.container.innerHTML).not.toBe(idlePaths);
     });
 
-    // The cell draws cpu_total as one silhouette, and never the per-core
-    // stack: up to 32 bands in four cycling blues inside 45px was a texture
-    // whose hues meant "core index", and it buried the one thing a fleet
-    // glance reads off this cell -- whether the top edge moved.
-    it("draws one silhouette from cpu_total, not the per-core stack", () => {
+    // The cell draws cpu_total as one silhouette, never a stack: up to 32
+    // bands inside 45px buried the one thing a fleet glance reads off this
+    // cell -- whether the top edge moved.
+    it("draws one silhouette from cpu_total", () => {
       const cpuCol = hostColumns("1h").find((c) => c.header === "CPU")!;
-      const row = makeRow({
-        reporting: [10, 50, 90],
-        cpu: Array.from({ length: 32 }, (_, i) => ({
-          name: `core ${i}`,
-          color: `var(--cpu-${(i % 4) + 1})`,
-          values: [1, 2, 3],
-        })),
-      });
+      const row = makeRow({ reporting: [10, 50, 90] });
       const { container } = render(<>{cpuCol.cell(row)}</>);
 
       const series = container.querySelectorAll("[data-series]");
@@ -941,13 +911,8 @@ describe("hostColumns", () => {
               // last_seen is fixed in the past, and a stale host prints no
               // reading at all.
               last_seen: new Date().toISOString(),
-              // cpu_total, the series the cell draws -- never the per-core
-              // bands, which sum to something else here on purpose.
+              // cpu_total, the series the cell draws.
               reporting: [10, 20, 34],
-              cpu: [
-                { name: "user", color: "var(--s1)", values: [10, 20, 30] },
-                { name: "system", color: "var(--s2)", values: [1, 2, 4] },
-              ],
             }),
           )}
         </>,
@@ -969,7 +934,6 @@ describe("hostColumns", () => {
             makeRow({
               threads: 8,
               last_seen: "2020-01-01T00:00:00Z",
-              cpu: [{ name: "user", color: "var(--s1)", values: [10, 20, 30] }],
             }),
           )}
         </>,
@@ -1302,24 +1266,16 @@ describe("hostColumns", () => {
   });
 
   describe("memory cell", () => {
-    // mem_used as one silhouette, scaled against mem_total -- never the
-    // five-band stack. The stack's top edge is "not free", which on a Linux
-    // host that caches everything is nearly the whole box, so every row was
-    // a near-full brick beside a figure saying 30%. The silhouette is the
-    // quantity the figure is a gauge of, so the two are one reading.
-    it("draws mem_used against mem_total, not the not-free stack, so the shape agrees with the figure", () => {
+    // mem_used as one silhouette, scaled against mem_total -- never "not
+    // free", which on a Linux host that caches everything is nearly the whole
+    // box beside a figure saying 30%. The silhouette is the quantity the
+    // figure is a gauge of, so the two are one reading.
+    it("draws mem_used against mem_total, so the shape agrees with the figure", () => {
       const cols = hostColumns("1h");
       const memCol = cols.find((c) => c.header === "Memory")!;
       const row = makeRow({
         mem_total: 16_000_000_000,
         memUsed: [3e9, 4e9],
-        // A stack that would fill the box if the cell drew it.
-        mem: [
-          { name: "used", color: "var(--s1)", values: [3e9, 3e9] },
-          { name: "buffers", color: "var(--s2)", values: [1e9, 1e9] },
-          { name: "cached", color: "var(--s3)", values: [9e9, 9e9] },
-          { name: "arc", color: "var(--s4)", values: [2e9, 2e9] },
-        ],
       });
       const { container } = render(<>{memCol.cell(row)}</>);
       // No dashed total rule in the row: the silhouette is scaled to
@@ -1364,9 +1320,9 @@ describe("hostColumns", () => {
     });
 
     // mem_used over mem_total, which is what `free` calls used and what the
-    // host page prints for the same machine. NOT the height of the stack
-    // beside it: that is everything which is not free, so the bands here sum
-    // to 12 GB while the host is actually using 4.
+    // host page prints for the same machine. The page cache is not in it: the
+    // kernel gives that back on demand, so a file server sitting at 97% "not
+    // free" is not a host in trouble.
     it("prints how full the host is, and what it is full of", () => {
       const memCol = hostColumns("1h").find((c) => c.header === "Memory")!;
       const { container } = render(
@@ -1376,10 +1332,6 @@ describe("hostColumns", () => {
               mem_total: 16_000_000_000,
               mem_used: 4_000_000_000,
               last_seen: new Date().toISOString(),
-              mem: [
-                { name: "used", color: "var(--s1)", values: [4e9, 4e9, 4e9] },
-                { name: "cached", color: "var(--s3)", values: [8e9, 8e9, 8e9] },
-              ],
             }),
           )}
         </>,
@@ -1388,31 +1340,6 @@ describe("hostColumns", () => {
       expect(container.querySelector(".fig")?.textContent).toBe("25%");
       // binaryBytes, like the host page's Memory panel: 16 GB is 14.9 GiB.
       expect(container.textContent).toContain("of 14.9 GiB");
-    });
-
-    // The page cache is not memory a host has spent -- the kernel gives it
-    // back on demand -- so a file server sitting at 97% "not free" is not a
-    // host in trouble. This is the reading that made the fleet row disagree
-    // with the host page about the same machine.
-    it("does not count reclaimable cache as memory in use", () => {
-      const memCol = hostColumns("1h").find((c) => c.header === "Memory")!;
-      const { container } = render(
-        <>
-          {memCol.cell(
-            makeRow({
-              mem_total: 100,
-              mem_used: 30,
-              last_seen: new Date().toISOString(),
-              mem: [
-                { name: "used", color: "var(--s1)", values: [30] },
-                { name: "cached", color: "var(--s3)", values: [67] },
-              ],
-            }),
-          )}
-        </>,
-      );
-
-      expect(container.querySelector(".fig")?.textContent).toBe("30%");
     });
 
     it("prints no reading for a host that stopped reporting", () => {

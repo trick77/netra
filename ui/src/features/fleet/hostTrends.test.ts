@@ -65,41 +65,12 @@ function trendsFrom(
 ): HostTrends {
   const answer = (family: string) =>
     family in byFamily ? byFamily[family]! : response({});
-  return hostTrendsFrom(
-    answer("host"),
-    answer("net"),
-    answer("filesystem"),
-    byFamily.cpu_core ?? null,
-  );
+  return hostTrendsFrom(answer("host"), answer("net"), answer("filesystem"));
 }
 
 describe("hostTrendsFrom", () => {
-  // The fleet CPU sparkline is a per-core stack, normalised so its top edge
-  // is cpu_total. It is NOT the user/system/iowait/steal breakdown any more:
-  // that answers where the time went rather than which core spent it, and it
-  // has its own panel on the host page.
-  it("stacks one band per core, normalised so the top is cpu_total", () => {
-    const trends = trendsFrom({
-      cpu_core: response({
-        family: "cpu_core",
-        key_columns: ["core"],
-        columns: ["busy"],
-        series: [
-          { key: { core: "0" }, points: [[t0, 80]] },
-          { key: { core: "1" }, points: [[t0, 20]] },
-        ],
-      }),
-    });
-
-    expect(trends.cpu.map((b) => b.name)).toEqual(["core 0", "core 1"]);
-    expect(trends.cpu[0]!.values[0]).toBe(40);
-  });
-
-  // The 5m and 1h rollups carry cpu_total and not the breakdown. One true
-  // band beats four fabricated ones -- a breakdown cannot be recovered from
-  // a total, and pretending otherwise is a chart that states something
-  // nobody measured.
-  it("falls back to one total band on a tier without the breakdown", () => {
+  // The rolled-up tiers carry cpu_total under a suffixed name.
+  it("reads cpu_total whichever tier answered", () => {
     const trends = trendsFrom({
       host: response({
         tier: "5m",
@@ -108,22 +79,13 @@ describe("hostTrendsFrom", () => {
       }),
     });
 
-    expect(trends.cpu).toHaveLength(1);
-    expect(trends.cpu[0]!.name).toBe("busy");
+    expect(trends.reporting[0]).toBe(30);
   });
 
-  // The memory stack is a partition of mem_total with used derived as the
-  // remainder: mem_used cannot be the bottom band because it already
-  // contains the ARC and the unreclaimable shmem pages, so stacking those on
-  // top of it draws the same bytes twice. lib/bands.ts owns the arithmetic
-  // and its own tests; this pins that the fleet row asks for it at all --
-  // every band base here has to be a column name the schema really has, and
-  // one that does not resolve is indistinguishable on screen from a host
-  // that reported nothing.
   // The Memory cell's silhouette is mem_used -- MemTotal minus MemAvailable,
-  // the quantity its printed percentage is a gauge of -- and never the top
-  // of the partition below, which is "not free" and on a caching host stands
-  // near the ceiling while the figure says 30%.
+  // the quantity its printed percentage is a gauge of -- and never "not
+  // free", which on a caching host stands near the ceiling while the figure
+  // says 30%.
   it("carries mem_used as its own series for the memory silhouette", () => {
     const trends = trendsFrom({
       host: response({
@@ -142,40 +104,6 @@ describe("hostTrendsFrom", () => {
 
     // The third bucket is the window's last hour, which no sample landed in.
     expect(trends.memUsed).toEqual([300, 350, null]);
-  });
-
-  it("builds the memory partition rather than a single used band", () => {
-    const trends = trendsFrom({
-      host: response({
-        columns: [
-          "mem_total",
-          "mem_free",
-          "mem_buffers",
-          "mem_cached",
-          "mem_shared",
-          "mem_zfs_arc",
-        ],
-        series: [{ key: {}, points: [[t0, 1000, 200, 30, 100, 50, 100]] }],
-      }),
-    });
-
-    // Bottom to top, least reclaimable first: shared is Shmem and cannot be
-    // dropped under pressure, so it stacks with used rather than above the
-    // caches.
-    expect(trends.mem.map((b) => b.name)).toEqual([
-      "used",
-      "shared",
-      "ARC",
-      "buffers",
-      "cached",
-    ]);
-    // The stack is mem_total minus free, never more: free is the gap to the
-    // top rather than a band.
-    const stack = trends.mem.reduce(
-      (sum, b) => sum + (b.values[0] as number),
-      0,
-    );
-    expect(stack).toBe(800);
   });
 
   // A host's traffic is the sum over its interfaces, and a null in any of
@@ -209,46 +137,6 @@ describe("hostTrendsFrom", () => {
 
     expect(trends.rx).toEqual([105, 205, null]);
     expect(trends.tx).toEqual([11, 21, 31]);
-  });
-
-  // Every mount, not just the worst one: a root sitting flat at 40% while a
-  // log volume climbs into trouble is exactly the case a single line for the
-  // fullest filesystem hides.
-  it("draws one line per filesystem, each on df's own percentage", () => {
-    const trends = trendsFrom({
-      filesystem: response({
-        key_columns: ["filesystem"],
-        columns: ["used", "free", "total"],
-        series: [
-          { key: { filesystem: "root" }, points: [[t0, 68, 32, 110]] },
-          { key: { filesystem: "data" }, points: [[t0, 88, 12, 110]] },
-        ],
-      }),
-    });
-
-    expect(trends.disk.map((b) => b.name)).toEqual(["root", "data"]);
-    expect(trends.disk[0]!.values[0]).toBe(68);
-    expect(trends.disk[1]!.values[0]).toBe(88);
-    // Each mount keeps its own hue, so a reader can follow one line across
-    // the window rather than losing it where two cross.
-    expect(trends.disk[0]!.color).not.toBe(trends.disk[1]!.color);
-  });
-
-  // A mount that reported nothing all window is not a flat line at zero: it
-  // is a filesystem with no readings, and drawing one would claim otherwise.
-  it("leaves out a filesystem that reported nothing", () => {
-    const trends = trendsFrom({
-      filesystem: response({
-        key_columns: ["filesystem"],
-        columns: ["used", "free"],
-        series: [
-          { key: { filesystem: "root" }, points: [[t0, 68, 32]] },
-          { key: { filesystem: "ghost" }, points: [[t0, null, null]] },
-        ],
-      }),
-    });
-
-    expect(trends.disk.map((b) => b.name)).toEqual(["root"]);
   });
 
   // used / (used + free) is df's Use%, which is the number the operator has
@@ -339,7 +227,6 @@ describe("hostTrendsFrom", () => {
     expect(fullestFilesystem(trends.filesystem, null, THRESHOLDS)?.mount).toBe(
       "/mnt/ark",
     );
-    expect(trends.disk.map((b) => b.name)).toEqual(["/mnt/ark", "root"]);
   });
 
   // This cell reports the MAXIMUM, so a filesystem that stopped being
@@ -347,9 +234,6 @@ describe("hostTrendsFrom", () => {
   // frozen at 94 % the moment its agent was upgraded outranked every live
   // filesystem on the host, and the fleet said 94 % for a box whose real
   // disks were at 20 %, naming a mount nothing measures any more.
-  //
-  // The band still draws: a chart showing a series that ends is telling the
-  // truth about it. It is the headline figure that must be about now.
   it("ignores a filesystem that stopped reporting when picking the fullest", () => {
     const trends = trendsFrom({
       filesystem: response({
@@ -415,15 +299,13 @@ describe("hostTrendsFrom", () => {
       filesystem: null,
     });
 
-    expect(trends.cpu).toHaveLength(1);
+    expect(trends.reporting[0]).toBe(30);
     expect(fullestFilesystem(trends.filesystem, null, THRESHOLDS)).toBeNull();
   });
 });
 
-// The fleet form. This is what the page actually calls now: it used to spend
-// six requests per host per render -- four families, five on a host small
-// enough for a per-core stack, plus containers -- and re-send the lot on every
-// poll and every range toggle. One request per family answers all of them.
+// The fleet form, which is what the page calls: one request per family answers
+// every host.
 describe("fetchFleetTrends", () => {
   /** Answers each family with the same response for every host asked about. */
   function serveFleet(byFamily: Record<string, MetricsResponse | Error>) {
@@ -439,19 +321,14 @@ describe("fetchFleetTrends", () => {
     serveFleet({});
 
     await fetchFleetTrends(
-      [
-        { id: 1, threads: 4 },
-        { id: 2, threads: 8 },
-      ],
+      [{ id: 1 }, { id: 2 }],
       "24h",
       new Date("2026-08-11T12:00:00Z"),
     );
 
-    // Four families, four calls -- not four per host. `agent` used to make a
-    // fifth: it plotted nothing and was fetched only for the two delivery
-    // counters that are events now.
+    // Three families, three calls -- not three per host.
     const families = getFleetMetrics.mock.calls.map((c) => c[1].family).sort();
-    expect(families).toEqual(["cpu_core", "filesystem", "host", "net"]);
+    expect(families).toEqual(["filesystem", "host", "net"]);
     for (const call of getFleetMetrics.mock.calls) {
       expect(call[0]).toEqual([1, 2]);
       expect(call[1].from).toBe("2026-08-10T12:00:00.000Z");
@@ -461,56 +338,20 @@ describe("fetchFleetTrends", () => {
   });
 
   // Narrowed, and this is the test that says so. family=host carries 71 value
-  // columns at raw and 101 at 5m; a fleet row reads ten of them. Unnarrowed,
+  // columns at raw and 101 at 5m; a fleet row reads two of them. Unnarrowed,
   // a 24h render moved an order of magnitude more numbers than it drew.
   it("asks only for the columns it draws", async () => {
     serveFleet({});
 
-    await fetchFleetTrends([{ id: 1, threads: 4 }], "24h");
+    await fetchFleetTrends([{ id: 1 }], "24h");
 
     const host = getFleetMetrics.mock.calls.find(
       (c) => c[1].family === "host",
     )?.[1];
-    expect(host?.columns).toContain("cpu_total");
-    expect(host?.columns).toContain("mem_free");
-    expect(host?.columns).toContain("oom_kill_total");
     // BASE names, never a tier's suffixed ones: the hub expands each to the
     // aggregates the answering tier carries, and naming a suffix here would
     // pin the request to one tier and 400 at every other range.
-    expect(host?.columns?.some((c) => c.endsWith("_avg"))).toBe(false);
-  });
-
-  // MAX_PER_CORE is a transfer limit, and it still is one when the fan-out
-  // collapses: thirty-two series per host add up the same either way. A host
-  // too large for the per-core stack is left out of that ONE call rather than
-  // costing the whole fleet its silhouettes.
-  it("asks for per-core samples only for the hosts small enough to want them", async () => {
-    serveFleet({});
-
-    await fetchFleetTrends(
-      [
-        { id: 1, threads: 4 },
-        { id: 2, threads: 128 },
-        // Unknown size is the case the guard is for: an unbounded fetch.
-        { id: 3, threads: null },
-      ],
-      "1h",
-    );
-
-    const cores = getFleetMetrics.mock.calls.find(
-      (c) => c[1].family === "cpu_core",
-    );
-    expect(cores?.[0]).toEqual([1]);
-  });
-
-  it("skips the per-core call entirely when no host is small enough", async () => {
-    serveFleet({});
-
-    await fetchFleetTrends([{ id: 1, threads: 128 }], "1h");
-
-    expect(
-      getFleetMetrics.mock.calls.some((c) => c[1].family === "cpu_core"),
-    ).toBe(false);
+    expect(host?.columns).toEqual(["cpu_total", "mem_used"]);
   });
 
   // Failure isolation moved with the fan-out: it used to be per host, and it
@@ -524,7 +365,7 @@ describe("fetchFleetTrends", () => {
       }),
     });
 
-    const trends = await fetchFleetTrends([{ id: 1, threads: 4 }], "1h");
+    const trends = await fetchFleetTrends([{ id: 1 }], "1h");
 
     expect(trends.get(1)?.rx).toEqual([]);
     expect(trends.get(1)?.reporting.length).toBeGreaterThan(0);
@@ -568,7 +409,7 @@ describe("buildRows", () => {
   it("leaves a host without trends empty rather than at zero", () => {
     const rows = buildRows([host], new Map());
 
-    expect(rows[0]!.cpu).toEqual([]);
+    expect(rows[0]!.reporting).toEqual([]);
     expect(rows[0]!.rx).toEqual([]);
     expect(rows[0]!.fullest).toBeNull();
   });
@@ -576,8 +417,6 @@ describe("buildRows", () => {
   it("carries a host's trends onto its row", () => {
     const trends: HostTrends = {
       window: null,
-      cpu: [{ name: "busy", color: "var(--s1)", values: [1, 2] }],
-      mem: [],
       reporting: [1, 2],
       memUsed: [3e9, 4e9],
       rx: [10],
@@ -585,12 +424,11 @@ describe("buildRows", () => {
       rxPeak: [],
       txPeak: [],
       filesystem: null,
-      disk: [],
     };
 
     const rows = buildRows([host], new Map([[1, trends]]));
 
-    expect(rows[0]!.cpu).toEqual(trends.cpu);
+    expect(rows[0]!.reporting).toEqual(trends.reporting);
     expect(rows[0]!.memUsed).toEqual(trends.memUsed);
     // fullest is REDUCED here rather than carried: it needs the host as well
     // as the trends. With neither a response nor a stored gauge there is no
@@ -728,8 +566,6 @@ describe("the disk reading on a host that is not permanently up", () => {
 
   const trendsWith = (filesystem: MetricsResponse | null): HostTrends => ({
     window: null,
-    cpu: [],
-    mem: [],
     reporting: [],
     memUsed: [],
     rx: [],
@@ -737,7 +573,6 @@ describe("the disk reading on a host that is not permanently up", () => {
     rxPeak: [],
     txPeak: [],
     filesystem,
-    disk: [],
   });
 
   // A window with nothing in it at all: the host has been off longer than the

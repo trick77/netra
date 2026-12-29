@@ -32,17 +32,6 @@ export const SPARK_WIDTH = 175;
 export const SPARK_HEIGHT = 45;
 
 /**
- * The width of the chart inside an enlarged view.
- *
- * Here rather than in ChartDetail because it is no longer only that
- * component's layout: a caller that folds its data to the pixel column it
- * will be drawn in -- see reduceToColumns() in lib/metrics -- has to know how
- * wide the dialog is before it fetches, and reading the number off the
- * component that draws it is what keeps the fold and the plot agreeing.
- */
-export const DETAIL_WIDTH = 1000;
-
-/**
  * A trend beside its figure in a list cell (ui/TrendReading).
  *
  * Deliberately under SPARK_WIDTH, which this file argues is a floor. That
@@ -50,8 +39,8 @@ export const DETAIL_WIDTH = 1000;
  * stacked under it; here the figure stands beside the trend and carries the
  * value, so the trend is history only. 112 keeps a four-reading row inside a
  * 1280px window without a sideways scroll -- the trade the operator chose
- * over the finer silhouette 175 draws. The enlarged chart is where detail
- * lives.
+ * over the finer silhouette 175 draws. What the trend expands into is where
+ * detail lives.
  */
 export const READING_SPARK_WIDTH = 112;
 /**
@@ -142,8 +131,8 @@ export const REFERENCE_WIDTH = 1;
  *
  * Series count rather than plot width because compounding is a fact about
  * how many areas share a baseline, not about how wide they are drawn. A
- * panel and its enlarged view therefore weight the fill identically, which
- * is what keeps a chart the same chart on click.
+ * small chart and the figure it expands into therefore weight the fill
+ * identically, which is what keeps a chart the same chart on click.
  *
  * The count is what the panel DRAWS, not what its spec declares: the keyed
  * panels multiply bases by entities, so Filesystem space on six mounts
@@ -207,7 +196,6 @@ export const SWEPT_FILL_OPACITY = 0.45;
  * Fainter than SWEPT_FILL_OPACITY. A hue stack at 0.45 was the loudest mark
  * on a page whose other charts are inks; at this weight the bands still
  * separate by hue, and the full-strength top edge carries each one's shape.
- * The fleet's swept dialogs keep their own weight.
  */
 export const SOFT_STACK_FILL = 0.26;
 
@@ -240,8 +228,8 @@ export const BAND_STROKE_WIDTH = 1.25;
  * Here rather than in Chart.tsx because four things have to agree on it: the
  * marks (stackBands' `yPad`), the axis furniture, the reference rule -- which
  * on the memory cell is the host's total RAM and has to land on the band edge
- * that reaches it -- and the tests that recompute stackBands to prove a panel
- * and its enlarged view cannot diverge.
+ * that reaches it -- and the tests that recompute stackBands to prove every
+ * stacked chart draws the same geometry.
  */
 export const BAND_Y_PAD = BAND_STROKE_WIDTH / 2;
 

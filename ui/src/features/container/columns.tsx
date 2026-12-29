@@ -998,8 +998,6 @@ export interface ContainerColumnsOptions {
    */
   cpuMax?: number;
   memMax?: number;
-  /** Not read: an expanded chart draws the page's own window and no other. */
-  ranges?: readonly Range[];
   /**
    * Adds the purge action, on gone rows only.
    *

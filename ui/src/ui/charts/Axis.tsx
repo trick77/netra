@@ -3,7 +3,7 @@
 //
 // Drawn INSIDE the chart's own SVG, in viewBox units, which is the whole
 // point. The axis this replaces was HTML positioned beside the SVG, and the
-// two could not agree on a height: .cd-y was a hardcoded 320px while
+// two could not agree on a height: the gutter was a hardcoded 320px while
 // svg.spark is responsive, so at a 700px viewport the plot rendered 216px
 // tall and every label sat up to 104px from the gridline it named. In the
 // viewBox they scale together and cannot drift.

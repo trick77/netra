@@ -11,8 +11,8 @@
 // or dropping a null.
 import { describe, expect, it } from "vitest";
 import type { MetricsResponse } from "../../lib/api";
-import { bandsFor, familyFor, specForSlug } from "./chartSpecs";
-import { cpuBands, trafficSeries } from "../fleet/hostTrends";
+import { bandsFor, specForSlug } from "./chartSpecs";
+import { trafficSeries } from "../fleet/hostTrends";
 import { CPU_STATE_COLORS, perCoreBands } from "../../lib/bands";
 import { DOWN_COLOR, UP_COLOR } from "../../ui/charts/UpDownSparkline";
 import { SOFT_STACK_FILL } from "../../ui/charts/size";
@@ -189,20 +189,17 @@ describe("the host-traffic spec", () => {
     ]);
   });
 
-  // Every fleet sparkline has a page, and each one reads the family it
-  // actually draws. host-cpu asking for "host" instead of "cpu_core" is the
-  // failure this catches: the hub 400s on nothing, it just answers with a
-  // response carrying none of the columns, and the page says "no samples"
-  // about a host reporting perfectly well.
+  // Every fleet sparkline has a chart on the host page, and each one reads the
+  // response it actually draws. Handed the wrong one it finds none of its
+  // columns, and the panel says "no samples" about a host reporting perfectly
+  // well.
   it.each([
     ["host-cpu", "host"],
     ["host-memory", "host"],
     ["host-filesystem", "filesystem"],
     ["host-traffic", "net"],
-  ])("resolves %s to family %s", (slug, family) => {
-    const spec = specForSlug(slug);
-    expect(spec).toBeDefined();
-    expect(familyFor(spec!)).toBe(family);
+  ])("resolves %s to source %s", (slug, source) => {
+    expect(specForSlug(slug)?.source).toBe(source);
   });
 });
 
@@ -270,8 +267,8 @@ describe("the Traffic page on a rolled-up tier", () => {
     // And every band carries its bucket MAXIMUM, which MirrorStackMarks sums
     // into ONE outer envelope per half rather than drawing per interface.
     // The summed edge is the same number the cell's own envelope is -- 105
-    // in, from 100 and 5 -- which is the point: the panel and the cell it was
-    // opened from cannot be two pictures of one day.
+    // in, from 100 and 5 -- which is the point: the panel and the fleet
+    // cell cannot be two pictures of one day.
     const envelope = (b: (typeof page)[number]) =>
       (b as { band?: (number | null)[] }).band;
     expect(page.map((b) => envelope(b)?.[0])).toEqual([100, 10, 5, 2]);
@@ -342,7 +339,7 @@ describe("the peak envelope on charts that are not traffic", () => {
   });
 });
 
-describe("the CPU page on a host too large for the fleet cell", () => {
+describe("the CPU chart on a host with many cores", () => {
   function cores(n: number): MetricsResponse {
     const at = (i: number) => Date.parse(`2026-08-10T00:0${i}:00Z`);
     const iso = (i: number) => `2026-08-10T00:0${i}:00Z`;
@@ -384,11 +381,7 @@ describe("the CPU page on a host too large for the fleet cell", () => {
     } as unknown as MetricsResponse;
   }
 
-  // The page draws the host's cpu_total as a line; the fleet's dialog draws a
-  // normalised per-core stack. They are one reading only because the stack's
-  // top edge IS cpu_total -- on every core count, including the 128 the fleet
-  // cell declines to fetch. This pins that the page's line is that edge.
-  it("draws as its total the top edge of the fleet's per-core stack", () => {
+  it("draws the host's total and the busiest core, whatever the core count", () => {
     // Given a 128-core host whose cores all read 40, 80, 40
     const res = cores(128);
 
@@ -397,12 +390,8 @@ describe("the CPU page on a host too large for the fleet cell", () => {
       extra: { cpuCore: res },
     });
 
-    // Then the total line is the stack's summed height at every bucket
-    const stack = cpuBands(null, res).bands;
-    const edge = stack[0]!.values.map((_, i) =>
-      stack.reduce((sum, b) => sum + (b.values[i] ?? 0), 0),
-    );
-    expect(page[0]!.values).toEqual(edge.map((t) => Math.round(t)));
+    // Then the total line is cpu_total
+    expect(page[0]!.values).toEqual([40, 80, 40]);
     // and the busiest core is the per-core reading itself
     expect(page[1]!.values).toEqual([40, 80, 40]);
     expect(perCoreBands(res)).toHaveLength(128);

@@ -47,38 +47,6 @@ export const PAGE_RANGES: readonly Range[] = [
   "30d",
 ];
 
-/**
- * The ladder the enlarged view's rail of mini-charts draws, in ascending
- * order.
- *
- * Fixed, and deliberately not the page's offered set. The rail is a property
- * of looking at ONE chart closely: every tile is a separate request for one
- * series, so the reason a page narrows its own picker -- the fleet list
- * refusing a 30-day fan-out across every host -- does not apply to it. What a
- * reader wants from an enlarged chart is the whole span of the question, from
- * "what is happening right now" to "has this disk always been this full".
- *
- * It stops at a year. Two years was on it and came off: the second year is
- * one more nearly identical smear on a tile 45px tall, and it is the rung
- * that costs the most to keep -- the daily tier's retention is sized by the
- * widest window on this list.
- *
- * 12h is the one narrow range missing from it. It exists for the fleet
- * list's fixed window and nothing else; on this ladder it would sit between
- * 6h and 24h saying almost nothing neither of its neighbours says. A dialog
- * opened from the fleet still opens AT 12h -- the rail simply has no tile
- * pressed until the reader picks one.
- */
-export const RAIL_RANGES: readonly Range[] = [
-  "1h",
-  "6h",
-  "24h",
-  "7d",
-  "30d",
-  "3mo",
-  "12mo",
-];
-
 export function isRange(value: unknown): value is Range {
   return (
     typeof value === "string" && (RANGES as readonly string[]).includes(value)

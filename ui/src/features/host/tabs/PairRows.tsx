@@ -114,6 +114,7 @@ export function PairRows({
                                 max={max}
                                 fmt={spec.fmt}
                                 mirrored
+                                mirrorPeak={peak}
                                 window={view.res?.window ?? null}
                               >
                                 <Chart

@@ -1143,8 +1143,6 @@ export function Drives({
    * could draw. */
   metrics?: MetricsResponse | null;
   range?: Range;
-  /** Not read here. */
-  fetchFamily?: (family: string, range: Range) => Promise<MetricsResponse>;
 }) {
   // Above the list rather than instead of it, exactly as Containers does:
   // "what was collected" and "what stopped the rest" are two facts, and a

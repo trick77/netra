@@ -14,12 +14,12 @@ vi.mock("../../../ui/charts/Chart", async (original) => {
 
 /** What the chart of this name was last drawn from. */
 function drawn(label: string) {
-  const { series, mark, max } = vi
+  const { series, mark, max, mirrorPeak } = vi
     .mocked(Chart)
     .mock.calls.map(([props]) => props)
     .filter((props) => props.label === label)
     .at(-1)!;
-  return { series, mark, max };
+  return { series, mark, max, mirrorPeak };
 }
 
 const at = (i: number) => Date.parse(`2026-08-10T00:0${i}:00Z`);
@@ -117,10 +117,18 @@ describe("PairRows", () => {
     expect(opened).toHaveClass("xp-row");
     const figure = within(opened as HTMLElement).getByRole("group");
     expect(screen.queryByRole("dialog")).toBeNull();
-    const enlarged = drawn(figure.getAttribute("aria-label")!);
-    expect(enlarged).toEqual(drawn("eth1 traffic over time"));
-    expect(enlarged.mark).toBe("mirror");
-    expect(enlarged.series.map((s) => s.name)).toEqual(["eth1 in", "eth1 out"]);
+    const expanded = drawn(figure.getAttribute("aria-label")!);
+    expect(expanded).toEqual(drawn("eth1 traffic over time"));
+    expect(expanded.mark).toBe("mirror");
+    expect(expanded.series.map((s) => s.name)).toEqual(["eth1 in", "eth1 out"]);
+    // eth0's peaks: the quiet link stays low in its own figure too, under an
+    // axis that says so.
+    expect(expanded.mirrorPeak).toEqual({ up: 3000, down: 400 });
+    expect(
+      [...figure.querySelectorAll('[data-axis-label="y"]')].map(
+        (el) => el.textContent,
+      ),
+    ).toContain("2 kB");
 
     await userEvent.click(button);
     expect(button).toHaveAttribute("aria-expanded", "false");

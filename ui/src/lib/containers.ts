@@ -230,10 +230,9 @@ export const CONTAINER_TREND_COLUMNS = [
  * Every container's series in a family=container response, keyed by
  * container_key.
  *
- * Shared with the host page's inventory list, with the enlarged view a reader
- * opens off either list's CPU or Memory cell, and with the three stacked
- * Docker panels above the host's Containers list -- so all of them read the
- * same columns out of the same response shape.
+ * Shared with the host page's inventory list and with the three stacked Docker
+ * panels above the host's Containers list -- so all of them read the same
+ * columns out of the same response shape.
  *
  * It lived in features/fleet/hostTrends.ts, which is where the fleet list
  * first needed it. lib/bands.ts builds the stacked Docker panels from it now,
