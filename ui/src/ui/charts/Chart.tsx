@@ -11,7 +11,7 @@
 // an opt-in prop that defaults to absent, and a caller that asks for nothing
 // gets exactly the mark it drew before.
 
-import { memo, useId, useMemo } from "react";
+import { memo, useId, useMemo, type MouseEvent } from "react";
 import {
   areaPath,
   dotPath,
@@ -191,6 +191,13 @@ export interface ChartProps {
   gapRule?: boolean;
   /** Events on the time axis. See ChartMarker. */
   markers?: readonly ChartMarker[];
+  /** A moment to keep marked, 0-1 across the time axis like a marker's. */
+  pinned?: number | null;
+  /** Reports a press on the plot and the bucket it hit. The bucket comes from
+   * the press itself: a finger presses without having hovered. */
+  onPress?: (index: number, event: MouseEvent<SVGSVGElement>) => void;
+  /** Whether a press where the pointer is now would do something. */
+  pressable?: boolean;
   /**
    * The peaks a mirrored mark scales its halves to, instead of its own. For
    * charts drawn as rows on ONE scale -- an interface per row -- where each
@@ -239,6 +246,9 @@ export function Chart({
   bandStroke = BAND_STROKE_WIDTH,
   gapRule = false,
   markers = NO_MARKERS,
+  pinned = null,
+  onPress,
+  pressable = false,
   mirrorPeak,
 }: ChartProps) {
   // React's useId, not a counter: two charts on one page must not mint the
@@ -348,21 +358,29 @@ export function Chart({
 
   // Screen position -> bucket, through the plot rect. Outside it -- over the
   // axis margins -- counts as not hovering, so brushing a label does not
-  // leave a rule behind.
-  const report = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (onCursorChange === undefined) return;
+  // leave a rule behind. The marker glyphs straddle the plot's top edge, so
+  // with markers the plot reaches up over them. Undefined where there is
+  // nothing to map: an image not laid out yet, or no buckets.
+  const hitRect = markers.length > 0 ? { ...axisRect, top: 0 } : axisRect;
+  const bucketAt = (
+    e: MouseEvent<SVGSVGElement>,
+  ): number | null | undefined => {
     const box = e.currentTarget.getBoundingClientRect();
-    if (box.width === 0 || box.height === 0 || count <= 0) return;
+    if (box.width === 0 || box.height === 0 || count <= 0) return undefined;
     const vx = ((e.clientX - box.left) / box.width) * width;
     const vy = ((e.clientY - box.top) / box.height) * height;
-    if (!contains(axisRect, vx, vy)) {
-      if (cursor !== null) onCursorChange(null);
-      return;
-    }
+    if (!contains(hitRect, vx, vy)) return null;
     const span = plotWidth(axisRect);
     const fraction = span === 0 ? 0 : (vx - axisRect.left) / span;
-    const next = Math.round(fraction * (count - 1));
-    if (next !== cursor) onCursorChange(next);
+    return Math.round(fraction * (count - 1));
+  };
+  const report = (e: MouseEvent<SVGSVGElement>) => {
+    const next = bucketAt(e);
+    if (next !== undefined && next !== cursor) onCursorChange?.(next);
+  };
+  const press = (e: MouseEvent<SVGSVGElement>) => {
+    const index = bucketAt(e);
+    if (index !== undefined && index !== null) onPress?.(index, e);
   };
 
   /* The rect the FURNITURE hangs on.
@@ -391,7 +409,7 @@ export function Chart({
 
   return (
     <svg
-      className="spark"
+      className={pressable ? "spark pressable" : "spark"}
       viewBox={`0 0 ${width} ${height}`}
       width={width}
       height={height}
@@ -403,6 +421,7 @@ export function Chart({
           ? () => cursor !== null && onCursorChange(null)
           : undefined
       }
+      onClick={onPress ? press : undefined}
     >
       {grid && <Grid rect={furnitureRect} y={y} x={x} />}
 
@@ -489,6 +508,18 @@ export function Chart({
       {groups.map((m, i) => (
         <Marker key={i} marker={m} rect={axisRect} plot={rect} />
       ))}
+
+      {pinned !== null && (
+        <line
+          data-pinned
+          x1={xAt(axisRect, pinned)}
+          x2={xAt(axisRect, pinned)}
+          y1={axisRect.top}
+          y2={axisRect.bottom}
+          stroke="var(--accent)"
+          strokeWidth={1.5}
+        />
+      )}
 
       {cursor !== null && (
         <Crosshair
@@ -1164,7 +1195,7 @@ const NO_MARKERS: readonly ChartMarker[] = [];
  */
 export const MARKER_GAP_PX = 24;
 
-const SEVERITY_RANK = { info: 0, warning: 1, critical: 2 } as const;
+export const SEVERITY_RANK = { info: 0, warning: 1, critical: 2 } as const;
 
 /** Markers sharing pixels, drawn as one. */
 export interface MarkerGroup extends ChartMarker {
@@ -1184,7 +1215,7 @@ export interface MarkerGroup extends ChartMarker {
  * A group is drawn at its FIRST member, in the group's WORST severity, so a
  * failure is never hidden behind an info line. At the first member rather
  * than at the mean: a mean is a moment when nothing may have happened, where
- * the cursor's readout then lists no event; and since every group starts at
+ * the cursor then finds no event; and since every group starts at
  * least one gap after the previous group's start, drawn positions are a gap
  * apart too, so a count never runs into the next glyph. Anchored rather than
  * chained, a steady trickle of events cannot grow one group across the axis.

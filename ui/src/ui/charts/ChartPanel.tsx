@@ -5,7 +5,14 @@
 // panel is where that contract reaches the UI. It was built for the IP and
 // ICMP families, which had no columns in the schema at all; those are
 // collected now, and per-container networking is the remaining caller.
-import { useId, useMemo, useState, type ReactNode } from "react";
+import {
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import {
   fractionAt,
   indexAt,
@@ -14,11 +21,12 @@ import {
   type TimedEvent,
 } from "./cursor";
 import type { ChartMarker } from "./Chart";
-import { Readout } from "./Readout";
+import { EventStrip, eventsNear } from "./EventStrip";
+import { HeaderReadings } from "./HeaderReadings";
 import { ABSENT } from "../../lib/format";
 import { extent, mirrorPeaks } from "./geometry";
 import { mirroredTicks, niceTicks, timeTicks } from "./ticks";
-import { layout, widestLabel, xAt } from "./plot";
+import { labelWidth, widestLabel } from "./plot";
 import type { OverlaySeries } from "./Overlay";
 import { Overlay } from "./Overlay";
 import { peak } from "./scale";
@@ -112,7 +120,7 @@ export interface ChartPanelProps {
   tickBase?: 1000 | 1024;
   /** Formats the HEADLINE only, defaulting to `fmt`. The two are separate
    * because they answer to different neighbours: `fmt` also renders the
-   * axis and the readout, where every number stands alone, while the
+   * axis and the hovered readings, where every number stands alone, while the
    * headline sits beside the panel's title and can afford to carry the ceiling with it -- "used 20.4 · 31 GiB".
    * An axis whose every tick repeated the ceiling would be unreadable. */
   nowFmt?: (n: number | null) => string;
@@ -145,10 +153,11 @@ export interface ChartPanelProps {
    */
   footer?: ReactNode;
   /**
-   * Events in this window, drawn as markers on the chart and listed in the
-   * readout when the cursor is near one. Given to the lead charts of a tab
-   * only: on every small trend they would be noise, and the same event drawn
-   * twenty times says nothing more than once.
+   * Events in this window, drawn as markers on the chart and put into words
+   * in a strip under it when the cursor is near one; a press pins those near
+   * it. Given to the lead charts of a tab only: on every small trend they
+   * would be noise, and the same event drawn twenty times says nothing more
+   * than once. Given at all, empty included, the strip keeps its place.
    */
   events?: readonly TimedEvent[];
 }
@@ -162,6 +171,12 @@ export interface ChartPanelProps {
  * bare shape it asked for rather than a collapsed plot.
  */
 const AXIS_MIN_HEIGHT = 80;
+
+/** The header line's own measures: the title's type, the gap between its
+ * parts and the (i). In index.css too, .smp .t. */
+const TITLE_FONT_PX = 14;
+const HEADER_GAP = 8;
+const INFO_PX = 13;
 
 /** One empty list, so a panel without events keeps its marker memo. */
 const NO_EVENTS: readonly TimedEvent[] = [];
@@ -193,8 +208,9 @@ export function ChartPanel({
   tickBase = 1000,
   window: answered = null,
   footer,
-  events = NO_EVENTS,
+  events: givenEvents,
 }: ChartPanelProps) {
+  const events = givenEvents ?? NO_EVENTS;
   // The width the CARD gives the chart, not the constant it used to be drawn
   // at -- see useMeasuredWidth for why the SVG is redrawn rather than scaled
   // up. Called before the `unavailable` return below because a hook cannot
@@ -239,15 +255,48 @@ export function ChartPanel({
     return out;
   }, [events, answered]);
   // Within two buckets of the cursor: close enough to be the cause of what
-  // the cursor rests on, which is the question the readout answers.
-  const bucketMs =
-    answered === null || buckets <= 1
-      ? 0
-      : (Date.parse(answered.to) - Date.parse(answered.from)) / (buckets - 1);
-  const near =
-    at === null
+  // the cursor rests on, which is the question the strip answers.
+  const span =
+    answered === null ? 0 : Date.parse(answered.to) - Date.parse(answered.from);
+  const reach = buckets <= 1 ? 0 : (2 * span) / (buckets - 1);
+  const near = hovered && at !== null ? eventsNear(events, at, reach) : [];
+
+  // The moment whose events a press pinned, never the events themselves: the
+  // list is read from the current answer, so a poll cannot leave an old one
+  // standing. It lapses when its moment leaves the window, when none of its
+  // events is left, and when the window changes length: another range is
+  // another chart, on which the same reach is a different set of events. A
+  // poll may move the length by a bucket.
+  const [pin, setPin] = useState<{ at: number; span: number } | null>(null);
+  const pinFraction =
+    pin === null || Math.abs(pin.span - span) > reach
+      ? null
+      : fractionAt(pin.at, answered);
+  const pinned =
+    pin === null || pinFraction === null
       ? []
-      : events.filter((e) => Math.abs(e.at - at) <= 2 * bucketMs);
+      : eventsNear(events, pin.at, reach);
+  // Dropped, not just hidden, or it would come back with the old range.
+  if (pin !== null && pinned.length === 0) setPin(null);
+
+  const panel = useRef<HTMLElement>(null);
+  const unpin = () => {
+    // The close button leaves with the list; the focus stays in the panel.
+    if (panel.current?.contains(document.activeElement))
+      panel.current.focus({ preventScroll: true });
+    setPin(null);
+  };
+  // Kept from whatever the panel stands in only when it did something here.
+  const onPress = (index: number, event: MouseEvent) => {
+    if (pin !== null) unpin();
+    else {
+      const moment = timeAt(index, answered, buckets);
+      if (moment === null || eventsNear(events, moment, reach).length === 0)
+        return;
+      setPin({ at: moment, span });
+    }
+    event.stopPropagation();
+  };
 
   // The passes over every value: the ceiling, the floor and the mirror's two
   // halves, each explained where it is used below. Memoised on the series so
@@ -435,19 +484,52 @@ export function ChartPanel({
           yTicks.filter((t) => t.major).map((t) => tickText(t.value)),
         );
 
+  // What the header has beside its title, for the readings to be fitted to.
+  const headerRoom =
+    plotWidth -
+    labelWidth(title, TITLE_FONT_PX) -
+    (about !== undefined ? 2 * HEADER_GAP + INFO_PX : HEADER_GAP);
+
   return (
-    <section className="smp" aria-label={`${title} chart`}>
+    <section
+      ref={panel}
+      className="smp"
+      aria-label={`${title} chart`}
+      // Focusable by a press, so Escape reaches the panel after one on the
+      // plot; not a Tab stop.
+      tabIndex={givenEvents === undefined ? undefined : -1}
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" || pin === null) return;
+        e.stopPropagation();
+        unpin();
+      }}
+    >
       <div className="t">
         <h4>{title}</h4>
         {/* Beside the title, not at the right edge: the glyph is a question
             about the words next to it, and .now already owns the right end of
             this row. */}
         {about !== undefined && <InfoTip text={about} label={title} />}
-        <span className="now">
-          {nowLabel ? `${nowLabel} ` : ""}
-          {nowText}
-        </span>
-        {unit !== undefined && <span className="u">{unit}</span>}
+        {cursor !== null && at !== null ? (
+          <HeaderReadings
+            series={series}
+            index={cursor}
+            at={at}
+            span={span}
+            fmt={fmt}
+            total={stacked === true && mirrored !== true}
+            room={headerRoom}
+            live={hovered}
+          />
+        ) : (
+          <>
+            <span className="now">
+              {nowLabel ? `${nowLabel} ` : ""}
+              {nowText}
+            </span>
+            {unit !== undefined && <span className="u">{unit}</span>}
+          </>
+        )}
       </div>
       <div ref={plotRef} className="plotfit">
         <Overlay
@@ -485,34 +567,22 @@ export function ChartPanel({
           cursor={cursor}
           onCursorChange={onCursorChange}
           markers={markers}
+          pinned={pinFraction}
+          onPress={givenEvents === undefined ? undefined : onPress}
+          pressable={pin !== null || near.length > 0}
         />
-        {hovered && cursor !== null && at !== null && answered !== null && (
-          <Readout
-            series={series}
-            index={cursor}
-            at={at}
-            window={answered}
-            fmt={fmt}
-            total={stacked === true && mirrored !== true}
-            // Of .plotfit, which holds the value gutter as well as the plot:
-            // the crosshair's own x over the box's width, through the same
-            // layout the chart draws with, so the box sits beside the line.
-            fraction={
-              plotWidth > 0
-                ? xAt(
-                    layout(
-                      plotWidth,
-                      height,
-                      axis ? { yLabel: widest } : undefined,
-                    ),
-                    buckets > 1 ? cursor / (buckets - 1) : 0,
-                  ) / plotWidth
-                : 0
-            }
-            events={near}
-          />
-        )}
       </div>
+      {givenEvents !== undefined && (
+        <EventStrip
+          at={hovered ? at : null}
+          near={near}
+          pinnedAt={pin?.at ?? null}
+          pinned={pinned}
+          span={span}
+          marked={markers.length > 0}
+          onClose={unpin}
+        />
+      )}
       {notice && <p className="note">{notice}</p>}
       {/* Under the chart, inside the panel. The `unavailable` branch above
           returns before reaching this, which is the point: a meter beneath
