@@ -155,8 +155,19 @@ func quarantine(ctx context.Context, db batchExecer, batch *pgx.Batch, what stri
 // batch quarantine ever ran, which is the same permanent wedge by an earlier
 // door.
 func (s *Store) resolveOne(ctx context.Context, dimension, key, stmt string, args ...any) (int32, bool, error) {
+	return resolveOn(ctx, s.pool, dimension, key, stmt, args...)
+}
+
+// rowQuerier is the pool, or a transaction on it.
+type rowQuerier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// resolveOn is resolveOne on db. In a transaction, ok=false leaves it aborted:
+// the caller rolls back to its savepoint.
+func resolveOn(ctx context.Context, db rowQuerier, dimension, key, stmt string, args ...any) (int32, bool, error) {
 	var id int32
-	if err := s.pool.QueryRow(ctx, stmt, args...).Scan(&id); err != nil {
+	if err := db.QueryRow(ctx, stmt, args...).Scan(&id); err != nil {
 		if poisonRow(err) {
 			slog.Warn("dropped a dimension row Postgres refused to store",
 				"dimension", dimension, "key", key, logging.Err(err))
@@ -575,6 +586,11 @@ func (s *Store) InsertSensorSamples(ctx context.Context, hostID int32, rows []*n
 // them to the moment they landed -- reporting a container as seen "just now"
 // on samples taken overnight, which is the exact opposite of the staleness cue
 // the Containers table reads this column for.
+//
+// One transaction for the batch, a savepoint per container. A commit waits for
+// the disk: with one per container, a host running 70 of them ran into the
+// agent's 30 s timeout as soon as an fsync took half a second. The savepoint
+// keeps a row Postgres refuses from taking the other containers with it.
 func (s *Store) resolveContainerIDs(ctx context.Context, hostID int32, rows []*netrav1.ContainerSample) (map[string]int32, error) {
 	out := make(map[string]int32)
 	if len(rows) == 0 {
@@ -602,6 +618,18 @@ func (s *Store) resolveContainerIDs(ctx context.Context, hostID int32, rows []*n
 	// trips and log two hundred warnings, on every ingest, forever, since the
 	// agent keeps re-sending it.
 	tried := make(map[string]bool, len(rows))
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin containers: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// Two batches of one host lock its containers in whatever order they name
+	// them: without this they could deadlock. NO KEY, as for the drives.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM hosts WHERE id = $1 FOR NO KEY UPDATE`, hostID); err != nil {
+		return nil, fmt.Errorf("lock host for containers: %w", err)
+	}
 
 	for _, row := range rows {
 		key := row.GetContainerKey()
@@ -685,62 +713,65 @@ func (s *Store) resolveContainerIDs(ctx context.Context, hostID int32, rows []*n
 			tsPtrOf(r.StartedAtMs),
 		}
 
+		sp, err := tx.Begin(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("savepoint for container %s: %w", key, err)
+		}
 		var (
-			id  int32
-			ok  bool
-			err error
+			id int32
+			ok bool
 		)
 		if carriesRestartData(rows, key) {
-			id, ok, err = s.upsertContainerWithRestarts(ctx, hostID, key, stmt, args, rows, &r.Image)
+			id, ok, err = upsertContainerWithRestarts(ctx, sp, hostID, key, stmt, args, rows, &r.Image)
 		} else {
 			// Nothing inspect-derived for this container, so no restart event
 			// is derivable however the counter moved -- see
-			// carriesRestartData. It keeps the single statement it has always
-			// had rather than paying for a transaction that could not produce
-			// anything.
-			id, ok, err = s.resolveOne(ctx, "container", key, stmt, args...)
+			// carriesRestartData.
+			id, ok, err = resolveOn(ctx, sp, "container", key, stmt, args...)
 		}
 		if err != nil {
 			return nil, err
 		}
 		if !ok {
+			if err := sp.Rollback(ctx); err != nil {
+				return nil, fmt.Errorf("roll back container %s: %w", key, err)
+			}
 			continue
 		}
+		if err := sp.Commit(ctx); err != nil {
+			return nil, fmt.Errorf("release savepoint for container %s: %w", key, err)
+		}
 		out[key] = id
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit containers: %w", err)
 	}
 	return out, nil
 }
 
 // upsertContainerWithRestarts moves the container row forward and records the
-// restarts that move implies, in ONE transaction.
+// restarts that move implies, both in tx.
 //
-// One transaction PER CONTAINER, and the two halves of that choice pull against
-// each other. The row and the event that explains it are two halves of one
-// fact: the stored counter advances past a restart, so a crash between them
-// loses that restart forever, with nothing left to re-derive it from. But one
-// transaction for the whole BATCH would let a single row Postgres refuses abort
-// every other container in it -- exactly the wedge resolveOne's poison-row
-// quarantine exists to prevent. Per container is the only shape that keeps
-// both.
+// The row and the event that explains it are two halves of one fact: the
+// stored counter advances past a restart, so a crash between them would lose
+// that restart forever, with nothing left to re-derive it from.
+//
+// ok=false is a container Postgres refused. It leaves tx aborted: the caller
+// rolls back to its savepoint.
 //
 // SELECT ... FOR UPDATE rather than a plain read: two flushes for the same host
 // can otherwise both read the same prior count and both emit the same restart.
-func (s *Store) upsertContainerWithRestarts(
+func upsertContainerWithRestarts(
 	ctx context.Context,
+	tx pgx.Tx,
 	hostID int32,
 	key, stmt string,
 	args []any,
 	rows []*netrav1.ContainerSample,
 	image *string,
 ) (int32, bool, error) {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return 0, false, fmt.Errorf("begin container %s: %w", key, err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
 	var prev containerState
-	err = tx.QueryRow(ctx, `
+	err := tx.QueryRow(ctx, `
 		SELECT restart_count, started_at, last_seen, image
 		  FROM containers
 		 WHERE host_id = $1 AND container_key = $2
@@ -816,10 +847,6 @@ func (s *Store) upsertContainerWithRestarts(
 		if err := sp.Commit(ctx); err != nil {
 			return 0, false, fmt.Errorf("release savepoint for restart event %s: %w", key, err)
 		}
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return 0, false, fmt.Errorf("commit container %s: %w", key, err)
 	}
 	return id, true, nil
 }
