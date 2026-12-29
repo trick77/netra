@@ -25,7 +25,7 @@ import (
 // The four hardware facts -- kernel, cpu_model, cores, memory_total -- are
 // read from procRoot rather than a syscall so that the same fixture trees
 // every collector is tested against work here too, and so the function stays
-// buildable off Linux.
+// buildable off Linux. memory_installed comes from SysRoot on the same terms.
 //
 // Each is left empty when it cannot be read. The hub stores NULL, which is
 // the truth: the alternative of inventing a plausible default would put a
@@ -50,6 +50,9 @@ func BuildMetadata(cfg config.Config) *netrav1.Metadata {
 	md.Kernel = readKernelRelease(cfg.ProcRoot)
 	md.CpuModel, md.Cores = readCPUInfo(cfg.ProcRoot)
 	md.MemoryTotal = readMemTotal(cfg.ProcRoot)
+	if installed, ok := readMemInstalled(cfg.SysRoot); ok {
+		md.MemoryInstalled = proto.Uint64(installed)
+	}
 
 	return md
 }
@@ -219,6 +222,53 @@ func readMemTotal(procRoot string) uint64 {
 		return v * 1024
 	}
 	return 0
+}
+
+// readMemInstalled returns the physically present memory in bytes: the size of
+// a memory block times the blocks that are online, the sum lsmem prints.
+//
+// Not derived from MemTotal, which lacks what kernel and firmware reserve and
+// so never reads as the size the machine was sold with. False when the kernel
+// does not say (built without memory hotplug) or says something unreadable.
+// One unreadable block is enough: leaving it out would state a size no machine
+// has.
+func readMemInstalled(sysRoot string) (uint64, bool) {
+	dir := filepath.Join(sysRoot, "devices", "system", "memory")
+
+	raw, err := os.ReadFile(filepath.Join(dir, "block_size_bytes")) //nolint:gosec // reads the host pseudo-filesystem under procRoot/sysRoot, which come from AGENT_PROC_ROOT / AGENT_SYSFS_ROOT at startup, never from request data
+	if err != nil {
+		return 0, false
+	}
+	// Hexadecimal without a prefix: "8000000" is 128 MiB.
+	blockSize, err := strconv.ParseUint(strings.TrimSpace(string(raw)), 16, 64)
+	if err != nil {
+		return 0, false
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0, false
+	}
+	var online uint64
+	for _, entry := range entries {
+		number, ok := strings.CutPrefix(entry.Name(), "memory")
+		if !ok {
+			continue
+		}
+		if _, err := strconv.ParseUint(number, 10, 64); err != nil {
+			continue
+		}
+		state, err := os.ReadFile(filepath.Join(dir, entry.Name(), "online")) //nolint:gosec // reads the host pseudo-filesystem under procRoot/sysRoot, which come from AGENT_PROC_ROOT / AGENT_SYSFS_ROOT at startup, never from request data
+		if err != nil {
+			return 0, false
+		}
+		if strings.TrimSpace(string(state)) == "1" {
+			online++
+		}
+	}
+
+	installed := blockSize * online
+	return installed, installed > 0
 }
 
 // HashMetadata reduces a metadata block to the 8 bytes sent on every POST.

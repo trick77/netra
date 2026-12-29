@@ -120,6 +120,11 @@ message Metadata {
   // flips the hash and the hub asks for a resend on the next post. The
   // hosts.capabilities JSONB column already exists to receive it.
   map<string, string> capabilities = 17;
+
+  // The physically present memory in bytes, the size the machine was sold
+  // with. memory_total is what the kernel can hand out: this minus what
+  // kernel and firmware reserve. Unset when the kernel does not say.
+  optional uint64 memory_installed = 18;
 }
 
 // HostSample is one scrape of host-level vitals.
